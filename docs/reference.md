@@ -54,9 +54,11 @@ Python 3.10 or newer. Common problems:
   avoids this. If Velune detects an incompatible dependency at startup, it names the package and the fix command.
 - **`velune: command not found` / `'velune' is not recognized` (Windows):** the install worked, but your Python
   scripts directory is not on `PATH` (for `pip install --user` on Windows it is
-  `%APPDATA%\Python\PythonXY\Scripts`). Run `velune doctor` (or `python -m velune doctor`): it names the directory and
-  prints the fix. You can always use `python -m velune`, or reinstall with `pipx` or the installer. Velune never edits
-  your `PATH` itself; open a new terminal after you change it.
+  `%APPDATA%\Python\PythonXY\Scripts`). Run `python -m velune doctor`: it names the directory and prints the fix, and
+  `python -m velune doctor --fix` adds it to your user `PATH` on Windows. You can always use `python -m velune`, or
+  reinstall with `pipx` or the installer. Velune changes `PATH` only when you run `--fix`; open a new terminal after.
+- **`where velune` prints nothing in PowerShell:** `where` is a PowerShell alias for something else. Use
+  `where.exe velune` or `Get-Command velune`.
 - **Updating a pip install:** `velune update --check` shows the exact `python -m pip install --upgrade velune-cli`
   command for your interpreter. Velune does not update pip installs itself.
 

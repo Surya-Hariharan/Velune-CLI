@@ -111,8 +111,11 @@ running Velune can delete its files part-way, so the installer refuses while Vel
 
 Installed with plain `pip` and `velune` says "not recognized" (or "command not found")? The install worked; Python's
 Scripts folder just isn't on your `PATH` (pip prints "WARNING: The scripts velune.exe ... are installed in ... which is
-not on PATH"). Run `python -m velune doctor --fix`, which works without it and adds the folder to your user `PATH`;
-then open a new terminal. Or install with `pipx` (then `pipx ensurepath`).
+not on PATH"). Run `python -m velune doctor --fix`, which works without it and (on Windows) adds the folder to your
+user `PATH`; then open a new terminal. Or install with `pipx` (then `pipx ensurepath`).
+
+To see where the command is: `where.exe velune` on Windows (in PowerShell, plain `where` is a different command and
+prints nothing), or `which velune` on macOS and Linux. `python -m velune --version` always shows the version.
 
 Then pick your lane:
 

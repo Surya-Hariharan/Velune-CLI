@@ -153,3 +153,22 @@ def test_add_to_user_path_windows_appends_once(monkeypatch):
     assert store["Path"][1] == winreg.REG_EXPAND_SZ
     changed, _ = sp.add_to_user_path(USER_SCRIPTS_WIN)
     assert changed is False
+
+
+@pytest.mark.parametrize(
+    ("platform", "expected"), [("win32", "doctor --fix"), ("linux", "export PATH=")]
+)
+def test_hint_when_the_command_cannot_be_found(monkeypatch, tmp_path, platform, expected):
+    report = sp.ScriptsPathReport(tmp_path, True, False, "advice")
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.setattr(sp, "diagnose", lambda **_kw: report)
+    hint = sp.missing_command_hint(platform)
+    assert hint is not None and str(tmp_path) in hint and expected in hint
+
+
+def test_no_hint_when_a_velune_command_is_on_path(monkeypatch, tmp_path):
+    # A pipx or uv shim lives outside this interpreter's Scripts folder.
+    shims = _make_launcher(tmp_path, sys.platform)
+    monkeypatch.setenv("PATH", str(shims))
+    monkeypatch.setattr(sp, "diagnose", lambda **_kw: pytest.fail("should not be needed"))
+    assert sp.missing_command_hint() is None

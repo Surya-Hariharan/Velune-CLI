@@ -94,6 +94,30 @@ def path_fix_advice(directory: Path | str, platform: str | None = None) -> str:
     )
 
 
+def missing_command_hint(platform: str | None = None) -> str | None:
+    """What to tell a user whose shell cannot find ``velune``; ``None`` when it can.
+
+    pip runs no code at install time, so this is shown by ``python -m velune --version``, the
+    first thing that still works. Any ``velune`` on PATH (a pipx or uv shim too) means no hint.
+    """
+    plat = platform or sys.platform
+    # Walked by hand: shutil.which would also search the current directory on Windows.
+    entries = [Path(e.strip('"')) for e in os.environ.get("PATH", "").split(os.pathsep) if e]
+    if find_launcher_dir(entries, plat) is not None:
+        return None
+    report = diagnose(platform=plat)
+    if not report.launcher_present or report.on_path:
+        return None
+    if plat == "win32":
+        fix = "run: python -m velune doctor --fix   then open a NEW terminal."
+    else:
+        fix = f'add this to your shell profile: export PATH="{report.scripts_dir}:$PATH"'
+    return (
+        f"Note: the 'velune' command is not on your PATH (it is in {report.scripts_dir}).\n"
+        f"To fix, {fix}"
+    )
+
+
 def add_to_user_path(directory: Path | str) -> tuple[bool, str]:
     """Append *directory* to the Windows *user* PATH. Only called on explicit request (``doctor --fix``).
 

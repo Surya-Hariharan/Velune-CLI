@@ -86,6 +86,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- After a plain `pip install` whose Scripts folder is not on `PATH`, `python -m velune --version`
+  now says so and shows the command that fixes it. The docs explain why `where velune` prints
+  nothing in PowerShell.
 - **`/dashboard` no longer breaks the screen.** It used a live view that showed nothing in the
   full-screen REPL, then dumped a terminal-high block into the transcript, and read the keyboard
   from a second thread that could swallow your next line. It now prints the dashboard once and

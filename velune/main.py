@@ -9,6 +9,7 @@ application is built lazily only when an actual command is dispatched.
 
 from __future__ import annotations
 
+import contextlib
 import sys
 
 # `app` is intentionally omitted: it is resolved lazily via __getattr__ for
@@ -200,7 +201,14 @@ def main() -> None:
 
             print(json.dumps({"version": __version__}))
         else:
-            print(f"velune v{__version__}")
+            print(f"velune v{__version__}", flush=True)
+            # stderr, so scripts reading the version line are unaffected. The hint is a
+            # courtesy: --version must succeed even in a damaged installation.
+            with contextlib.suppress(Exception):
+                from velune.lifecycle.scripts_path import missing_command_hint
+
+                if hint := missing_command_hint():
+                    print(hint, file=sys.stderr)
         raise SystemExit(0)
 
     # Identify the first positional token (the subcommand, if any) so we can
