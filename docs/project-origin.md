@@ -21,7 +21,7 @@ rewritten or backdated; the commits and tags are the primary record.
 
 ## Release history
 
-The **Git tag** and **PyPI** columns state what exists today, as of the 0.9.10 release (2026-11-18), checked against `git tag` and the PyPI
+The **Git tag** and **PyPI** columns state what exists today, as of the 0.9.11 release (2026-11-30), checked against `git tag` and the PyPI
 JSON API (commands under [How to verify](#how-to-verify)). A dash means there is none. CHANGELOG headings carry their
 own dates, which differ from the tag dates for a few early versions; both are listed where they differ. A version can
 appear in the CHANGELOG, or in `velune/__init__.py`, without ever having been tagged or published.
@@ -49,8 +49,9 @@ appear in the CHANGELOG, or in `velune/__init__.py`, without ever having been ta
 | 0.9.8 | 2026-10-05 | 2026-10-05 | Install reliability: tested dependency floors, one-line installers, `velune doctor` rework |
 | 0.9.9 | 2026-11-17 | 2026-11-17 | Database integrations, native orchestration engine (opt-in), Manual/Plan/Auto execution modes, local-model recovery, install lifecycle commands |
 | 0.9.10 | 2026-11-18 | 2026-11-18 | Ask-first automatic updates, no more broken installs when updating a running Velune, `/council` freeze and background-load fixes |
+| 0.9.11 | 2026-11-30 | 2026-11-30 | Task-based `/council` teams with skills and permission profiles, REPL rendering fixes, a `PATH` hint after pip installs |
 
-`v0.9.10` is the latest tag, GitHub Release and PyPI version (see the `[0.9.10]` section of the CHANGELOG).
+`v0.9.11` is the latest tag, GitHub Release and PyPI version (see the `[0.9.11]` section of the CHANGELOG).
 
 ## Architecture and feature milestones
 
@@ -92,9 +93,9 @@ relevant code.
   execution modes.
 - **0.9.10:** ask-first automatic updates (`[update] auto`), installers and updates that never replace a
   running Velune, and the `/council` freeze and background-load fixes.
-- **After 0.9.10 (unreleased):** the fixed five-seat council was replaced by a skills-based
-  agent swarm (`velune/swarm/`), and unused commands and modules were removed (see the
-  CHANGELOG).
+- **0.9.11:** the fixed five-seat council was replaced by a skills-based
+  agent swarm (`velune/swarm/`), unused commands and modules were removed, and the REPL's pickers and
+  dashboard were fixed (see the CHANGELOG).
 
 ## Security milestones
 

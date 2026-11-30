@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.9.11] - 2026-11-30
+
 ### Added
 
 - **A council built for each task.** `/council` now picks a *skill* (coding,
@@ -1914,7 +1916,8 @@ changes — `pip install --upgrade velune-cli` is a safe, drop-in update.
 - Security sandbox: workspace write guards, network hygiene, secret scrubbing
 - Full pytest suite: unit, integration, async, and benchmark tests
 
-[Unreleased]: https://github.com/Surya-Hariharan/Velune-CLI/compare/v0.9.10...HEAD
+[Unreleased]: https://github.com/Surya-Hariharan/Velune-CLI/compare/v0.9.11...HEAD
+[0.9.11]: https://github.com/Surya-Hariharan/Velune-CLI/compare/v0.9.10...v0.9.11
 [0.9.10]: https://github.com/Surya-Hariharan/Velune-CLI/compare/v0.9.9...v0.9.10
 [0.9.9]: https://github.com/Surya-Hariharan/Velune-CLI/compare/v0.9.8...v0.9.9
 [0.9.8]: https://github.com/Surya-Hariharan/Velune-CLI/compare/v0.9.7...v0.9.8
