@@ -9,6 +9,10 @@ import uuid
 
 from velune.resources.sql_results import MASK, ResultLimits, column_is_sensitive, shape_rows
 
+# Synthetic placeholder shaped like a provider key; built at runtime so secret scanners
+# do not mistake the fixture for a leaked credential.
+_FAKE_KEY = "sk-" + "abcdefghijklmnopqrstuvwxyz" + "0123456789" + "ABCD"
+
 
 def shape(columns, rows, **kw):
     limits = ResultLimits(**kw)
@@ -94,5 +98,5 @@ def test_configured_patterns_extend_the_defaults():
 
 
 def test_secret_shaped_text_in_an_ordinary_column_is_scrubbed():
-    out = shape(["note"], [["token is sk-abcdefghijklmnopqrstuvwxyz0123456789ABCD"]])
+    out = shape(["note"], [[f"token is {_FAKE_KEY}"]])
     assert "abcdefghijklmnopqrstuvwxyz0123456789" not in out.rows[0][0]
