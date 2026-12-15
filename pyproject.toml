@@ -179,8 +179,11 @@ all = ["velune-cli[rag,parsing,telemetry,git,gguf,docker,api]"]
 dev = [
     "ruff>=0.1.0",
     "pyright>=1.1.350",
-    "pre-commit>=3.6.0",
-    "pip-audit>=2.6.0",
+    # Dev tooling only. Both pull in the PyPI `filelock`, whose security fixes
+    # (4.3.0+) need Python 3.11+, so they are left out of 3.10 environments
+    # rather than pinning a vulnerable filelock in uv.lock. CI runs them on 3.11.
+    "pre-commit>=3.6.0; python_version >= '3.11'",
+    "pip-audit>=2.6.0; python_version >= '3.11'",
     "bandit[toml]>=1.7.0",
     "build>=1.0.0",
     # 7.0+ reads Metadata-Version 2.5, which current Hatchling emits.
