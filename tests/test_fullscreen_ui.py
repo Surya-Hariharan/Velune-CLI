@@ -62,7 +62,10 @@ def test_strip_non_sgr_csi_no_stray_characters_leak():
     assert "textm" not in result
 
 
-def test_console_print_preserves_color_through_sink():
+def test_console_print_preserves_color_through_sink(monkeypatch):
+    # Rich honours NO_COLOR and drops every style, which is right for users who
+    # set it but would hide what this test checks, so clear it for this test.
+    monkeypatch.delenv("NO_COLOR", raising=False)
     ui = _make_ui()
     ui.console.print("[bold red]colored line[/bold red]")
     line = ui._lines[-1]
