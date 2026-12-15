@@ -367,3 +367,31 @@ async def test_configured_lmstudio_url_is_used_by_discovery_and_validation(
     assert result.models == ["qwen2.5-7b-instruct"]
     urls = {str(r.url) for r in seen}
     assert urls == {"http://192.168.1.50:5555/v1/models"}
+
+
+# ── Pointing at the folder chosen for Ollama, not its store ────────────────
+
+
+@pytest.mark.parametrize("chosen", ["parent", "manifests", "blobs"])
+def test_the_store_is_found_one_level_from_the_folder_the_user_picks(tmp_path, chosen):
+    from tests.test_local_model_recovery import make_store
+
+    # A user who set OLLAMA_MODELS to D:\Ollama\models picks "D:\Ollama".
+    store = make_store(tmp_path / "Ollama" / "models", ["qwen2.5-coder:7b", "phi3:mini"])
+    picked = {
+        "parent": store.parent,
+        "manifests": store / "manifests",
+        "blobs": store / "blobs",
+    }[chosen]
+
+    inspection = inspect_path(picked)
+
+    assert inspection.kind is PathKind.OLLAMA_STORE  # was "No supported model found"
+    assert inspection.path == store  # registration uses the real store root
+    assert set(inspection.store_models) == {"qwen2.5-coder:7b", "phi3:mini"}
+    assert str(store) in inspection.summary
+
+
+def test_a_folder_without_a_store_nearby_is_still_unsupported(tmp_path):
+    (tmp_path / "models").mkdir()
+    assert inspect_path(tmp_path).kind is PathKind.UNSUPPORTED

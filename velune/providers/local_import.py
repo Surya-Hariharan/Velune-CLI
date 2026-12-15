@@ -419,15 +419,29 @@ def inspect_path(raw: str | os.PathLike[str]) -> PathInspection:
             "file, a safetensors model folder, or an Ollama model store.",
         )
 
-    if OllamaModelStore.is_valid_root(path):
+    # People point at the folder they chose for Ollama ("D:\Ollama"), whose store
+    # is its "models" subfolder, or at the store's own manifests/ or blobs/.
+    # Use the store one level down or up, and say which folder that was.
+    store_root, note = path, ""
+    if not OllamaModelStore.is_valid_root(path):
+        if OllamaModelStore.is_valid_root(path / "models"):
+            store_root = path / "models"
+        elif path.name in ("manifests", "blobs") and OllamaModelStore.is_valid_root(path.parent):
+            store_root = path.parent
+        if store_root != path:
+            note = f" at {store_root}"
+
+    if OllamaModelStore.is_valid_root(store_root):
         try:
-            names = [m.name for m in OllamaModelStore(path).list_models()]
+            names = [m.name for m in OllamaModelStore(store_root).list_models()]
         except OSError as exc:
-            return PathInspection(path, PathKind.NOT_ACCESSIBLE, f"Could not read the store: {exc}")
+            return PathInspection(
+                store_root, PathKind.NOT_ACCESSIBLE, f"Could not read the store: {exc}"
+            )
         return PathInspection(
-            path,
+            store_root,
             PathKind.OLLAMA_STORE,
-            f"Ollama model store with {len(names)} model(s)",
+            f"Ollama model store{note} with {len(names)} model(s)",
             store_models=names,
         )
 

@@ -21,7 +21,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import platform
 import re
+from pathlib import Path
 
 import httpx
 
@@ -179,17 +181,14 @@ class OllamaDiscovery:
         quant = stored.quantization or self._extract_quantization(stored.name)
         vram = self._estimate_vram_from_params(stored.parameter_count_b, quant)
 
+        serve = _serve_command(stored.root)
         if daemon_up:
             reason = (
-                "Discovered on disk but the running Ollama daemon was not started "
-                "with this OLLAMA_MODELS root, so it cannot be served. Point the "
-                "daemon at this root (set OLLAMA_MODELS and restart `ollama serve`) "
-                "to use it."
+                f"Found on disk in {stored.root}, but the running Ollama server uses a "
+                f"different model store. Restart it on this store: {serve}"
             )
         else:
-            reason = (
-                "Ollama daemon is not running - start it with `ollama serve` to use this model."
-            )
+            reason = f"Ollama server is not running. Start it on this store: {serve}"
 
         return ModelDescriptor(
             model_id=stored.name,
@@ -336,3 +335,20 @@ def _parse_parameter_size(value: object) -> float | None:
         return None
     scale = {"K": 1e-6, "M": 1e-3, "B": 1.0, "T": 1e3}[m.group(2).upper()]
     return float(m.group(1)) * scale
+
+
+def _serve_command(root: Path) -> str:
+    """The command that serves *root*: plain ``ollama serve`` for a default store."""
+    from velune.providers.ollama_locations import _default_roots, _env_root
+
+    def same(a: Path, b: Path) -> bool:
+        try:
+            return a.resolve() == b.resolve()
+        except OSError:
+            return a == b
+
+    if any(same(root, d) for d in (*_default_roots(), _env_root()) if d is not None):
+        return "`ollama serve`"
+    if platform.system() == "Windows":
+        return f'`$env:OLLAMA_MODELS="{root}"; ollama serve` (PowerShell)'
+    return f'`OLLAMA_MODELS="{root}" ollama serve`'
