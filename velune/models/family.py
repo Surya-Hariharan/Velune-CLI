@@ -14,6 +14,7 @@ Different families respond better to different prompt structures:
 from __future__ import annotations
 
 import logging
+import re
 
 from velune._compat import StrEnum
 
@@ -35,6 +36,25 @@ class ModelFamily(StrEnum):
     UNKNOWN = "unknown"
 
 
+# Short or common fragments must start a word: "phi" is not in "dolphin",
+# "sophia" or "graphite". Distinctive names may appear anywhere ("chatgpt",
+# "codegemma", "tinyllama").
+_FAMILY_PATTERNS: tuple[tuple[ModelFamily, re.Pattern[str]], ...] = (
+    (ModelFamily.DEEPSEEK, re.compile(r"deepseek")),
+    (ModelFamily.QWEN, re.compile(r"qwen|qwq")),
+    (
+        ModelFamily.MISTRAL,
+        re.compile(r"mistral|mixtral|(?<![a-z])(?:codestral|devstral|magistral|pixtral)"),
+    ),
+    (ModelFamily.LLAMA3, re.compile(r"llama")),
+    (ModelFamily.PHI, re.compile(r"(?<![a-z])phi")),
+    (ModelFamily.GEMMA, re.compile(r"gemma")),
+    (ModelFamily.CLAUDE, re.compile(r"claude")),
+    (ModelFamily.GPT, re.compile(r"gpt")),
+    (ModelFamily.GEMINI, re.compile(r"gemini")),
+)
+
+
 def detect_family(model_id: str) -> ModelFamily:
     """Detect model family from model ID string (case-insensitive).
 
@@ -53,25 +73,12 @@ def detect_family(model_id: str) -> ModelFamily:
 
     model_id_lower = model_id.lower()
 
-    # Check for exact or prefix matches (order matters for specificity)
-    if "qwen" in model_id_lower:
-        return ModelFamily.QWEN
-    if "deepseek" in model_id_lower or "deepseek-r1" in model_id_lower:
-        return ModelFamily.DEEPSEEK
-    if "llama" in model_id_lower:
-        return ModelFamily.LLAMA3
-    if "phi" in model_id_lower:
-        return ModelFamily.PHI
-    if "mistral" in model_id_lower:
-        return ModelFamily.MISTRAL
-    if "gemma" in model_id_lower:
-        return ModelFamily.GEMMA
-    if "claude" in model_id_lower:
-        return ModelFamily.CLAUDE
-    if "gpt" in model_id_lower or "gpt-4" in model_id_lower or "gpt-3.5" in model_id_lower:
-        return ModelFamily.GPT
-    if "gemini" in model_id_lower:
-        return ModelFamily.GEMINI
+    # Most specific first. DeepSeek's distills ("DeepSeek-R1-Distill-Qwen-7B",
+    # "deepseek-r1:8b") are DeepSeek models whatever base they were distilled
+    # into, so they are checked before Qwen and Llama.
+    for family, pattern in _FAMILY_PATTERNS:
+        if pattern.search(model_id_lower):
+            return family
 
     logger.debug("Unknown model family for model_id: %s", model_id)
     return ModelFamily.UNKNOWN

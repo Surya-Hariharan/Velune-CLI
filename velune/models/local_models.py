@@ -58,6 +58,8 @@ class FailureKind(StrEnum):
     MODEL_MISSING = "model_missing"
     #: The model is on disk, but the running server is serving a different store.
     NOT_SERVED = "not_served"
+    #: A raw model file (GGUF) that no running server serves: it must be imported.
+    NEEDS_IMPORT = "needs_import"
     UNKNOWN = "unknown"
 
 
@@ -79,6 +81,10 @@ NEXT_ACTIONS: dict[FailureKind, str] = {
     ),
     FailureKind.NOT_SERVED: (
         "Restart Ollama with OLLAMA_MODELS set to the store shown above, then run /model recheck."
+    ),
+    FailureKind.NEEDS_IMPORT: (
+        "Import it into Ollama with /model register <path> (asks before copying), or "
+        "load it in LM Studio and start its server, then run /model discover."
     ),
     FailureKind.UNKNOWN: "Run /model recheck to try again, or choose another model with /model.",
 }
@@ -406,6 +412,30 @@ async def _ollama_tags(base: str, timeout: float) -> tuple[set[str] | None, Fail
     return names, None
 
 
+def llama_cpp_installed() -> bool:
+    """True if the optional in-process GGUF runtime (llama-cpp-python) is importable."""
+    import importlib.util
+
+    try:
+        return importlib.util.find_spec("llama_cpp") is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def gguf_unserved_reason(provider_id: str, path: str | None) -> str | None:
+    """Why a raw GGUF file under *provider_id* cannot be chatted with, or None if it can.
+
+    Files found on disk are listed under ``gguf``, which has no adapter: nothing
+    serves them until they are imported into a server. ``llamacpp`` runs them
+    in-process, but only when llama-cpp-python is installed (Velune no longer
+    installs it; see the llama.cpp adapter).
+    """
+    name = Path(path).name if path else "This GGUF file"
+    if provider_id == "gguf" or (provider_id == "llamacpp" and not llama_cpp_installed()):
+        return f"{name} is a model file on disk, but no running server is serving it."
+    return None
+
+
 async def check_registration(record: LocalModelRecord, *, timeout: float = 3.0) -> CheckResult:
     """Classify whether *record*'s model can be used right now.
 
@@ -422,6 +452,9 @@ async def check_registration(record: LocalModelRecord, *, timeout: float = 3.0) 
                 FailureKind.STORAGE_UNAVAILABLE,
                 f"Model storage path is unavailable: {record.source_path}",
             )
+        unserved = gguf_unserved_reason(record.provider_id, record.source_path or record.model_id)
+        if unserved:
+            return CheckResult(False, FailureKind.NEEDS_IMPORT, unserved)
         return CheckResult(True)
 
     from velune.providers.endpoints import ollama_base_url

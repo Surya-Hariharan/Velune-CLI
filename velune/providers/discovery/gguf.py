@@ -29,8 +29,22 @@ class GGUFDiscovery:
         return models
 
     def _build_descriptor(self, gguf_path: Path, resolver) -> ModelDescriptor | None:
+        from velune.models.local_models import (
+            Availability,
+            FailureKind,
+            gguf_unserved_reason,
+            llama_cpp_installed,
+        )
+
         try:
             meta = resolver.get_model_metadata(gguf_path)
+            # A vision projector is an add-on, and parts 2+ of a split model are
+            # not models: listing them offered "models" that could never load.
+            if meta.get("projector"):
+                return None
+            split = meta.get("split")
+            if split and split[0] != 1:
+                return None
 
             try:
                 model_id = str(gguf_path.relative_to(Path.home()))
@@ -44,21 +58,46 @@ class GGUFDiscovery:
             capabilities = self._classify_capabilities(display_name)
             vram_gb = self._estimate_vram(param_count_b, quantization)
 
+            # Nothing serves the "gguf" provider; llama.cpp runs these files
+            # in-process, but only when llama-cpp-python is installed.
+            provider_id = "llamacpp" if llama_cpp_installed() else self.provider_id
+            metadata = {
+                "gguf_path": str(gguf_path),
+                "source_path": str(gguf_path),
+                "source_kind": "gguf_file",
+                "family": meta.get("family"),
+                "architecture": meta.get("architecture"),
+            }
+            reason = gguf_unserved_reason(provider_id, str(gguf_path))
+            kind = FailureKind.NEEDS_IMPORT
+            if split:
+                from velune.providers.local_import import split_gguf_message
+
+                reason = split_gguf_message(gguf_path, *split)
+                kind = FailureKind.UNKNOWN
+            if reason:
+                metadata.update(
+                    availability=Availability.UNAVAILABLE,
+                    unavailable_reason=reason,
+                    unavailable_kind=str(kind),
+                )
+
             return ModelDescriptor(
                 model_id=model_id,
-                provider_id=self.provider_id,
+                provider_id=provider_id,
                 display_name=display_name,
                 context_length=context_length,
                 capabilities=capabilities,
+                is_local=True,
                 quantization=quantization,
                 vram_required_gb=vram_gb,
                 parameter_count_b=param_count_b,
                 speed_tier="medium",
                 cost_per_1k_tokens=None,
                 location=str(gguf_path),
-                health="unknown",
+                health="offline" if reason else "unknown",
                 tags=["local", "gguf"],
-                metadata={"gguf_path": str(gguf_path), "family": meta.get("family")},
+                metadata={k: v for k, v in metadata.items() if v is not None},
             )
         except Exception:
             logger.debug("Failed to build descriptor for %s", gguf_path, exc_info=True)
@@ -68,7 +107,7 @@ class GGUFDiscovery:
         if not param_count_b:
             return None
         quant_lower = (quantization or "").lower()
-        if "q4" in quant_lower:
+        if "q4" in quant_lower or "iq" in quant_lower or "q3" in quant_lower:
             bpp = 0.55
         elif "q8" in quant_lower:
             bpp = 1.0

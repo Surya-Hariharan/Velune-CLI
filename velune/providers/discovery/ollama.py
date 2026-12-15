@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 
 import httpx
 
@@ -221,9 +222,12 @@ class OllamaDiscovery:
 
     def _parse_model(self, model_data: dict, gpu_info: dict) -> ModelDescriptor:
         model_id = model_data["name"]
-        details = model_data.get("details", {})
-        quantization = self._extract_quantization(model_id)
-        vram_gb = self._estimate_vram(details, quantization)
+        details = model_data.get("details") or {}
+        # /api/tags reports these per model; the name ("llama3.1:8b") usually
+        # carries neither, so it is only the fallback.
+        quantization = details.get("quantization_level") or self._extract_quantization(model_id)
+        param_count_b = _parse_parameter_size(details.get("parameter_size"))
+        vram_gb = self._estimate_vram_from_params(param_count_b, quantization)
         capabilities = self._classify_capabilities(model_id)
 
         return ModelDescriptor(
@@ -235,13 +239,16 @@ class OllamaDiscovery:
             is_local=True,
             quantization=quantization,
             vram_required_gb=vram_gb,
-            parameter_count_b=details.get("parameter_count"),
+            parameter_count_b=param_count_b,
             speed_tier="medium",
             cost_per_1k_tokens=None,
             location=self.base_url,
             health="unknown",
             tags=["local", "ollama"],
-            metadata={"details": details},
+            metadata={
+                "details": details,
+                **({"family": details["family"]} if details.get("family") else {}),
+            },
         )
 
     def _extract_quantization(self, model_id: str) -> str | None:
@@ -259,12 +266,6 @@ class OllamaDiscovery:
             if key in model_lower:
                 return value
         return None
-
-    def _estimate_vram(self, details: dict, quantization: str | None) -> float | None:
-        param_count = details.get("parameter_count", 0)
-        if not param_count:
-            return None
-        return self._estimate_vram_from_params(param_count / 1e9, quantization)
 
     def _estimate_vram_from_params(
         self, param_count_b: float | None, quantization: str | None
@@ -324,3 +325,14 @@ class OllamaDiscovery:
             profile.embedding = CapabilityLevel.EXPERT
 
         return profile
+
+
+def _parse_parameter_size(value: object) -> float | None:
+    """Billions of parameters from Ollama's ``parameter_size`` ("8.0B", "567.6M")."""
+    if not isinstance(value, str):
+        return None
+    m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([KMBT])\s*", value, re.IGNORECASE)
+    if not m:
+        return None
+    scale = {"K": 1e-6, "M": 1e-3, "B": 1.0, "T": 1e3}[m.group(2).upper()]
+    return float(m.group(1)) * scale

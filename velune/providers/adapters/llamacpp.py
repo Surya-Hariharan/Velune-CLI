@@ -14,6 +14,11 @@ from velune.core.types.model import ModelDescriptor
 from velune.core.types.provider import ProviderCapabilities, ProviderHealth
 from velune.providers.base import ModelProvider
 
+# Context window to load a model with: the model's own trained length, capped so a
+# 128K-context model does not allocate a KV cache that exhausts RAM/VRAM on load.
+_DEFAULT_N_CTX = 4096
+_MAX_N_CTX = 8192
+
 
 class LlamaCppProvider(ModelProvider):
     """Llama.cpp provider for running in-process GGUF models."""
@@ -64,15 +69,25 @@ class LlamaCppProvider(ModelProvider):
             save_model_path(model_id, found)
             return found
 
-        # 3. Interactive prompt — only in a real terminal
-        prompted = resolver.prompt_for_path(model_id)
-        if prompted:
-            save_model_path(model_id, prompted)
-            return prompted
+        # No interactive prompt here: this runs in a worker thread while the REPL
+        # owns the terminal, so input() would hang the session.
+        raise FileNotFoundError(
+            f"GGUF model file not found for ID: {model_id}. Register it by path with "
+            "/model register <path-to-file.gguf>."
+        )
 
-        raise FileNotFoundError(f"GGUF model file not found for ID: {model_id}")
+    @staticmethod
+    def _context_window(model_path: Path) -> int:
+        """The window to load *model_path* with — never the reply length (max_tokens)."""
+        from velune.providers.local_import import read_gguf_metadata
 
-    def _get_model(self, model_id: str, context_window: int = 4096) -> Any:
+        try:
+            trained = read_gguf_metadata(model_path).get("context_length")
+        except (OSError, ValueError):
+            trained = None
+        return min(trained or _DEFAULT_N_CTX, _MAX_N_CTX)
+
+    def _get_model(self, model_id: str, context_window: int | None = None) -> Any:
         """Synchronously get or load the llama_cpp Llama instance."""
         if model_id in self._loaded_models:
             return self._loaded_models[model_id]
@@ -80,6 +95,8 @@ class LlamaCppProvider(ModelProvider):
         from llama_cpp import Llama
 
         model_path = self._resolve_model_path(model_id)
+        if context_window is None:
+            context_window = self._context_window(model_path)
 
         # Load the model in-memory.
         # Using typical defaults, letting it use GPU if compiled with CUDA/metal.
@@ -105,9 +122,9 @@ class LlamaCppProvider(ModelProvider):
         start = time.perf_counter()
 
         try:
-            # Resolve model context window size
-            ctx_len = request.max_tokens or 4096
-            llm = await asyncio.to_thread(self._get_model, request.model_id, ctx_len)
+            # The model's own context window, not max_tokens: using the reply
+            # limit as n_ctx made every prompt longer than it overflow the model.
+            llm = await asyncio.to_thread(self._get_model, request.model_id)
 
             # Map standard messages to llama_cpp chat completions format
             messages = [
@@ -141,8 +158,7 @@ class LlamaCppProvider(ModelProvider):
         await self.initialize()
 
         try:
-            ctx_len = request.max_tokens or 4096
-            llm = await asyncio.to_thread(self._get_model, request.model_id, ctx_len)
+            llm = await asyncio.to_thread(self._get_model, request.model_id)
             messages = [
                 {"role": msg.get("role"), "content": msg.get("content")} for msg in request.messages
             ]

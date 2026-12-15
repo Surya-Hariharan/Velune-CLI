@@ -122,7 +122,8 @@ _GGUF_SCALARS = {
 }
 _GGUF_STRING, _GGUF_ARRAY = 8, 9
 
-# GGUF general.file_type -> quantization label (llama.cpp's LLAMA_FTYPE enum).
+# GGUF general.file_type -> quantization label: llama.cpp's LLAMA_FTYPE enum, as
+# published in the gguf package's LlamaFileType (gaps are retired types).
 _GGUF_FILE_TYPES = {
     0: "F32",
     1: "F16",
@@ -140,8 +141,29 @@ _GGUF_FILE_TYPES = {
     16: "Q5_K_S",
     17: "Q5_K_M",
     18: "Q6_K",
+    19: "IQ2_XXS",
+    20: "IQ2_XS",
+    21: "Q2_K_S",
+    22: "IQ3_XS",
+    23: "IQ3_XXS",
+    24: "IQ1_S",
+    25: "IQ4_NL",
+    26: "IQ3_S",
+    27: "IQ3_M",
+    28: "IQ2_S",
+    29: "IQ2_M",
+    30: "IQ4_XS",
+    31: "IQ1_M",
     32: "BF16",
+    36: "TQ1_0",
+    37: "TQ2_0",
+    38: "MXFP4_MOE",
+    39: "NVFP4",
+    40: "Q1_0",
 }
+
+# llama.cpp's gguf-split names parts "<name>-00001-of-00003.gguf".
+_SPLIT_NAME_RE = re.compile(r"-(\d{5})-of-(\d{5})\.gguf$", re.IGNORECASE)
 
 
 class _Reader:
@@ -212,10 +234,12 @@ def read_gguf_metadata(path: Path, *, budget: int = _MAX_GGUF_HEADER_BYTES) -> d
     """Read the identifying keys from a GGUF header without loading the model.
 
     Returns a dict that may contain ``architecture``, ``name``, ``context_length``,
-    ``quantization``, ``size_label``, ``parameter_count`` and ``gguf_version``.
+    ``quantization``, ``size_label``, ``parameter_count``, ``gguf_version`` and, for
+    one part of a split model, ``split_index``/``split_count`` (1-based).
     Raises ``ValueError`` for a file that is not valid GGUF.
     """
     wanted_suffixes = ("context_length",)
+    wanted_prefixes = ("general.", "split.")
     out: dict[str, Any] = {}
     with open(path, "rb") as fh:
         r = _Reader(fh, budget)
@@ -233,7 +257,7 @@ def read_gguf_metadata(path: Path, *, budget: int = _MAX_GGUF_HEADER_BYTES) -> d
         for _ in range(kv_count):
             key = _read_string(r, count_fmt)
             vtype = r.unpack("<I")
-            keep = key.startswith("general.") or key.endswith(wanted_suffixes)
+            keep = key.startswith(wanted_prefixes) or key.endswith(wanted_suffixes)
             value = _read_value(r, vtype, count_fmt, keep=keep)
             if keep and value is not None:
                 raw[key] = value
@@ -250,6 +274,11 @@ def read_gguf_metadata(path: Path, *, budget: int = _MAX_GGUF_HEADER_BYTES) -> d
         out["size_label"] = raw["general.size_label"]
     if isinstance(raw.get("general.parameter_count"), int):
         out["parameter_count"] = raw["general.parameter_count"]
+    split_count, split_no = raw.get("split.count"), raw.get("split.no")
+    if isinstance(split_count, int) and split_count > 1:
+        out["split_count"] = split_count
+        if isinstance(split_no, int):
+            out["split_index"] = split_no + 1  # split.no is zero-based
     file_type = raw.get("general.file_type")
     if isinstance(file_type, int):
         out["quantization"] = _GGUF_FILE_TYPES.get(file_type, f"type {file_type}")
@@ -262,6 +291,34 @@ def _has_gguf_magic(path: Path) -> bool:
             return fh.read(4) == GGUF_MAGIC
     except OSError:
         return False
+
+
+def gguf_split_part(path: Path, metadata: dict[str, Any] | None = None) -> tuple[int, int] | None:
+    """``(part, total)`` (1-based) if *path* is one part of a split GGUF, else None."""
+    meta = metadata or {}
+    if meta.get("split_count"):
+        return int(meta.get("split_index") or 1), int(meta["split_count"])
+    m = _SPLIT_NAME_RE.search(path.name)
+    if m and int(m.group(2)) > 1:
+        return int(m.group(1)), int(m.group(2))
+    return None
+
+
+def is_gguf_projector(path: Path, metadata: dict[str, Any] | None = None) -> bool:
+    """True for a multimodal projector (``mmproj``): a vision add-on, not a model."""
+    if (metadata or {}).get("architecture") == "clip":
+        return True
+    return path.name.lower().startswith("mmproj")
+
+
+def split_gguf_message(path: Path, part: int, total: int) -> str:
+    first = _SPLIT_NAME_RE.sub(f"-00001-of-{total:05d}.gguf", path.name)
+    merged = _SPLIT_NAME_RE.sub(".gguf", path.name)
+    return (
+        f"This is part {part} of {total} of a split GGUF model; Velune imports single-file "
+        "models only. Merge the parts with llama.cpp first — "
+        f'llama-gguf-split --merge "{first}" "{merged}" — then register {merged}.'
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -320,6 +377,19 @@ def inspect_path(raw: str | os.PathLike[str]) -> PathInspection:
                 return PathInspection(
                     path, PathKind.UNSUPPORTED, f"GGUF file with an unreadable header: {exc}"
                 )
+            if is_gguf_projector(path, meta):
+                return PathInspection(
+                    path,
+                    PathKind.UNSUPPORTED,
+                    "This is a vision projector (mmproj), an add-on to a model rather than a "
+                    "model. Register the main model file in the same folder instead.",
+                    metadata=meta,
+                )
+            split = gguf_split_part(path, meta)
+            if split:
+                return PathInspection(
+                    path, PathKind.UNSUPPORTED, split_gguf_message(path, *split), metadata=meta
+                )
             size = _size(path)
             details = ", ".join(
                 str(v)
@@ -367,7 +437,15 @@ def inspect_path(raw: str | os.PathLike[str]) -> PathInspection:
         return PathInspection(path, PathKind.NOT_ACCESSIBLE, f"Could not list the folder: {exc}")
     files = {e.name: e for e in entries if e.is_file()}
     ggufs = sorted(
-        (Path(e.path) for name, e in files.items() if name.lower().endswith(".gguf")),
+        (
+            Path(e.path)
+            for name, e in files.items()
+            if name.lower().endswith(".gguf")
+            and not is_gguf_projector(Path(name))
+            # Parts 2+ of a split model are not separate models; part 1 stays
+            # listed so choosing it explains how to merge them.
+            and (gguf_split_part(Path(name)) or (1, 1))[0] == 1
+        ),
         key=lambda p: p.name,
     )
     safetensors = sorted(

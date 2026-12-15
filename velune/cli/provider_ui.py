@@ -120,7 +120,9 @@ def _local_status(pid: str) -> str:
         try:
             import httpx
 
-            resp = httpx.get("http://localhost:1234/v1/models", timeout=0.5)
+            from velune.providers.endpoints import provider_base_url
+
+            resp = httpx.get(f"{provider_base_url('lmstudio')}/models", timeout=0.5)
             return "running" if resp.status_code == 200 else "offline"
         except Exception:
             return "offline"

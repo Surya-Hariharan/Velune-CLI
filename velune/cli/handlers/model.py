@@ -822,10 +822,10 @@ def restore_active_model(repl: VeluneREPL) -> None:
 
 
 async def _model_discover(repl: VeluneREPL) -> None:
-    from velune.providers.endpoints import ollama_base_url
+    from velune.providers.endpoints import ollama_base_url, provider_base_url
 
     repl.console.print(
-        f"[dim]Discovering models — Ollama ({ollama_base_url()}), LM Studio (:1234), "
+        f"[dim]Discovering models — Ollama ({ollama_base_url()}), LM Studio ({provider_base_url('lmstudio')}), "
         "OpenAI-compatible servers (:8000/:8080/:3000), "
         "and configured cloud providers...[/dim]"
     )

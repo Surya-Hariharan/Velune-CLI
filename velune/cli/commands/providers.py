@@ -87,7 +87,9 @@ def _is_configured(pid: str) -> bool:
             try:
                 import httpx
 
-                r = httpx.get("http://localhost:1234/v1/models", timeout=1.0)
+                from velune.providers.endpoints import provider_base_url
+
+                r = httpx.get(f"{provider_base_url('lmstudio')}/models", timeout=1.0)
                 return r.status_code == 200
             except Exception:
                 return False

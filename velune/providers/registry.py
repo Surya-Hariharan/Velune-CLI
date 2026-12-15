@@ -176,9 +176,13 @@ class ProviderRegistry:
 
         lmstudio_url = self._resolve_base_url(
             cfg.lmstudio.base_url if cfg and cfg.lmstudio else None,
-            "http://localhost:1234/v1",
+            endpoints.DEFAULT_BASE_URLS["lmstudio"],
             provider_id="lmstudio",
+            # No key is ever sent to LM Studio, so plain http to a LAN host (the
+            # server on another machine) is allowed, as for Ollama.
+            keyless=True,
         )
+        endpoints.configure_base_url("lmstudio", lmstudio_url)
         self.register_factory(
             "lmstudio",
             self._provider_factory(

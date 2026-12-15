@@ -813,24 +813,27 @@ def _check_memory_embedding() -> dict:
 def _check_lm_studio() -> dict:
     import httpx
 
+    from velune.providers.endpoints import provider_base_url
+
+    base = provider_base_url("lmstudio")
     try:
-        r = httpx.get("http://localhost:1234/v1/models", timeout=3.0)
+        r = httpx.get(f"{base}/models", timeout=3.0)
         if r.status_code == 200:
             return {
                 "name": "LM Studio Connectivity",
                 "status": "ok",
-                "message": "Connected successfully to http://localhost:1234.",
+                "message": f"Connected successfully to {base}.",
             }
         return {
             "name": "LM Studio Connectivity",
             "status": "warn",
-            "message": f"Connected to http://localhost:1234 but received status {r.status_code}.",
+            "message": f"Connected to {base} but received status {r.status_code}.",
         }
     except Exception:
         return {
             "name": "LM Studio Connectivity",
             "status": "warn",
-            "message": "Not running or not accessible at http://localhost:1234.",
+            "message": f"Not running or not accessible at {base}.",
         }
 
 

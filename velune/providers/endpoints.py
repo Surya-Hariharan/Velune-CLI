@@ -92,6 +92,9 @@ DEFAULT_BASE_URLS: dict[str, str] = {
     "openai": "https://api.openai.com/v1",
     "anthropic": "https://api.anthropic.com",
     "nvidia": "https://integrate.api.nvidia.com/v1",
+    # Keyless local server; ``[providers.lmstudio] base_url`` moves it to another
+    # port or machine, and discovery/doctor must follow it like chat does.
+    "lmstudio": "http://localhost:1234/v1",
 }
 
 _configured_base_urls: dict[str, str] = {}

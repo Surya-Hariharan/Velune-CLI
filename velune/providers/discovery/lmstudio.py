@@ -14,14 +14,20 @@ class LMStudioDiscovery:
 
     def __init__(self):
         self.provider_id = "lmstudio"
-        self.base_url = "http://localhost:1234"
+
+    @property
+    def base_url(self) -> str:
+        """The OpenAI-style base (``…/v1``) chat uses: config override or default."""
+        from velune.providers.endpoints import provider_base_url
+
+        return provider_base_url("lmstudio")
 
     @classmethod
     async def is_running(cls) -> bool:
         """Return True if the LM Studio server is reachable."""
         try:
             async with httpx.AsyncClient(timeout=2.0) as client:
-                r = await client.head("http://localhost:1234")
+                r = await client.get(f"{cls().base_url}/models")
                 return r.status_code < 500
         except Exception:
             return False
@@ -32,7 +38,7 @@ class LMStudioDiscovery:
 
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
-                response = await client.get(f"{self.base_url}/v1/models")
+                response = await client.get(f"{self.base_url}/models")
                 response.raise_for_status()
                 data = response.json()
 

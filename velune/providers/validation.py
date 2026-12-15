@@ -593,9 +593,12 @@ async def _validate_lmstudio(_api_key: str = "") -> ValidationResult:
     """LM Studio is local and keyless — just check reachability."""
     import httpx
 
+    from velune.providers.endpoints import provider_base_url
+
+    base = provider_base_url("lmstudio")
     try:
         async with httpx.AsyncClient(timeout=3.0) as client:
-            resp = await client.get("http://localhost:1234/v1/models")
+            resp = await client.get(f"{base}/models")
         if resp.status_code == 200:
             data = resp.json()
             models = [m["id"] for m in data.get("data", [])]
@@ -609,13 +612,14 @@ async def _validate_lmstudio(_api_key: str = "") -> ValidationResult:
         return ValidationResult(
             "lmstudio",
             ValidationStatus.UNKNOWN_ERROR,
-            f"LM Studio returned HTTP {resp.status_code}.",
+            f"LM Studio at {base} returned HTTP {resp.status_code}.",
         )
     except Exception:
         return ValidationResult(
             "lmstudio",
             ValidationStatus.NETWORK_ERROR,
-            "LM Studio server is not running. Open LM Studio and start the server.",
+            f"LM Studio server is not reachable at {base}. Open LM Studio and start the "
+            "server, or set [providers.lmstudio] base_url to where it runs.",
         )
 
 
