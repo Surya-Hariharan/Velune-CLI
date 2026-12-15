@@ -162,7 +162,27 @@ class ModelCapabilityRegistry:
             # Keep the catalog exactly as it was: a failed scan is not an empty one.
             logger.error("Failed to discover models during catalog refresh: %s", e)
             return
+        await self._apply_scan(report, probe=True)
 
+    async def refresh_provider(self, provider_id: str) -> None:
+        """Re-list one provider's models; every other provider's entries are kept.
+
+        Seconds instead of a full scan (16 discoverers, port probes, a GGUF
+        walk), and no probe prompts: used when a local server is found running
+        or a model store is registered, where the user is waiting to pick a model.
+        """
+        scan_one = getattr(self.scanner, "scan_provider_detailed", None)
+        if scan_one is None:
+            await self.refresh()
+            return
+        try:
+            report = await scan_one(provider_id)
+        except Exception as e:
+            logger.error("Failed to discover %s models: %s", provider_id, e)
+            return
+        await self._apply_scan(report, probe=False)
+
+    async def _apply_scan(self, report: ScanReport, *, probe: bool) -> None:
         self.last_scan_failures = dict(report.failed)
         merged = self._merge(self.list_all(), report)
         try:
@@ -173,10 +193,11 @@ class ModelCapabilityRegistry:
         fresh = [m for m in report.models if (m.provider_id, m.model_id) in merged]
         for model in merged.values():
             _coerce_capabilities(model)
-        try:
-            await self._probe(fresh)
-        except Exception as exc:  # probing is best-effort; never lose the catalog over it
-            logger.debug("Model probing failed: %s", exc)
+        if probe:
+            try:
+                await self._probe(fresh)
+            except Exception as exc:  # probing is best-effort; never lose the catalog over it
+                logger.debug("Model probing failed: %s", exc)
 
         self._replace(merged.values())
         logger.info(

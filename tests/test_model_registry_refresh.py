@@ -326,3 +326,55 @@ async def test_ollama_validation_uses_ollama_host(monkeypatch):
     result = await validate_provider("ollama")
     assert result.ok and result.models == ["qwen:7b"]
     assert seen[0].url.host == "gpu-box" and seen[0].url.port == 11500
+
+
+# ── One provider at a time (a local server found running, a store registered) ──
+
+
+async def test_refresh_provider_lists_one_provider_and_keeps_the_rest(registry):
+    await _refresh(registry, models=[_m("gpt-4o", "openai")], refreshed={"openai"})
+
+    async def scan_provider_detailed(provider_id):
+        assert provider_id == "ollama"
+        return ScanReport(
+            models=[
+                _m("qwen2.5-coder:7b", "ollama", local=True),
+                _m("phi3:mini", "ollama", local=True),
+            ],
+            refreshed={"ollama"},
+        )
+
+    registry.scanner_double.scan_provider_detailed = scan_provider_detailed
+
+    async def no_probes(_models):
+        raise AssertionError("refresh_provider must not run probe prompts")
+
+    registry._probe = no_probes
+    await registry.refresh_provider("ollama")
+
+    assert _ids(registry) == {
+        ("openai", "gpt-4o"),
+        ("ollama", "qwen2.5-coder:7b"),
+        ("ollama", "phi3:mini"),
+    }
+    assert all(is_available(m) for m in registry.list_all())
+
+
+async def test_repl_loads_a_running_ollamas_models_only_when_missing(registry):
+    from types import SimpleNamespace
+
+    from velune.cli.repl import VeluneREPL
+
+    calls: list[str] = []
+
+    async def refresh_provider(pid):
+        calls.append(pid)
+
+    registry.refresh_provider = refresh_provider
+    repl = SimpleNamespace(container=SimpleNamespace(get=lambda _key: registry))
+
+    await VeluneREPL._load_ollama_models_if_missing(repl)  # empty catalog
+    await _refresh(registry, models=[_m("phi3:mini", "ollama", local=True)], refreshed={"ollama"})
+    await VeluneREPL._load_ollama_models_if_missing(repl)  # already listed
+
+    assert calls == ["ollama"]

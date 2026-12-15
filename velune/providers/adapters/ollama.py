@@ -13,11 +13,53 @@ from velune.core.errors.provider import InferenceError, ProviderConnectionError
 from velune.core.types.inference import InferenceRequest, InferenceResponse, StreamChunk
 from velune.core.types.model import CapabilityLevel, ModelDescriptor
 from velune.core.types.provider import ProviderCapabilities, ProviderHealth
+from velune.providers.adapters._http_errors import _error_detail, raise_typed_http_error
 from velune.providers.adapters._messages import openai_messages
-from velune.providers.adapters._toolcalls import parse_ollama_tool_calls
+from velune.providers.adapters._toolcalls import (
+    _TEXT_CALL_OPENERS,
+    parse_ollama_tool_calls,
+    parse_text_tool_calls,
+    text_call_may_start,
+)
 from velune.providers.base import ModelProvider
 
 logger = logging.getLogger("velune.providers.adapters.ollama")
+
+
+def ollama_messages(messages: list[dict]) -> list[dict]:
+    """*messages* in Ollama's chat format (input is not mutated).
+
+    The tool loop records assistant tool calls in the OpenAI shape, where
+    ``function.arguments`` is a JSON *string*. Ollama's ``/api/chat`` requires an
+    object there and rejects the whole request ("Value looks like object, but
+    can't find closing '}' symbol"), so every turn after a tool ran failed.
+    """
+    out = openai_messages(messages)
+    if not any(m.get("tool_calls") for m in out):
+        return out
+    converted = []
+    for message in out:
+        calls = message.get("tool_calls")
+        if not calls:
+            converted.append(message)
+            continue
+        fixed = []
+        for call in calls:
+            fn = dict(call.get("function") or {})
+            args = fn.get("arguments")
+            if isinstance(args, str):
+                try:
+                    parsed = json.loads(args) if args.strip() else {}
+                except ValueError:
+                    parsed = {"_raw_arguments": args}
+                fn["arguments"] = parsed if isinstance(parsed, dict) else {"value": parsed}
+            fixed.append({**call, "function": fn})
+        converted.append({**message, "tool_calls": fixed})
+    return converted
+
+
+# Ollama's 400 for a model without tool support ("<model> does not support tools").
+_NO_TOOLS_ERROR = "does not support tools"
 
 
 class OllamaProvider(ModelProvider):
@@ -36,6 +78,9 @@ class OllamaProvider(ModelProvider):
             base_url = ollama_base_url()
         self._base_url = base_url
         self.client: httpx.AsyncClient | None = None
+        # Models Ollama said cannot take tool definitions (completion-only, e.g.
+        # phi3). Their requests are sent without tools instead of failing.
+        self._no_tool_models: set[str] = set()
         self._capabilities = ProviderCapabilities(
             supports_streaming=True,
             supports_function_calling=True,
@@ -140,103 +185,173 @@ class OllamaProvider(ModelProvider):
         except httpx.HTTPError as e:
             raise ProviderConnectionError(f"Failed to fetch models from Ollama: {e}")
 
+    def _chat_payload(self, request: InferenceRequest, *, stream: bool) -> dict:
+        options: dict = {
+            "temperature": request.temperature,
+            "num_predict": request.max_tokens,
+            "top_p": request.top_p,
+        }
+        if request.stop_sequences:
+            options["stop"] = request.stop_sequences
+        payload: dict = {
+            "model": request.model_id,
+            "messages": ollama_messages(request.messages),
+            "stream": stream,
+            "options": options,
+        }
+        # Ollama (>=0.3) accepts OpenAI-format tool definitions natively, but
+        # only for models whose template supports them.
+        if request.tools and request.model_id not in self._no_tool_models:
+            payload["tools"] = request.tools
+        return payload
+
+    def _learn_no_tools(self, payload: dict, exc: httpx.HTTPStatusError) -> bool:
+        """True if Ollama rejected *payload* only because the model has no tool support.
+
+        The model is remembered, so the caller can resend once without tools: a
+        completion-only model then still answers (it just cannot call tools),
+        instead of every turn failing with HTTP 400.
+        """
+        if "tools" not in payload or exc.response.status_code != 400:
+            return False
+        if _NO_TOOLS_ERROR not in _error_detail(exc):
+            return False
+        self._no_tool_models.add(payload["model"])
+        logger.info("%s does not support tool calling; continuing without tools.", payload["model"])
+        return True
+
     async def infer(self, request: InferenceRequest) -> InferenceResponse:
         """Synchronous chat inference."""
         await self.initialize()
         assert self.client is not None
         start = time.perf_counter()
+        for attempt in range(2):
+            payload = self._chat_payload(request, stream=False)
+            try:
+                response = await self.client.post("/api/chat", json=payload)
+                response.raise_for_status()
+                break
+            except httpx.HTTPStatusError as e:
+                if attempt == 0 and self._learn_no_tools(payload, e):
+                    continue
+                raise_typed_http_error("Ollama", e, f"chat with {request.model_id}")
+            except httpx.HTTPError as e:
+                raise InferenceError(f"Ollama inference failed: {e}") from e
         try:
-            payload = {
-                "model": request.model_id,
-                "messages": openai_messages(request.messages),
-                "stream": False,
-                "options": {
-                    "temperature": request.temperature,
-                    "num_predict": request.max_tokens,
-                    "top_p": request.top_p,
-                },
-            }
-            if request.stop_sequences:
-                payload["options"]["stop"] = request.stop_sequences
-            # Ollama (>=0.3) accepts OpenAI-format tool definitions natively.
-            # Tool calling requires the non-streaming chat endpoint, which this is.
-            if request.tools:
-                payload["tools"] = request.tools
-
-            response = await self.client.post("/api/chat", json=payload)
-            response.raise_for_status()
             data = response.json()
-            latency = (time.perf_counter() - start) * 1000.0
+        except ValueError as e:
+            raise InferenceError(f"Ollama returned an unreadable response: {e}") from e
+        latency = (time.perf_counter() - start) * 1000.0
 
-            if latency > 30000.0:
-                logger.warning(
-                    "Slow inference on %s (%.1fs). Consider a smaller model for your hardware.",
-                    request.model_id,
-                    latency / 1000.0,
-                )
-
-            message = data.get("message", {})
-            tool_calls = parse_ollama_tool_calls(message)
-            return InferenceResponse(
-                content=message.get("content") or "",
-                model_id=request.model_id,
-                finish_reason="tool_calls" if tool_calls else data.get("done_reason", "stop"),
-                tokens_used=data.get("eval_count", 0) + data.get("prompt_eval_count", 0),
-                latency_ms=latency,
-                tool_calls=tool_calls,
+        if latency > 30000.0:
+            logger.warning(
+                "Slow inference on %s (%.1fs). Consider a smaller model for your hardware.",
+                request.model_id,
+                latency / 1000.0,
             )
-        except httpx.HTTPError as e:
-            raise InferenceError(f"Ollama inference failed: {e}")
+
+        message = data.get("message", {})
+        content = message.get("content") or ""
+        tool_calls = parse_ollama_tool_calls(message)
+        if not tool_calls and "tools" in payload:
+            written = parse_text_tool_calls(content, request.tools)
+            if written:
+                tool_calls, content = written
+        return InferenceResponse(
+            content=content,
+            model_id=request.model_id,
+            finish_reason="tool_calls" if tool_calls else data.get("done_reason", "stop"),
+            tokens_used=data.get("eval_count", 0) + data.get("prompt_eval_count", 0),
+            latency_ms=latency,
+            tool_calls=tool_calls,
+        )
 
     async def stream(self, request: InferenceRequest) -> AsyncIterator[StreamChunk]:
         """Streaming chat completion."""
         await self.initialize()
         assert self.client is not None
-        try:
-            payload = {
-                "model": request.model_id,
-                "messages": openai_messages(request.messages),
-                "stream": True,
-                "options": {
-                    "temperature": request.temperature,
-                    "num_predict": request.max_tokens,
-                    "top_p": request.top_p,
-                },
-            }
-            if request.stop_sequences:
-                payload["options"]["stop"] = request.stop_sequences
-            if request.tools:
-                payload["tools"] = request.tools
+        # Ollama streams tool calls as complete objects on a message,
+        # not as fragments — collect them and emit one final chunk.
+        pending_tool_calls = []
+        for attempt in range(2):
+            payload = self._chat_payload(request, stream=True)
+            try:
+                async with self.client.stream("POST", "/api/chat", json=payload) as response:
+                    if response.is_error:
+                        await response.aread()  # so the error carries Ollama's message
+                    response.raise_for_status()
+                    # A model may write a tool call into its text (see
+                    # parse_text_tool_calls). Text from a possible start of one
+                    # is held back until the reply ends, so raw call JSON is not
+                    # shown; anything that is not a call is released then.
+                    watch = "tools" in payload
+                    held = ""
+                    holding = False
+                    # Text already released on the current line: an opener after
+                    # it is mid-line (part of the answer), not a call.
+                    line_out = ""
+                    async for line in response.aiter_lines():
+                        if not line:
+                            continue
+                        try:
+                            data = json.loads(line)
+                        except json.JSONDecodeError:
+                            continue
+                        if "message" not in data:
+                            continue
+                        calls = parse_ollama_tool_calls(data["message"])
+                        if calls:
+                            pending_tool_calls.extend(calls)
+                        content = data["message"].get("content") or ""
+                        if watch:
+                            held += content
+                            content = ""
+                            if not holding:
+                                idx = text_call_may_start(line_out + held) - len(line_out)
+                                if idx >= 0:
+                                    content, held, holding = held[:idx], held[idx:], True
+                                else:
+                                    # Keep a partial opener ("<tool", "``") split
+                                    # across chunks; release everything else.
+                                    cut = held.rfind("\n") + 1
+                                    tail = (held[cut:] if cut else line_out + held).lstrip()
+                                    if tail and any(o.startswith(tail) for o in _TEXT_CALL_OPENERS):
+                                        content, held = held[:cut], held[cut:]
+                                    else:
+                                        content, held = held, ""
+                                released = line_out + content
+                                line_out = released[released.rfind("\n") + 1 :]
+                            if data.get("done") and held:
+                                written = (
+                                    None
+                                    if pending_tool_calls
+                                    else parse_text_tool_calls(held, request.tools)
+                                )
+                                if written:
+                                    pending_tool_calls.extend(written[0])
+                                    content += written[1]
+                                else:
+                                    content += held
+                                held = ""
+                        yield StreamChunk(content=content, finish_reason=data.get("done_reason"))
+                    if held:  # the stream ended without its final "done" line
+                        yield StreamChunk(content=held)
+                break
+            except httpx.HTTPStatusError as e:
+                # A rejected request fails before anything is yielded, so a
+                # resend without tools cannot repeat output.
+                if attempt == 0 and self._learn_no_tools(payload, e):
+                    continue
+                raise_typed_http_error("Ollama", e, f"chat with {request.model_id}")
+            except httpx.HTTPError as e:
+                raise InferenceError(f"Ollama streaming failed: {e}") from e
 
-            # Ollama streams tool calls as complete objects on a message,
-            # not as fragments — collect them and emit one final chunk.
-            pending_tool_calls = []
-            async with self.client.stream("POST", "/api/chat", json=payload) as response:
-                response.raise_for_status()
-                async for line in response.aiter_lines():
-                    if not line:
-                        continue
-                    try:
-                        data = json.loads(line)
-                        if "message" in data:
-                            calls = parse_ollama_tool_calls(data["message"])
-                            if calls:
-                                pending_tool_calls.extend(calls)
-                            yield StreamChunk(
-                                content=data["message"].get("content") or "",
-                                finish_reason=data.get("done_reason"),
-                            )
-                    except json.JSONDecodeError:
-                        continue
-
-            if pending_tool_calls:
-                yield StreamChunk(
-                    content="",
-                    finish_reason="tool_calls",
-                    metadata={"tool_calls": pending_tool_calls},
-                )
-        except httpx.HTTPError as e:
-            raise InferenceError(f"Ollama streaming failed: {e}")
+        if pending_tool_calls:
+            yield StreamChunk(
+                content="",
+                finish_reason="tool_calls",
+                metadata={"tool_calls": pending_tool_calls},
+            )
 
     async def embed(self, texts: list[str], model_id: str) -> list[list[float]]:
         """Batch embedding generation."""

@@ -183,6 +183,28 @@ def test_render_council_failure_names_rejected_provider(monkeypatch):
     assert "velune provider add groq" in buffer.getvalue()
 
 
+def test_a_local_model_failure_does_not_blame_an_api_key(monkeypatch):
+    """Ollama has no key: the generic hint sent users after one that cannot exist."""
+    from velune.cli.commands import ask as ask_mod
+
+    monkeypatch.setattr("velune.providers.keystore.list_invalid_providers", lambda: [])
+    import io
+
+    from rich.console import Console
+
+    buffer = io.StringIO()
+    monkeypatch.setattr(ask_mod, "console", Console(file=buffer, width=200))
+    ask_mod._render_council_failure(
+        SimpleNamespace(json_mode=False),
+        "researcher failed: InvalidRequestError: Ollama rejected the request as malformed "
+        "(HTTP 400) during chat with phi3:mini. Provider said: invalid options",
+    )
+    out = buffer.getvalue()
+    assert "API key" not in out
+    assert "Provider said: invalid options" in out
+    assert "local model server" in out
+
+
 async def test_ask_exits_nonzero_on_council_failure(monkeypatch, tmp_path, capsys):
     """End-to-end through _ask_with_runtime: a failed council run → typer.Exit(1)."""
     import json

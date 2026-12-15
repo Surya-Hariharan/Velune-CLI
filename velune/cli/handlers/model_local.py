@@ -229,7 +229,8 @@ async def _register_store(repl: VeluneREPL, inspection) -> None:
     registry = _registry(repl)
     if registry is None:
         return
-    await registry.refresh()
+    # Only Ollama can serve a store: re-list it (seconds), not every provider.
+    await registry.refresh_provider("ollama")
     names = set(inspection.store_models)
     found = [m for m in registry.list_all() if m.provider_id == "ollama" and m.model_id in names]
     served = [m for m in found if is_available(m)]

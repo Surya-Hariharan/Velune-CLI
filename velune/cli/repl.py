@@ -658,7 +658,29 @@ class VeluneREPL:
             # A machine either runs Ollama or it doesn't; once the answer has held for a while,
             # probe less often (5 s -> 30 s) and go back to 5 s the moment it changes.
             stable_ticks = stable_ticks + 1 if self._ollama_live == previous else 0
+            if self._ollama_live and not previous:
+                await self._load_ollama_models_if_missing()
             await asyncio.sleep(backoff_delay(5.0, stable_ticks, 30.0))
+
+    async def _load_ollama_models_if_missing(self) -> None:
+        """List a running Ollama's models when the catalog has none usable from it.
+
+        The REPL does not scan at startup (to start fast), so with no cached
+        catalog a user whose Ollama was running and full of models saw "no
+        model selected", and /model told them to pull models they already had.
+        """
+        from velune.models.registry import is_available
+
+        try:
+            registry = self.container.get("runtime.model_registry")
+        except Exception:
+            return
+        if any(m.provider_id == "ollama" and is_available(m) for m in registry.list_all()):
+            return
+        try:
+            await registry.refresh_provider("ollama")
+        except Exception as exc:
+            _log.debug("Could not list Ollama models: %s", exc)
 
     # ------------------------------------------------------------------
     # Home surface (empty-transcript header + runtime summary)

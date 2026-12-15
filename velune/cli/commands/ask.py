@@ -240,6 +240,18 @@ def _render_council_failure(cli_context: CLIContext, message: str) -> None:
                 f"\nYour [bold]{pid}[/bold] API key was rejected by the provider.\n"
                 f"  [bold white]Fix:[/bold white] [bold green]velune provider add {pid}[/bold green]"
             )
+    elif "Ollama" in message or "LM Studio" in message:
+        # A local server has no API key; pointing at one sent people the wrong way.
+        lines.append(
+            "\nThe local model server returned this error."
+            + (
+                ""
+                if "Provider said:" in message
+                else " Check that it is running and has the model."
+            )
+            + "\n  [bold white]Check:[/bold white] [bold green]velune doctor check[/bold green]"
+            "  [dim]or[/dim]  [bold green]velune models list[/bold green]"
+        )
     else:
         lines.append(
             "\nCommon causes: an invalid or expired API key, a model the provider no "

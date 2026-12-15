@@ -68,7 +68,13 @@ def test_every_openai_compatible_adapter_uses_the_sanitizer(module, cls):
 
     source = inspect.getsource(importlib.import_module(module))
     assert '"messages": request.messages' not in source
-    assert "openai_messages(request.messages)" in source
+    # Ollama wraps the sanitizer (it also turns tool-call arguments into objects);
+    # tests/test_ollama_adapter.py checks that is_error is still stripped there.
+    assert (
+        "openai_messages(request.messages)" in source
+        or "ollama_messages(request.messages)" in source
+        and "out = openai_messages(messages)" in source
+    )
 
 
 def _status_error(status: int, body: str) -> httpx.HTTPStatusError:
