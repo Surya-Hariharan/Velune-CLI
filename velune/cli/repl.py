@@ -1116,6 +1116,9 @@ class VeluneREPL:
         from velune.cli.inline_flow import FlowCancelled
 
         parts = text[1:].split(None, 1)
+        if not parts:  # a bare "/" (or "/" plus spaces) names no command
+            self.console.print("[dim]Type /help to see all commands.[/dim]")
+            return
         cmd_name = parts[0].lower()
         args = parts[1] if len(parts) > 1 else ""
 

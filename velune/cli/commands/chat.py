@@ -27,6 +27,18 @@ def chat_command(
     if not isinstance(cli_context, CLIContext):
         raise typer.BadParameter("CLI context was not properly initialized")
 
+    from velune.cli.interactive.tty import is_interactive_tty
+
+    if not is_interactive_tty():
+        # The REPL needs a real console (piped stdin, CI and Git Bash/MSYS2 have
+        # none); say so instead of letting prompt_toolkit raise a raw traceback.
+        cli_context.runtime.console.print(
+            "Velune's REPL needs an interactive terminal. Try Windows Terminal, "
+            "PowerShell, or cmd.exe (under Git Bash/MSYS2/Cygwin, run with winpty). "
+            "For scripts, use `velune ask` or `velune run`."
+        )
+        raise typer.Exit(code=1)
+
     from velune.kernel.entrypoint import launch
 
     launch(cli_context.runtime, plain=plain, resume_session=session_id)

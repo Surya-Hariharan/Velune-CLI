@@ -49,6 +49,14 @@ class FileDiff:
     is_deletion: bool
 
 
+def _display_path(path: Path) -> str:
+    """*path* relative to the current folder when it is inside it, else as given."""
+    try:
+        return str(path.resolve().relative_to(Path.cwd().resolve()))
+    except (ValueError, OSError):
+        return str(path)
+
+
 def _lf(text: str) -> str:
     """*text* with every line ending (CRLF, lone CR) as LF — the form ``read_text`` yields."""
     return text.replace("\r\n", "\n").replace("\r", "\n")
@@ -143,7 +151,7 @@ class DiffPreview:
         from rich.panel import Panel
         from rich.syntax import Syntax
 
-        rel = str(diff.path)
+        rel = _display_path(diff.path)
 
         if diff.is_new_file:
             title = f"[green]NEW FILE[/green] {rel}"
@@ -166,7 +174,7 @@ class DiffPreview:
             lang = self._detect_language(diff.path)
             self.console.print(
                 Panel(
-                    Syntax(diff.proposed, lang, theme="monokai", line_numbers=True),
+                    Syntax(diff.proposed.rstrip("\n"), lang, theme="monokai", line_numbers=True),
                     title=title,
                     border_style="green",
                 )
@@ -174,8 +182,8 @@ class DiffPreview:
             return
 
         # Unified diff for modifications
-        original_lines = diff.original.splitlines(keepends=True)
-        proposed_lines = diff.proposed.splitlines(keepends=True)
+        original_lines = diff.original.splitlines()
+        proposed_lines = diff.proposed.splitlines()
 
         udiff = list(
             difflib.unified_diff(

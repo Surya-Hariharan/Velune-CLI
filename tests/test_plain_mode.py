@@ -112,11 +112,32 @@ def test_velune_chat_opens_the_main_repl_and_forwards_the_session(monkeypatch):
 
     calls = []
     monkeypatch.setattr(entrypoint, "launch", lambda runtime, **kw: calls.append((runtime, kw)))
+    monkeypatch.setattr("velune.cli.interactive.tty.is_interactive_tty", lambda: True)
     runtime = SimpleNamespace()
     ctx = SimpleNamespace(obj=CLIContext.__new__(CLIContext))
     ctx.obj.runtime = runtime
     chat.chat_command(ctx, session_id="abc123", plain=True)
     assert calls == [(runtime, {"plain": True, "resume_session": "abc123"})]
+
+
+def test_velune_chat_without_a_console_explains_instead_of_crashing(monkeypatch):
+    import typer
+
+    from velune.cli.commands import chat
+    from velune.cli.context import CLIContext
+    from velune.kernel import entrypoint
+
+    printed = []
+    launched = []
+    monkeypatch.setattr(entrypoint, "launch", lambda *a, **k: launched.append(1))
+    monkeypatch.setattr("velune.cli.interactive.tty.is_interactive_tty", lambda: False)
+    ctx = SimpleNamespace(obj=CLIContext.__new__(CLIContext))
+    ctx.obj.runtime = SimpleNamespace(console=SimpleNamespace(print=printed.append))
+    with pytest.raises(typer.Exit) as exc:
+        chat.chat_command(ctx, session_id=None, plain=False)
+    assert exc.value.exit_code == 1
+    assert not launched
+    assert "interactive terminal" in printed[0]
 
 
 def test_cli_root_callback_exposes_plain_option():
