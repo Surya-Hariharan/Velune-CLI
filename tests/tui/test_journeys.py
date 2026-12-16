@@ -387,39 +387,52 @@ def test_dashboard_then_project_picker_keeps_the_screen_intact(repl, tmp_path):
     assert_clean_frame(s)
 
 
-def test_model_locate_browses_in_the_palette_and_registers(repl, tmp_path):
-    """/model locate's folder browser runs in the REPL's palette, start to finish."""
+def test_connect_ollama_browses_drives_in_the_palette_and_registers(repl, tmp_path):
+    """/connect ollama: pick "Browse", walk from the drive list, register a store."""
     s = repl
     store = tmp_path / "sandbox" / "home" / "ollama-models"  # under the session's ~
     (store / "manifests").mkdir(parents=True)
     (store / "blobs").mkdir()
 
-    flows.run_command(s, "/model locate")
-    s.wait_for("LOCATE YOUR OLLAMA MODEL STORE", 20)
+    flows.run_command(s, "/connect ollama")
+    s.wait_for("CONNECT OLLAMA", 30)
     assert_clean_frame(s)
+    s.type("Browse")
+    time.sleep(0.4)
+    s.key("enter")
+    s.wait_for("PICK A DRIVE OR FOLDER", 20)
+    s.wait_for("Home folder", 10)  # opens on the drive list, not inside ~
+    s.key("enter")  # the Home folder row is first
+    time.sleep(0.4)
     s.type("ollama-models")
     s.wait_for("Ollama store", 10)
     s.key("enter")  # into the folder
     s.wait_for("valid Ollama store", 10)
     s.key("enter")  # "[ Use this folder ]" is the first row
-    s.wait_for("Registered model location", 15)
-    s.wait_gone("LOCATE YOUR OLLAMA MODEL STORE", 10)
+    s.wait_for("Registered model location", 20)
     flows.idle(s)
     assert_clean_frame(s)
-    assert "↑↓ navigate" not in s.text()
 
 
-def test_model_locate_esc_cancels_cleanly(repl):
+def test_connect_ollama_esc_cancels_cleanly(repl):
     s = repl
-    flows.run_command(s, "/model locate")
-    s.wait_for("LOCATE YOUR OLLAMA MODEL STORE", 20)
+    flows.run_command(s, "/connect ollama")
+    s.wait_for("Browse for a", 30)  # the menu itself, not just its spinner
     s.key("esc")
-    s.wait_for("Cancelled.", 10)
+    s.wait_gone("Browse for a", 10)
     flows.idle(s)
     assert_clean_frame(s)
     s.type("still-typing")
     s.wait_for("❯ still-typing", 10)
     s.key("ctrl-u")
+
+
+def test_old_model_subcommands_point_at_connect(repl):
+    s = repl
+    flows.run_command(s, "/model locate")
+    s.wait_for("has moved", 20)
+    flows.idle(s)
+    assert_clean_frame(s)
 
 
 def test_new_session_command_resets_view(connected):

@@ -1,4 +1,4 @@
-"""``/model register``, ``/model recheck`` and ``/model relocate``.
+"""The local-model engine behind ``/connect``: register, re-check and relocate.
 
 Local models live on drives and behind servers that come and go. These
 commands are the recovery surface for that: register a model from a path,
@@ -24,10 +24,10 @@ if TYPE_CHECKING:
 _log = logging.getLogger("velune.cli.handlers.model_local")
 
 REGISTER_USAGE = (
-    "/model register <path> [--name <model-name>]  — a .gguf file, a safetensors "
+    "/connect ollama <path> [--name <model-name>]  — a .gguf file, a safetensors "
     "model folder, or an Ollama model store"
 )
-RELOCATE_USAGE = "/model relocate <model-id> <new-path>"
+RELOCATE_USAGE = "/connect ollama → Point a model at a new location"
 
 
 # ---------------------------------------------------------------------------
@@ -72,7 +72,7 @@ def _find_model(registry, model_id: str):
 
 
 # ---------------------------------------------------------------------------
-# /model recheck
+# re-check
 # ---------------------------------------------------------------------------
 
 
@@ -88,7 +88,7 @@ async def cmd_model_recheck(repl: VeluneREPL, args: str) -> None:
     model = _find_model(registry, target) if target else repl.active_model
     if model is None:
         repl.console.print(
-            f"[{design.WARN}]Usage: /model recheck [model-id][/{design.WARN}] "
+            f"[{design.WARN}]No model to re-check.[/{design.WARN}] "
             f"[{design.FAINT}](defaults to the active model)[/{design.FAINT}]"
         )
         return
@@ -145,7 +145,7 @@ async def _recheck_cloud(repl: VeluneREPL, provider_id: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# /model register
+# register
 # ---------------------------------------------------------------------------
 
 
@@ -232,20 +232,89 @@ async def _register_store(repl: VeluneREPL, inspection) -> None:
     # Only Ollama can serve a store: re-list it (seconds), not every provider.
     await registry.refresh_provider("ollama")
     names = set(inspection.store_models)
-    found = [m for m in registry.list_all() if m.provider_id == "ollama" and m.model_id in names]
-    served = [m for m in found if is_available(m)]
+
+    def _split() -> tuple[list, list]:
+        found = [
+            m for m in registry.list_all() if m.provider_id == "ollama" and m.model_id in names
+        ]
+        return [m for m in found if is_available(m)], [m for m in found if not is_available(m)]
+
+    served, unserved = _split()
+    if unserved and not served:
+        # The daemon only serves the store it was started with, so models on another
+        # drive stay unusable until it is restarted against that store. Offer to do it.
+        if await _offer_to_serve(repl, inspection.path):
+            await registry.refresh_provider("ollama")
+            served, unserved = _split()
     if served:
         repl.console.print(
             f"[{design.FAINT}]Ready to use: {', '.join(m.model_id for m in served[:8])}"
             f"{' …' if len(served) > 8 else ''}  → /model to switch[/{design.FAINT}]"
         )
-    unserved = [m for m in found if not is_available(m)]
     if unserved:
         print_unavailable(
             repl,
             unserved[0],
             headline=f"{len(unserved)} model(s) here are found on disk but not being served.",
         )
+
+
+async def _offer_to_serve(repl: VeluneREPL, store_root) -> bool:
+    """Offer to start ``ollama serve`` on *store_root*. True once it is serving.
+
+    Nothing is started without a yes, and a daemon Velune did not start is never
+    stopped: if one is already running the user is told to quit it themselves.
+    """
+    from velune.cli.interactive import confirm, run_with_status
+    from velune.providers.ollama_manager import (
+        OllamaManager,
+        ollama_executable,
+        serve_command_hint,
+    )
+
+    command = serve_command_hint(store_root)
+
+    def _manual(reason: str) -> None:
+        repl.console.print(f"[{design.WARN}]{reason}[/{design.WARN}]")
+        repl.console.print(f"[{design.FAINT}]To serve it yourself: {command}[/{design.FAINT}]")
+
+    manager = OllamaManager()
+    try:
+        if await manager.is_running():
+            _manual(
+                "Ollama is already running, but it was not started with this folder. "
+                "Quit it (tray icon → Quit), then run /connect ollama again and Velune "
+                "can start it on this folder for you."
+            )
+            return False
+        if ollama_executable() is None:
+            _manual("The ollama program was not found, so Velune cannot start it.")
+            return False
+        answer = await confirm(
+            f"Start Ollama serving {store_root}?",
+            hint=(
+                f"Runs `ollama serve` with OLLAMA_MODELS={store_root}. "
+                "Velune stops it when you quit."
+            ),
+            default=True,
+        )
+        if answer is not True:
+            repl.console.print(
+                f"[{design.FAINT}]Not started. To serve it yourself: {command}[/{design.FAINT}]"
+            )
+            return False
+        result = await run_with_status(
+            manager.start_serving(store_root),
+            pending="Starting Ollama…",
+            ok=lambda r: r.message,
+            fail=lambda r: r.message,
+            is_ok=lambda r: r.ok,
+        )
+    finally:
+        await manager.close()
+    if not result.ok:
+        _manual(result.message)
+    return result.ok
 
 
 async def _import_flow(repl: VeluneREPL, inspection, name: str | None, *, replaces=None):
@@ -350,7 +419,7 @@ async def _import_flow(repl: VeluneREPL, inspection, name: str | None, *, replac
 
 
 # ---------------------------------------------------------------------------
-# /model relocate
+# relocate
 # ---------------------------------------------------------------------------
 
 
@@ -387,7 +456,7 @@ async def cmd_model_relocate(repl: VeluneREPL, args: str) -> None:
     if model is None or not model.is_local:
         repl.console.print(
             f"[{design.WARN}]{model_id} is not a registered local model.[/{design.WARN}] "
-            f"[{design.FAINT}]Use /model register <path> to add one.[/{design.FAINT}]"
+            f"[{design.FAINT}]Use /connect ollama <path> to add one.[/{design.FAINT}]"
         )
         return
     record = registry.registration(model.provider_id, model.model_id) or record_from_descriptor(

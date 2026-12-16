@@ -6,7 +6,7 @@ a pinned "Use this folder" row to choose the current directory. At the top of
 the drive/volume list it shows mounted drives so users can hop to an external
 SSD, USB stick, or secondary disk where their models actually live.
 
-Used by ``/model locate`` to register a custom Ollama model store. The
+Used by ``/connect ollama`` to register a model store on any drive. The
 optional ``validate`` callback annotates each directory (e.g. "Ollama
 store") so the user gets feedback *before* committing, and the chosen path
 is submitted as the widget's result.
@@ -16,9 +16,13 @@ from __future__ import annotations
 
 import os
 import platform
+import shutil
+import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from prompt_toolkit.formatted_text import StyleAndTextTuples
 from prompt_toolkit.key_binding import KeyBindings
@@ -32,24 +36,95 @@ from velune.cli.interactive.widget import Widget
 USE = "\x00use"
 UP = "\x00up"
 
+# A sleeping or half-mounted external drive can make a filesystem call block for
+# many seconds. Every probe of a drive is therefore bounded, and a drive that does
+# not answer in time is simply left out of the list rather than freezing the picker.
+_PROBE_TIMEOUT = 2.0
+_META_TIMEOUT = 1.0
+_DRIVE_CACHE_TTL = 3.0
+_drive_cache: tuple[float, list[tuple[str, str, str]]] | None = None
+
+
+def _call_with_timeout(fn: Callable[[], Any], timeout: float, default: Any = None) -> Any:
+    """Run *fn* on a daemon thread; return *default* if it raises or is too slow."""
+    box: list[Any] = []
+
+    def _run() -> None:
+        try:
+            box.append(fn())
+        except Exception:
+            pass
+
+    thread = threading.Thread(target=_run, daemon=True)
+    thread.start()
+    thread.join(timeout)
+    return box[0] if box else default
+
+
+def _probe_letters() -> list[Path]:
+    """Windows drive roots that answer within the probe window (A:/B: are skipped)."""
+    results: dict[str, bool] = {}
+
+    def _check(letter: str) -> None:
+        try:
+            results[letter] = Path(f"{letter}:\\").exists()
+        except OSError:
+            results[letter] = False
+
+    threads = [
+        threading.Thread(target=_check, args=(letter,), daemon=True)
+        for letter in "CDEFGHIJKLMNOPQRSTUVWXYZ"
+    ]
+    for t in threads:
+        t.start()
+    deadline = time.monotonic() + _PROBE_TIMEOUT
+    for t in threads:
+        t.join(max(0.0, deadline - time.monotonic()))
+    return [Path(f"{letter}:\\") for letter in sorted(results) if results[letter]]
+
+
+def _partition_roots() -> list[Path]:
+    import psutil
+
+    return [Path(part.mountpoint) for part in psutil.disk_partitions(all=False) if part.mountpoint]
+
+
+def _volume_label(root: Path) -> str:
+    """The volume's name ("Samsung T7"), or "" when it has none or cannot be read."""
+    if platform.system() != "Windows":
+        return root.name
+    try:
+        import ctypes
+
+        buf = ctypes.create_unicode_buffer(261)
+        ok = ctypes.windll.kernel32.GetVolumeInformationW(  # type: ignore[attr-defined]
+            str(root), buf, 261, None, None, None, None, 0
+        )
+        return buf.value if ok else ""
+    except Exception:
+        return ""
+
+
+def drive_meta(root: Path) -> str:
+    """``drive · <label> · <n> GB free`` — enough to tell an SSD from the system disk."""
+    parts = ["drive"]
+    label = _call_with_timeout(lambda: _volume_label(root), _META_TIMEOUT, "")
+    if label:
+        parts.append(str(label))
+    usage = _call_with_timeout(lambda: shutil.disk_usage(root), _META_TIMEOUT)
+    if usage is not None:
+        parts.append(f"{usage.free / 1e9:.0f} GB free")
+    return " · ".join(parts)
+
 
 def _list_drives() -> list[Path]:
-    """Return mounted drive / volume roots for this platform."""
-    drives: list[Path] = []
-    try:
-        import psutil
-
-        for part in psutil.disk_partitions(all=False):
-            if part.mountpoint:
-                drives.append(Path(part.mountpoint))
-    except Exception:
-        pass
+    """Return mounted drive / volume roots for this platform. Never raises or hangs."""
+    drives: list[Path] = list(_call_with_timeout(_partition_roots, _PROBE_TIMEOUT, []))
 
     if platform.system() == "Windows":
-        # Fallback / supplement: probe drive letters directly.
-        for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
-            root = Path(f"{letter}:\\")
-            if root.exists() and root not in drives:
+        # Supplement psutil by probing drive letters directly, in parallel.
+        for root in _probe_letters():
+            if root not in drives:
                 drives.append(root)
     else:
         for base in ("/", "/mnt", "/media", "/Volumes", f"/media/{os.environ.get('USER', '')}"):
@@ -83,6 +158,25 @@ def parent_of(path: Path) -> Path | None:
     return None if path.parent == path else path.parent
 
 
+def drive_rows() -> list[tuple[str, str, str]]:
+    """``(id, label, meta)`` rows for the drive list, with a Home shortcut first.
+
+    Cached for a few seconds: the widget redraws on every keystroke and each row
+    needs a disk call for its label and free space.
+    """
+    global _drive_cache
+    now = time.monotonic()
+    if _drive_cache is not None and now - _drive_cache[0] < _DRIVE_CACHE_TTL:
+        return list(_drive_cache[1])
+    rows: list[tuple[str, str, str]] = []
+    home = Path.home()
+    rows.append((str(home), "~  Home folder", str(home)))
+    for d in _list_drives():
+        rows.append((str(d), str(d), drive_meta(d)))
+    _drive_cache = (now, rows)
+    return list(rows)
+
+
 def browse_rows(
     current: Path | None, validate: Callable[[Path], bool] | None = None
 ) -> list[tuple[str, str, str]]:
@@ -101,12 +195,20 @@ def browse_rows(
             return None
 
     if current is None:
-        return [(str(d), str(d), "drive") for d in _list_drives()]
+        return drive_rows()
     ok = _check(current)
-    meta = "" if ok is None else ("valid Ollama store" if ok else "not an Ollama store")
+    meta = "" if ok is None else ("valid Ollama store" if ok else "will be scanned for models")
     rows = [(USE, "[ Use this folder ]", meta), (UP, ".. (up)", "")]
     for child in _safe_listdir(current):
-        rows.append((str(child), child.name + "/", "Ollama store" if _check(child) else ""))
+        if _check(child):
+            hint = "Ollama store"
+        elif _check(child / "models"):
+            # People pick the folder they gave Ollama ("D:\Ollama"); its store is
+            # the "models" folder inside, which Velune finds on its own.
+            hint = "contains an Ollama store"
+        else:
+            hint = ""
+        rows.append((str(child), child.name + "/", hint))
     return rows
 
 
@@ -123,7 +225,9 @@ class DirBrowserWidget(Widget[Path]):
     _filter: str = field(default="", init=False)
 
     def __post_init__(self) -> None:
-        self._current = Path(self.start).expanduser() if self.start else Path.home()
+        # No start folder means the drive list, so an external SSD is one keypress
+        # away instead of several ".." steps above the home folder.
+        self._current = Path(self.start).expanduser() if self.start else None
 
     # -- rows ---------------------------------------------------------------
 

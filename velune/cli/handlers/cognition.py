@@ -32,7 +32,7 @@ def _cognition_model_ready(repl: VeluneREPL) -> bool:
         pass
     repl.console.print(
         "[yellow]No model configured.[/yellow] "
-        "[dim]Use [bold]/model discover[/bold] or [bold]/model connect[/bold].[/dim]"
+        "[dim]Use [bold]/connect[/bold] to add a provider or find local models, then [bold]/model[/bold].[/dim]"
     )
     return False
 

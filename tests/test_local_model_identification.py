@@ -187,7 +187,7 @@ def test_a_gguf_file_nothing_serves_is_listed_as_needing_import(
     assert not is_available(qwen)
     assert qwen.metadata["unavailable_kind"] == FailureKind.NEEDS_IMPORT
     assert "no running server" in unavailable_reason(qwen)
-    assert "/model register" in local_models.NEXT_ACTIONS[FailureKind.NEEDS_IMPORT]
+    assert "/connect ollama" in local_models.NEXT_ACTIONS[FailureKind.NEEDS_IMPORT]
 
 
 def test_a_split_model_explains_how_to_merge_it(monkeypatch, model_dir, no_llama_cpp):
@@ -301,7 +301,7 @@ def test_llamacpp_never_prompts_on_stdin_for_a_missing_file(monkeypatch, tmp_pat
     monkeypatch.setattr(
         "builtins.input", lambda *_a: pytest.fail("input() would hang the fullscreen REPL")
     )
-    with pytest.raises(FileNotFoundError, match="/model register"):
+    with pytest.raises(FileNotFoundError, match="/connect ollama"):
         LlamaCppProvider()._resolve_model_path("missing-model")
 
 

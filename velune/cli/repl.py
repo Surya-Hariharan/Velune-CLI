@@ -952,6 +952,13 @@ class VeluneREPL:
             interactive_host.uninstall(self._inline_flow)  # no-op if never installed
             self._interrupts.uninstall()
             try:
+                # Only a daemon Velune launched itself (/connect ollama) is stopped here.
+                from velune.providers.ollama_manager import stop_started_server
+
+                stop_started_server()
+            except Exception:
+                pass
+            try:
                 await self._shutdown_repl()
             finally:
                 if ui is not None:
@@ -1552,10 +1559,7 @@ class VeluneREPL:
             from velune.core.errors.catalog import NoModelsAvailableError
 
             self.console.print(render_error(NoModelsAvailableError()))
-            self.console.print(
-                "[dim]→ Run [bold]/model discover[/bold] or [bold]/providers[/bold] "
-                "to configure a model.[/dim]"
-            )
+            self.console.print("[dim]→ Run [bold]/connect[/bold] to configure a model.[/dim]")
             return
 
         # PrePrompt hook — may inject context or transform the user message

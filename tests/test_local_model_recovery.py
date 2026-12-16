@@ -250,7 +250,7 @@ async def test_activation_is_refused_while_unavailable_then_works_after_reconnec
     await activate_model(repl, registry.get(MODEL, "ollama"))
     text = repl.console.export_text()
     assert repl.active_model is None
-    assert "unavailable" in text and str(env.ssd) in text and "/model recheck" in text
+    assert "unavailable" in text and str(env.ssd) in text and "/connect ollama" in text
 
     replug(env)
     await activate_model(repl, registry.get(MODEL, "ollama"))

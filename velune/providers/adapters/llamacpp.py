@@ -73,7 +73,7 @@ class LlamaCppProvider(ModelProvider):
         # owns the terminal, so input() would hang the session.
         raise FileNotFoundError(
             f"GGUF model file not found for ID: {model_id}. Register it by path with "
-            "/model register <path-to-file.gguf>."
+            "/connect ollama <path-to-file.gguf>."
         )
 
     @staticmethod

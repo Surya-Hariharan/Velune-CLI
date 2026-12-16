@@ -171,33 +171,39 @@ def _validate_key_shape(raw: str) -> str | None:
 class ProviderPalette:
     """The ``/connect`` provider connection flow, hosted inside the running REPL."""
 
-    def __init__(self, console: Console, container) -> None:
+    def __init__(self, console: Console, container, repl=None) -> None:
         self.console = console
         self.container = container
+        # The running REPL, needed only by the local-model flow (it registers
+        # models and switches the active one). Cloud key entry works without it.
+        self.repl = repl
 
     # ------------------------------------------------------------------
     # Entry point
     # ------------------------------------------------------------------
 
-    async def run(self, provider_id: str = "") -> None:
+    async def run(self, provider_id: str = "", arg: str = "") -> None:
         """Connect a provider.
 
-        With *provider_id* the picker is skipped and key entry starts straight
-        away; without it the user picks from the catalog first. There are no
-        other modes — this is the whole surface.
+        With *provider_id* the picker is skipped: a cloud provider starts key
+        entry, a local one (Ollama, LM Studio…) starts finding its models, and
+        *arg* is an optional path for Ollama. Without an id the user picks from
+        the catalog first. There are no other modes — this is the whole surface.
         """
         pid = provider_id.strip().lower()
-        await (self._connect(pid) if pid else self._flow_add())
+        await (self._connect(pid, arg) if pid else self._flow_add())
 
     # ------------------------------------------------------------------
     # Add / connect
     # ------------------------------------------------------------------
 
     async def _flow_add(self) -> None:
+        rows = [_row(p.id) for p in catalog.list_local_providers_alphabetical()]
+        rows += [_row(p.id) for p in catalog.list_cloud_providers_alphabetical()]
         pid = await single_select(
             "Add Provider",
-            [_row(p.id) for p in catalog.list_cloud_providers_alphabetical()],
-            subtitle="Choose a provider to connect",
+            rows,
+            subtitle="Local models need no key — pick one to find its models",
             filterable=True,
             palette=True,
             frame_title="Connect provider",
@@ -206,11 +212,26 @@ class ProviderPalette:
             return
         await self._connect(str(pid))
 
-    async def _connect(self, pid: str) -> None:
+    async def _connect_local(self, pid: str, arg: str = "") -> None:
+        """Keyless providers: find their models (and, for Ollama, a drive's store)."""
+        if self.repl is None:
+            self.console.print(
+                f"[{design.WARN}]Connecting local models works inside the Velune REPL — "
+                f"start velune and run /connect {pid}.[/{design.WARN}]"
+            )
+            return
+        from velune.cli.handlers.local_connect import connect_local
+
+        await connect_local(self.repl, pid, arg)
+
+    async def _connect(self, pid: str, arg: str = "") -> None:
         """Key entry → live verification → persist. The core flow."""
         meta = catalog.get(pid)
-        if meta is None or not meta.requires_key:
-            self.console.print(f"[{design.WARN}]Unknown cloud provider: {pid}[/{design.WARN}]")
+        if meta is not None and not meta.requires_key:
+            await self._connect_local(meta.id, arg)
+            return
+        if meta is None:
+            self.console.print(f"[{design.WARN}]Unknown provider: {pid}[/{design.WARN}]")
             return
 
         while True:

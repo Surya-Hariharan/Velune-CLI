@@ -67,14 +67,16 @@ def _print_no_models_guidance(repl: VeluneREPL, *, has_registered_models: bool) 
     )
 
 
+#: Former ``/model`` subcommands, now served by ``/connect``.
+MOVED_TO_CONNECT = frozenset(
+    {"discover", "connect", "locate", "locations", "register", "recheck", "relocate"}
+)
+
+
 async def cmd_model(repl: VeluneREPL, args: str) -> None:
     parts = args.strip().split(None, 1)
     sub = parts[0].lower() if parts else ""
     rest = parts[1].strip() if len(parts) > 1 else ""
-    if sub == "discover":
-        return await _model_discover(repl)
-    if sub == "connect":
-        return await _model_connect(repl, rest)
     if sub == "use":
         return await _model_use(repl, rest)
     if sub == "list":
@@ -83,19 +85,15 @@ async def cmd_model(repl: VeluneREPL, args: str) -> None:
         return await _model_status(repl)
     if sub == "remove":
         return await _model_remove(repl, rest)
-    if sub == "locate":
-        return await _model_locate(repl)
-    if sub == "locations":
-        return await _model_locations(repl, rest)
-    if sub in ("register", "recheck", "relocate"):
-        from velune.cli.handlers import model_local
-
-        handler = {
-            "register": model_local.cmd_model_register,
-            "recheck": model_local.cmd_model_recheck,
-            "relocate": model_local.cmd_model_relocate,
-        }[sub]
-        return await handler(repl, rest)
+    if sub in MOVED_TO_CONNECT:
+        # Finding, locating and connecting models is /connect's job now. Say so
+        # rather than treating the word as the start of a chat message.
+        repl.console.print(
+            f"[{design.WARN}]/model {sub} has moved.[/{design.WARN}] "
+            f"[{design.FAINT}]→ /connect finds, locates and connects models "
+            f"(Ollama, LM Studio, external drives). /model only switches.[/{design.FAINT}]"
+        )
+        return
 
     model_registry = repl._require("runtime.model_registry", "model registry")
     if model_registry is None:
@@ -115,7 +113,7 @@ async def cmd_model(repl: VeluneREPL, args: str) -> None:
     if leftover:
         model = model_registry.get(leftover)
         if model:
-            # Route through activate_model like /model use and /model connect do.
+            # Route through activate_model like /model use does.
             # Setting repl.active_model directly skipped persistence, the recents
             # list, and the default-provider write, so `/model <name>` silently
             # behaved differently from every other way of switching models.
@@ -672,7 +670,7 @@ async def cmd_models(repl: VeluneREPL, args: str) -> None:
     repl.console.print(table)
     repl.console.print()
     repl.console.print(
-        "[dim]→ /model connect <id> to activate a model  ·  /pull to download more from Ollama[/dim]"
+        "[dim]→ /model use <id> to activate a model  ·  /pull to download more from Ollama[/dim]"
     )
 
 
@@ -821,68 +819,6 @@ def restore_active_model(repl: VeluneREPL) -> None:
         repl.active_model = model
 
 
-async def _model_discover(repl: VeluneREPL) -> None:
-    from velune.providers.endpoints import ollama_base_url, provider_base_url
-
-    repl.console.print(
-        f"[dim]Discovering models — Ollama ({ollama_base_url()}), LM Studio ({provider_base_url('lmstudio')}), "
-        "OpenAI-compatible servers (:8000/:8080/:3000), "
-        "and configured cloud providers...[/dim]"
-    )
-    registry = repl._require("runtime.model_registry", "model registry")
-    if registry is None:
-        return
-    try:
-        await registry.refresh()
-    except Exception as exc:
-        from velune.cli.rendering.error_panel import render_unexpected_error
-
-        repl.console.print(render_unexpected_error(exc))
-        return
-    models = registry.list_all()
-    if not models:
-        repl.console.print(
-            "[yellow]No models discovered.[/yellow]\n"
-            "[dim]→ Start Ollama ([bold]ollama serve[/bold]) or LM Studio, "
-            "or configure an API key, then run [bold]/model discover[/bold] again.[/dim]"
-        )
-        return
-    restore_active_model(repl)
-    provider_registry = repl.container.get("runtime.provider_registry")
-    available = [
-        m for m in models if m.is_local or provider_registry.check_provider_available(m.provider_id)
-    ]
-    pool = available or models
-    repl.console.print(f"[dim]Discovered {len(pool)} model(s). Select one (Esc to skip):[/dim]")
-    selected = await _show_model_picker(repl, pool)
-    if selected:
-        await activate_model(repl, selected)
-
-
-async def _model_connect(repl: VeluneREPL, name: str) -> None:
-    if not name:
-        return await _model_discover(repl)
-    registry = repl._require("runtime.model_registry", "model registry")
-    if registry is None:
-        return
-    model = registry.get(name)
-    if model is None:
-        repl.console.print(f"[dim]'{name}' not in registry — discovering...[/dim]")
-        try:
-            await registry.refresh()
-        except Exception as exc:
-            repl.console.print(f"[red]Discovery failed:[/red] {exc}")
-            return
-        model = registry.get(name)
-    if model is None:
-        from velune.cli.rendering.error_panel import render_error
-        from velune.core.errors.catalog import ModelNotFoundError
-
-        repl.console.print(render_error(ModelNotFoundError(f"'{name}'")))
-        return
-    await activate_model(repl, model)
-
-
 async def _model_use(repl: VeluneREPL, name: str) -> None:
     if not name:
         repl.console.print("[yellow]Usage: /model use <model-id>[/yellow]")
@@ -892,11 +828,18 @@ async def _model_use(repl: VeluneREPL, name: str) -> None:
         return
     model = registry.get(name)
     if model is None:
+        # Not catalogued yet (fresh launch, server just started): look once more.
+        try:
+            await registry.refresh()
+        except Exception as exc:
+            _log.debug("discovery during /model use failed: %s", exc)
+        model = registry.get(name)
+    if model is None:
         from velune.cli.rendering.error_panel import render_error
         from velune.core.errors.catalog import ModelNotFoundError
 
         repl.console.print(render_error(ModelNotFoundError(f"'{name}'")))
-        repl.console.print("[dim]→ Run [bold]/model discover[/bold] to refresh the registry.[/dim]")
+        repl.console.print("[dim]→ Run [bold]/connect[/bold] to find or add models.[/dim]")
         return
     await activate_model(repl, model)
 
@@ -909,7 +852,7 @@ async def _model_status(repl: VeluneREPL) -> None:
     if repl.active_model is None:
         repl.console.print(
             "[yellow]No active model.[/yellow] "
-            "[dim]Use [bold]/model discover[/bold] or [bold]/model use <id>[/bold].[/dim]"
+            "[dim]Use [bold]/connect[/bold] to find models, then [bold]/model[/bold].[/dim]"
         )
         return
     m = repl.active_model
@@ -987,138 +930,6 @@ async def _model_remove(repl: VeluneREPL, name: str) -> None:
         repl.console.print(
             f"[yellow]'{name}' was not in the registry.[/yellow] "
             "[dim](Use [bold]/delete[/bold] to remove an installed Ollama model.)[/dim]"
-        )
-
-
-async def _model_locate(repl: VeluneREPL) -> None:
-    from velune.cli.interactive import BACK, CANCEL, browse_directory
-    from velune.providers.ollama_locations import OllamaLocationRegistry
-    from velune.providers.ollama_store import OllamaModelStore
-
-    repl.console.print(
-        "[dim]Browse to the folder that contains your Ollama models "
-        "(the one with [bold]manifests/[/bold] and [bold]blobs/[/bold]). "
-        "Pick .. (up) to go up, as far as the drives/volumes.[/dim]"
-    )
-    try:
-        chosen = await browse_directory(
-            title="Locate your Ollama model store",
-            validate=OllamaModelStore.is_valid_root,
-        )
-    except Exception as exc:
-        repl.console.print(f"[red]Could not open the browser:[/red] {exc}")
-        return
-    if chosen in (BACK, CANCEL):
-        repl.console.print("[dim]Cancelled.[/dim]")
-        return
-
-    result = OllamaLocationRegistry().add(chosen)
-    if not result.ok:
-        repl.console.print(f"[red]{result.message}[/red]")
-        repl.console.print(
-            "[dim]Tip: pick the directory that directly contains "
-            "[bold]manifests/[/bold] and [bold]blobs/[/bold].[/dim]"
-        )
-        return
-
-    repl.console.print(f"[green]{result.message}[/green]")
-    try:
-        found = OllamaModelStore(chosen).list_models()
-        if found:
-            names = ", ".join(m.name for m in found[:8])
-            more = f" (+{len(found) - 8} more)" if len(found) > 8 else ""
-            repl.console.print(f"[dim]Models here: {names}{more}[/dim]")
-    except Exception:
-        pass
-
-    registry = repl._require("runtime.model_registry", "model registry")
-    if registry is not None:
-        repl.console.print("[dim]Refreshing model registry...[/dim]")
-        try:
-            await registry.refresh()
-        except Exception as exc:
-            repl.console.print(f"[yellow]Discovery refresh failed:[/yellow] {exc}")
-            return
-        if repl._completer is not None:
-            repl._completer.set_model_ids([m.model_id for m in registry.list_all()])
-        repl.console.print(
-            "[dim]→ Run [bold]/models[/bold] to see them, or [bold]/model[/bold] to switch.[/dim]"
-        )
-
-
-async def _model_locations(repl: VeluneREPL, args: str) -> None:
-    from velune.providers.ollama_locations import OllamaLocationRegistry
-
-    reg = OllamaLocationRegistry()
-    parts = args.split(None, 1)
-    sub = parts[0].lower() if parts else "list"
-    rest = parts[1].strip() if len(parts) > 1 else ""
-
-    if sub == "add":
-        if not rest:
-            repl.console.print("[yellow]Usage: /model locations add <path>[/yellow]")
-            return
-        result = reg.add(rest)
-        style = "green" if result.ok else "red"
-        repl.console.print(f"[{style}]{result.message}[/{style}]")
-        return
-
-    from velune.cli import ui
-
-    if sub in ("remove", "rm", "delete"):
-        if not rest:
-            repl.console.print("[yellow]Usage: /model locations remove <path>[/yellow]")
-            return
-        ok = reg.remove(rest)
-        if ok:
-            repl.console.print(ui.notification(f"Removed location: {rest}", kind="success"))
-        else:
-            repl.console.print(
-                ui.notification(f"Not a registered location: {rest}", kind="warning")
-            )
-        return
-
-    roots = reg.resolve_roots()
-    if not roots:
-        repl.console.print(
-            ui.notification(
-                "No model locations resolved. Run /model locate to register one.",
-                kind="info",
-            )
-        )
-        return
-
-    table = Table(
-        box=None,
-        pad_edge=False,
-        padding=design.PADDING_DEFAULT,
-    )
-    for col in ("Location", "Source", "Status"):
-        table.add_column(col, style=design.MUTED)
-    for rr in roots:
-        if rr.disconnected:
-            status = "[yellow]disconnected (device unavailable)[/yellow]"
-        elif not rr.exists:
-            status = "[dim]not present[/dim]"
-        elif rr.is_valid:
-            status = "[green]connected[/green]"
-        else:
-            status = "[red]not an Ollama store[/red]"
-        table.add_row(str(rr.path), rr.source, status)
-
-    repl.console.print(ui.header("Model Locations"))
-    repl.console.print(ui.rule())
-    repl.console.print(table)
-    repl.console.print()
-
-    disconnected = [rr for rr in roots if rr.disconnected]
-    if disconnected:
-        repl.console.print(
-            ui.notification(
-                "Reconnect the drive(s) above and the models reappear automatically — "
-                "no re-setup needed.",
-                kind="info",
-            )
         )
 
 

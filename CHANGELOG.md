@@ -8,6 +8,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Changed
+
+- **`/connect` is now the one place to find, locate and connect models.** Pick Ollama, LM Studio, llama.cpp or an
+  OpenAI-compatible server from the same list as the cloud providers; `/connect ollama <path>` goes straight to a
+  folder. The `/model` subcommands `discover`, `connect`, `locate`, `locations`, `register`, `recheck` and `relocate`
+  are gone (typing one explains where it went); `/model` only switches, lists, inspects and removes.
+- The folder browser opens on the list of drives (with each drive's name and free space) instead of inside your home
+  folder, so a model store on an external SSD is one step away. A drive that does not answer is left out instead of
+  freezing the picker, and a folder that holds an Ollama store in a `models` subfolder is marked.
+
+### Added
+
+- After you choose a model store on another drive, Velune offers to start `ollama serve` on it, and stops only that
+  process when you quit. It never stops an Ollama it did not start.
+
+### Fixed
+
+- Ollama models on an external drive can now be connected from inside Velune; before, they were listed as "found on disk
+  but not being served" with no way to serve them.
+- `/model use <id>` looks once more for a model that is not catalogued yet instead of failing on a fresh launch.
+
 ## [0.9.11] - 2026-11-30
 
 ### Added

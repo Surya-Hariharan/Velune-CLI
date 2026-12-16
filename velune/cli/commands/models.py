@@ -515,7 +515,7 @@ def models_refresh(ctx: typer.Context) -> None:
 
     Unlike ``scan`` (which reports what it finds), ``refresh`` also clears and
     repopulates the on-disk registry cache and applies any cached capability
-    probes — the same routine the REPL's ``/model discover`` runs.
+    probes — the same routine the REPL's ``/connect`` runs.
     """
     cli_context = ctx.obj if isinstance(ctx.obj, CLIContext) else None
     registry = cli_context.container.get("runtime.model_registry") if cli_context else None

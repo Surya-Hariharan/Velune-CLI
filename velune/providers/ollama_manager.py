@@ -1,14 +1,92 @@
-"""Ollama pull / delete helpers with live progress rendering."""
+"""Ollama pull / delete helpers with live progress rendering, and an opt-in
+launcher for a daemon that serves a model store on another drive."""
 
 from __future__ import annotations
 
 import asyncio
+import atexit
 import json
+import logging
+import os
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
 
 import httpx
 from rich.console import Console
 from rich.live import Live
 from rich.text import Text
+
+_log = logging.getLogger("velune.providers.ollama_manager")
+
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_SERVE_READY_TIMEOUT = 15.0
+
+# The one daemon this process launched, if any. Velune stops this and nothing
+# else: an Ollama the user started (tray app, service, terminal) is never touched.
+_started_proc: subprocess.Popen | None = None
+
+
+@dataclass(slots=True)
+class ServeResult:
+    ok: bool
+    message: str
+    #: True only when Velune itself launched the daemon (so Velune must stop it).
+    started: bool = False
+
+
+def ollama_executable() -> str | None:
+    """Path to the ``ollama`` binary, or None when it is not installed / not on PATH."""
+    found = shutil.which("ollama")
+    if found:
+        return found
+    if sys.platform == "win32":
+        local = os.environ.get("LOCALAPPDATA")
+        if local:
+            candidate = Path(local) / "Programs" / "Ollama" / "ollama.exe"
+            if candidate.is_file():
+                return str(candidate)
+    return None
+
+
+def serve_command_hint(store_root: Path | str) -> str:
+    """The command a user can run themselves to serve *store_root*."""
+    if sys.platform == "win32":
+        return f'$env:OLLAMA_MODELS="{store_root}"; ollama serve'
+    return f'OLLAMA_MODELS="{store_root}" ollama serve'
+
+
+def stop_started_server() -> bool:
+    """Stop the daemon Velune launched (and its runner children). True if one was stopped."""
+    global _started_proc
+    proc, _started_proc = _started_proc, None
+    if proc is None or proc.poll() is not None:
+        return False
+    try:
+        import psutil
+
+        parent = psutil.Process(proc.pid)
+        procs = [*parent.children(recursive=True), parent]
+        for p in procs:
+            try:
+                p.terminate()
+            except psutil.Error:
+                pass
+        _, alive = psutil.wait_procs(procs, timeout=5)
+        for p in alive:
+            try:
+                p.kill()
+            except psutil.Error:
+                pass
+    except Exception as exc:  # psutil missing or the process vanished: best effort
+        _log.debug("psutil stop failed (%s); terminating directly", exc)
+        try:
+            proc.terminate()
+        except OSError:
+            pass
+    return True
 
 
 def _ollama_base() -> str:
@@ -106,6 +184,70 @@ class OllamaManager:
             return r.status_code == 200
         except Exception:
             return False
+
+    async def start_serving(self, store_root: Path | str) -> ServeResult:
+        """Launch ``ollama serve`` against *store_root*, if nothing is serving yet.
+
+        Refuses (and changes nothing) when a daemon is already answering — it may
+        be the user's, and Velune does not stop processes it did not start — when
+        the configured host is remote, or when ``ollama`` cannot be found.
+        """
+        global _started_proc
+        store = Path(store_root)
+        if await self.is_running():
+            return ServeResult(
+                False,
+                "Ollama is already running, and it was not started with this folder. "
+                "Quit Ollama (tray icon → Quit), then connect again.",
+            )
+        from velune.providers.endpoints import ollama_socket_address
+
+        host, _port = ollama_socket_address()
+        if host not in _LOOPBACK_HOSTS:
+            return ServeResult(
+                False,
+                f"Ollama is configured for a remote host ({host}); it cannot be started here.",
+            )
+        exe = ollama_executable()
+        if exe is None:
+            return ServeResult(
+                False, "The ollama program was not found. Install it from ollama.com."
+            )
+
+        env = os.environ.copy()
+        env["OLLAMA_MODELS"] = str(store)
+        flags = 0
+        if sys.platform == "win32":
+            flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP  # type: ignore[attr-defined]
+        try:
+            proc = subprocess.Popen(  # noqa: S603 - fixed argv, no shell
+                [exe, "serve"],
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=flags,
+            )
+        except OSError as exc:
+            return ServeResult(False, f"Could not start Ollama: {exc}")
+        _started_proc = proc
+        atexit.register(stop_started_server)
+
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + _SERVE_READY_TIMEOUT
+        while loop.time() < deadline:
+            code = proc.poll()
+            if code is not None:
+                _started_proc = None
+                return ServeResult(
+                    False,
+                    f"Ollama exited immediately (code {code}). Is another copy using port 11434?",
+                )
+            if await self.is_running():
+                return ServeResult(True, f"Ollama is now serving {store}", started=True)
+            await asyncio.sleep(0.5)
+        stop_started_server()
+        return ServeResult(False, "Ollama did not become ready in time, so it was stopped again.")
 
     async def list_local_models(self) -> list[str]:
         try:

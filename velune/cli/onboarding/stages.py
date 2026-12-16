@@ -610,7 +610,7 @@ async def _stage_select_model(
             controller,
             4,
             "Select Default Model",
-            "No models available — use /model connect in the REPL later.",
+            "No models available — use /connect in the REPL later.",
         )
         return BACK if result is BACK else True
 
@@ -773,7 +773,7 @@ async def _stage_ready(controller: WizardController, workspace: Path) -> None:
     if model_pref:
         lines.append(f"  {model_pref.provider_id} / {model_pref.model_id}")
     else:
-        lines.append("  not set — type /model connect")
+        lines.append("  not set — type /connect")
     lines.append("")
     lines.append("Project")
     lines.append(f"  {workspace.name or workspace}")

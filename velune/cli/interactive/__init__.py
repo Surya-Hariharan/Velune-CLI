@@ -198,11 +198,13 @@ async def browse_directory(
 ) -> WidgetResult:
     """Navigable directory browser. Returns the chosen ``Path``, or BACK/CANCEL.
 
-    Inside the REPL each folder is one palette select (same rows as the
-    standalone widget), so the browser never starts a second Application.
+    Opens on the drive/volume list unless *start* is given, so an external drive
+    is reachable at once. Inside the REPL each folder is one palette select (same
+    rows as the standalone widget), so the browser never starts a second
+    Application.
     """
     if (installed := host.active()) is not None:
-        current: Path | None = Path(start).expanduser() if start else Path.home()
+        current: Path | None = Path(start).expanduser() if start else None
         while True:
             where = "Drives / volumes" if current is None else str(current)
             options = [

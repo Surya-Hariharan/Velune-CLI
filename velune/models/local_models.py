@@ -66,27 +66,27 @@ class FailureKind(StrEnum):
 #: What the user can do next, per failure kind (rendered under the message).
 NEXT_ACTIONS: dict[FailureKind, str] = {
     FailureKind.STORAGE_UNAVAILABLE: (
-        "Reconnect the drive and run /model recheck, or point Velune at the new "
-        "location with /model relocate <model> <path>. Other providers keep working."
+        "Reconnect the drive and run /connect ollama (Re-check), or point Velune at the new "
+        "location there. Other providers keep working."
     ),
     FailureKind.ENDPOINT_UNREACHABLE: (
         "Start the server (ollama serve), or set OLLAMA_HOST to where it runs, then "
-        "run /model recheck. Pick another model with /model meanwhile."
+        "run /connect ollama and choose Re-check. Pick another model with /model meanwhile."
     ),
-    FailureKind.TIMEOUT: "The server is slow to answer — retry with /model recheck.",
+    FailureKind.TIMEOUT: "The server is slow to answer — retry from /connect ollama (Re-check).",
     FailureKind.MODEL_MISSING: (
         "The server is running but no longer has this model. Pull it again "
-        "(/pull <model>), register it from a file (/model register <path>), "
+        "(/pull <model>), register it from a file (/connect ollama <path>), "
         "or choose another with /model."
     ),
     FailureKind.NOT_SERVED: (
-        "Restart Ollama with OLLAMA_MODELS set to the store shown above, then run /model recheck."
+        "Quit Ollama, then run /connect ollama and Velune can start it on that store; or restart it yourself with OLLAMA_MODELS set to the store shown above."
     ),
     FailureKind.NEEDS_IMPORT: (
-        "Import it into Ollama with /model register <path> (asks before copying), or "
-        "load it in LM Studio and start its server, then run /model discover."
+        "Import it into Ollama with /connect ollama <path> (asks before copying), or "
+        "load it in LM Studio and start its server, then run /connect lmstudio."
     ),
-    FailureKind.UNKNOWN: "Run /model recheck to try again, or choose another model with /model.",
+    FailureKind.UNKNOWN: "Run /connect ollama (Re-check) to try again, or choose another model with /model.",
 }
 
 

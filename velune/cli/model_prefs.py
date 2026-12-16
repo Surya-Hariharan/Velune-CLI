@@ -2,7 +2,7 @@
 
 Stored as a tiny JSON file at ``~/.velune/active_model.json`` (mirroring the
 atomic-write pattern used by :class:`~velune.cli.workspaces.WorkspaceRegistry`
-and ``council_roles.json``). This lets ``/model use`` / ``/model connect``
+and ``council_roles.json``). This lets ``/model use`` / ``/connect``
 survive across sessions: on startup the REPL resolves the stored
 ``{provider_id, model_id}`` against the model registry to restore the active
 model without any network discovery.

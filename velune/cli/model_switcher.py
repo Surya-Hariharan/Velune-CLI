@@ -68,7 +68,7 @@ class ModelSwitcher:
 
     def _connected_models(self) -> list[ModelDescriptor]:
         """Local models plus cloud models whose provider has a working key —
-        the same "usable right now" pool /model discover offers."""
+        the same "usable right now" pool /model offers."""
         try:
             registry = self._repl.container.get("runtime.model_registry")
             provider_registry = self._repl.container.get("runtime.provider_registry")

@@ -23,7 +23,7 @@ _log = logging.getLogger("velune.cli.handlers.providers")
 def _palette(repl: VeluneREPL):
     from velune.cli.provider_ui import ProviderPalette
 
-    return ProviderPalette(console=repl.console, container=repl.container)
+    return ProviderPalette(console=repl.console, container=repl.container, repl=repl)
 
 
 async def cmd_login(repl: VeluneREPL, args: str) -> None:
@@ -52,7 +52,13 @@ async def cmd_login(repl: VeluneREPL, args: str) -> None:
     candidate = parts[0].lower()
     leftover = parts[1].strip() if len(parts) > 1 else ""
 
-    if catalog.get(candidate) is not None:
+    meta = catalog.get(candidate)
+    if meta is not None and not meta.requires_key:
+        # Local provider: whatever follows is a path (`/connect ollama E:\models`),
+        # not a message for the prompt.
+        await _palette(repl).run(candidate, arg=leftover)
+        return
+    if meta is not None:
         await _palette(repl).run(candidate)
     else:
         leftover = stripped

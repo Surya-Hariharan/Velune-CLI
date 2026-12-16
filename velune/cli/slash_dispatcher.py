@@ -204,10 +204,15 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
             name="connect",
             aliases=["login", "auth"],
             category="Providers",
-            description="Connect an AI provider — pick one, paste your API key, get it verified",
-            usage="/connect [provider-id]",
+            description="Connect a provider or find local models — cloud keys, Ollama, LM Studio, external drives",
+            usage="/connect [provider-id] [path]",
             handler=repl._cmd_login,
-            examples=("/connect", "/connect anthropic"),
+            examples=(
+                "/connect",
+                "/connect anthropic",
+                "/connect ollama",
+                "/connect ollama E:\\Ollama\\models",
+            ),
             search_terms=(
                 "anthropic",
                 "claude",
@@ -236,6 +241,15 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
                 "auth",
                 "add key",
                 "paste key",
+                "local model",
+                "lm studio",
+                "gguf",
+                "external drive",
+                "ssd",
+                "usb",
+                "locate model",
+                "find models",
+                "discover models",
             ),
         )
     )
@@ -354,17 +368,11 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
         SlashCommand(
             name="model",
             aliases=["m"],
-            description="Discover, connect, switch, inspect, or locate models",
-            usage=(
-                "/model [model-id|discover|connect <id>|use <id>|list|status|"
-                "remove <id>|locate|locations|register <path>|recheck [id]|"
-                "relocate <id> <path>]"
-            ),
+            description="Switch the active model, or inspect and remove models",
+            usage="/model [model-id|use <id>|list|status|remove <id>]",
             handler=repl._cmd_model,
             examples=(
                 "/model",
-                "/model discover",
-                "/model connect ollama/llama3.2",
                 "/model use gpt-4o",
                 "/model status",
             ),
@@ -372,8 +380,6 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
                 "llm",
                 "ai model",
                 "switch model",
-                "ollama",
-                "connect model",
                 "active model",
             ),
             shortcut="/m",

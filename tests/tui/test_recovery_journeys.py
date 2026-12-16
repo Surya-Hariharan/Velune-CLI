@@ -103,7 +103,7 @@ def test_provider_outage_saves_the_key_and_says_so(launch, backend):
 def test_local_model_on_custom_host_then_offline_then_back(launch, backend):
     # 1. Ollama reachable only through OLLAMA_HOST (the fake backend's port).
     s = relaunch(launch, ollama=True)
-    flows.run_command(s, f"/model connect {LOCAL_MODEL}")
+    flows.run_command(s, f"/model use {LOCAL_MODEL}")
     s.wait_for(f"Active model: {LOCAL_MODEL}", 40)
     flows.idle(s)
     flows.ask(s, "hello local")

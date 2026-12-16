@@ -155,7 +155,7 @@ def empty_state_guidance(has_registered_models: bool) -> tuple[str, str, list[tu
             [
                 ("Start your local server", "ollama serve"),
                 ("Check a provider key", "/connect"),
-                ("Re-scan once it is up", "/model discover"),
+                ("Re-scan once it is up", "/connect ollama"),
             ],
         )
     return (
@@ -164,7 +164,7 @@ def empty_state_guidance(has_registered_models: bool) -> tuple[str, str, list[tu
         [
             ("Add a cloud provider key", "/connect"),
             ("Or pull a local model", "ollama pull qwen2.5-coder:7b"),
-            ("Then discover them", "/model discover"),
+            ("Then find local models", "/connect ollama"),
         ],
     )
 

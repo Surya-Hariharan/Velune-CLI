@@ -91,8 +91,9 @@ whole repository on every turn. `velune status` shows what is indexed and how fr
 
 ## 2. Picking a model
 
-Run `/model discover` to find what is already available locally (Ollama, LM Studio), or
-`/connect` to add a cloud provider key (also `velune provider add <id>` from the terminal).
+Run `/connect` to find or add models: pick Ollama or LM Studio to find what is already available locally
+(including models on an external drive), or pick a cloud provider and paste its key (also
+`velune provider add <id>` from the terminal). `/connect ollama <path>` goes straight to a folder.
 Keys are stored encrypted (AES-GCM) in your user config directory. The encryption key lives
 in your OS keyring, or is derived from `VELUNE_MASTER_PASSPHRASE` on headless machines. Keys
 are never written to `velune.toml`. Then `/model use <id>` (or the `/model` palette, or
@@ -107,9 +108,9 @@ the list, marked unavailable with the reason. These commands handle those cases:
 | Command | Use it to |
 | --- | --- |
 | `/model status` | See whether the active model is available, its endpoint or storage path, and which key is in use |
-| `/model recheck [id]` | Re-test now (after reconnecting a drive or starting `ollama serve`); for a cloud model, re-verifies the key |
-| `/model relocate <id> <path>` | Point a model at its new location when a drive mounts under a different path |
-| `/model register <path>` | Add an Ollama store folder (in place), or import a `.gguf` file or safetensors folder into Ollama (this copies it, and you are asked first) |
+| `/connect ollama` → Re-check | Re-test now (after reconnecting a drive or starting `ollama serve`) |
+| `/connect ollama` → Point a model at a new location | Fix a model when a drive mounts under a different path |
+| `/connect ollama <path>` | Add an Ollama store folder (in place), or import a `.gguf` file or safetensors folder into Ollama (this copies it, and you are asked first) |
 | `/model remove <id>` | Forget a model registration (model files are never touched) |
 
 **Rule of thumb.** Local models are fine for explaining code and small edits. Keep your

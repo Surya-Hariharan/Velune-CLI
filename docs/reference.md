@@ -227,7 +227,7 @@ Add a provider with `velune setup`, `velune provider add <id>` or `/connect <id>
 
 | Provider | Kind | Notes | Connect with |
 | :--- | :--- | :--- | :--- |
-| Ollama | Local | Any pulled model | `/model discover` |
+| Ollama | Local | Any pulled model | `/connect ollama` |
 | LM Studio | Local | Server must be running | `/connect lmstudio` |
 | OpenAI-compatible | Local server | vLLM, LocalAI, text-generation-webui, and similar | `/connect openai-compat` |
 | llama.cpp | Local, in-process | Needs `llama-cpp-python` installed manually | `/connect llamacpp` |
@@ -268,10 +268,13 @@ are suggestions only; hardware detection never changes which provider receives y
 | Apple Silicon, 16 GB or more | unified memory | 13B models |
 | Apple Silicon, 36 GB or more | unified memory | 70B-class models |
 
-**External drives.** Run `/model locate` (or `/model register <path>`) on the Ollama store folder, the one containing
-`manifests/` and `blobs/`. If the drive is unplugged, the model stays listed as unavailable with the reason; reconnect
-it and run `/model recheck`. If it returns under a different path, use `/model relocate <model> <new-path>`. A single
-`.gguf` file or a safetensors folder can be registered with `/model register <path>`; that imports it into Ollama,
+**External drives.** Run `/connect ollama` and choose *Browse for a folder or drive* (it opens on the list of drives, so an
+external SSD shows with its name and free space), or run `/connect ollama <path>`. Pick the Ollama store folder, the one
+containing `manifests/` and `blobs/` (or the folder above it). Ollama serves only the store it was started with, so Velune
+offers to start `ollama serve` on that store and stops it when you quit; if Ollama is already running, quit it first and
+run `/connect ollama` again. If the drive is unplugged, the model stays listed as unavailable with the reason; reconnect
+it and choose *Re-check*. If it returns under a different path, choose *Point a model at a new location*. A single
+`.gguf` file or a safetensors folder can be registered the same way; that imports it into Ollama,
 which copies the file, so Velune shows the size and asks first.
 
 </details>

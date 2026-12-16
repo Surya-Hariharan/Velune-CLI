@@ -127,7 +127,7 @@ Connecting and managing cloud/local AI providers.
 
 | Command | Aliases | Usage | Description |
 | --- | --- | --- | --- |
-| `connect` | `login`, `auth` | `/connect [provider-id]` | Connect an AI provider — pick one, paste your API key, get it verified |
+| `connect` | `login`, `auth` | `/connect [provider-id] [path]` | Connect a provider or find local models — cloud keys, Ollama, LM Studio, external drives |
 
 > `/connect` is the only provider command in the REPL. Keys are AES-GCM
 > encrypted at rest, with the master key held in your OS keyring. `/login`
@@ -141,12 +141,12 @@ Connecting and managing cloud/local AI providers.
 
 ## Models
 
-Discovering, connecting and managing models. Benchmarks run from the terminal:
+Switching and managing models (finding and connecting them is `/connect`). Benchmarks run from the terminal:
 `velune models benchmark`.
 
 | Command | Aliases | Usage | Description |
 | --- | --- | --- | --- |
-| `model` | `m` | `/model [model-id\|discover\|connect <id>\|use <id>\|list\|status\|remove <id>\|locate\|locations\|register <path>\|recheck [id]\|relocate <id> <path>]` | Discover, connect, switch, inspect, or locate models |
+| `model` | `m` | `/model [model-id\|use <id>\|list\|status\|remove <id>]` | Switch the active model, or inspect and remove models |
 | `pull` | `download`, `get` | `/pull [model-id]` | Download an Ollama model interactively |
 | `delete` | `remove`, `rm` | `/delete <model-id>` | Delete a locally installed Ollama model |
 
