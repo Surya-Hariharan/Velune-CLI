@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.9.12] - 2026-12-17
+
 ### Added
 
 - **`delegate`: read-only subagents the model starts itself.** In chat, the model can hand a self-contained
@@ -51,6 +53,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   `lmstudio`, `llamacpp`, `openai-compat`, cloud provider), or search by intent (`/ollama`, `/drive`, `/gguf`,
   `/resume`) to land on rows like `/connect ollama`. Commands with subcommands are marked `▸`; `/session`,
   `/mcp`, `/resource`, `/index`, `/project`, `/plugin`, `/mode` and others gained the same rows.
+- After you choose a model store on another drive, Velune offers to start `ollama serve` on it, and stops only that
+  process when you quit. It never stops an Ollama it did not start.
 
 ### Changed
 
@@ -61,11 +65,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - The folder browser opens on the list of drives (with each drive's name and free space) instead of inside your home
   folder, so a model store on an external SSD is one step away. A drive that does not answer is left out instead of
   freezing the picker, and a folder that holds an Ollama store in a `models` subfolder is marked.
-
-### Added
-
-- After you choose a model store on another drive, Velune offers to start `ollama serve` on it, and stops only that
-  process when you quit. It never stops an Ollama it did not start.
 
 ### Fixed
 
@@ -1981,7 +1980,8 @@ changes — `pip install --upgrade velune-cli` is a safe, drop-in update.
 - Security sandbox: workspace write guards, network hygiene, secret scrubbing
 - Full pytest suite: unit, integration, async, and benchmark tests
 
-[Unreleased]: https://github.com/Surya-Hariharan/Velune-CLI/compare/v0.9.11...HEAD
+[Unreleased]: https://github.com/Surya-Hariharan/Velune-CLI/compare/v0.9.12...HEAD
+[0.9.12]: https://github.com/Surya-Hariharan/Velune-CLI/compare/v0.9.11...v0.9.12
 [0.9.11]: https://github.com/Surya-Hariharan/Velune-CLI/compare/v0.9.10...v0.9.11
 [0.9.10]: https://github.com/Surya-Hariharan/Velune-CLI/compare/v0.9.9...v0.9.10
 [0.9.9]: https://github.com/Surya-Hariharan/Velune-CLI/compare/v0.9.8...v0.9.9

@@ -21,7 +21,7 @@ rewritten or backdated; the commits and tags are the primary record.
 
 ## Release history
 
-The **Git tag** and **PyPI** columns state what exists today, as of the 0.9.11 release (2026-11-30), checked against `git tag` and the PyPI
+The **Git tag** and **PyPI** columns state what exists today, as of the 0.9.12 release (2026-12-17), checked against `git tag` and the PyPI
 JSON API (commands under [How to verify](#how-to-verify)). A dash means there is none. CHANGELOG headings carry their
 own dates, which differ from the tag dates for a few early versions; both are listed where they differ. A version can
 appear in the CHANGELOG, or in `velune/__init__.py`, without ever having been tagged or published.
@@ -50,8 +50,9 @@ appear in the CHANGELOG, or in `velune/__init__.py`, without ever having been ta
 | 0.9.9 | 2026-11-17 | 2026-11-17 | Database integrations, native orchestration engine (opt-in), Manual/Plan/Auto execution modes, local-model recovery, install lifecycle commands |
 | 0.9.10 | 2026-11-18 | 2026-11-18 | Ask-first automatic updates, no more broken installs when updating a running Velune, `/council` freeze and background-load fixes |
 | 0.9.11 | 2026-11-30 | 2026-11-30 | Task-based `/council` teams with skills and permission profiles, REPL rendering fixes, a `PATH` hint after pip installs |
+| 0.9.12 | 2026-12-17 | 2026-12-17 | `VELUNE.md` project instructions, `/compact`, live task checklist, `/review` and `/security-review`, `!command`, read-only `delegate` subagents, piped input, opt-in web search, `/connect` for local models |
 
-`v0.9.11` is the latest tag, GitHub Release and PyPI version (see the `[0.9.11]` section of the CHANGELOG).
+`v0.9.12` is the latest tag, GitHub Release and PyPI version (see the `[0.9.12]` section of the CHANGELOG).
 
 ## Architecture and feature milestones
 
