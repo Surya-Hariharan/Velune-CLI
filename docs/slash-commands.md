@@ -127,8 +127,14 @@ Connecting and managing cloud/local AI providers.
 
 | Command | Aliases | Usage | Description |
 | --- | --- | --- | --- |
-| `connect` | `login`, `auth` | `/connect [provider-id] [path]` | Connect a provider or find local models — cloud keys, Ollama, LM Studio, external drives |
+| `connect` | `login`, `auth` | `/connect [ollama\|lmstudio\|llamacpp\|openai-compat\|<provider-id>] [path]` | Connect a provider or find local models — cloud keys, Ollama, LM Studio, external drives |
 
+> **Subcommands are visible in the palette.** Type `/` and every command shows
+> `▸N` when it has subcommands; type a command and a space (`/connect `) to list
+> them, or search by what you want (`/ollama`, `/drive`, `/gguf`, `/resume`) to
+> jump straight to the row, e.g. `/connect ollama`. Enter runs a subcommand, or
+> fills in `/model use ` when it needs an argument.
+>
 > `/connect` is the only provider command in the REPL. Keys are AES-GCM
 > encrypted at rest, with the master key held in your OS keyring. `/login`
 > still works as an alias, but `/connect` is the name that actually describes

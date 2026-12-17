@@ -8,6 +8,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- **Subcommands are discoverable in the command palette.** Type `/connect ` to list its options (`ollama`,
+  `lmstudio`, `llamacpp`, `openai-compat`, cloud provider), or search by intent (`/ollama`, `/drive`, `/gguf`,
+  `/resume`) to land on rows like `/connect ollama`. Commands with subcommands are marked `▸`; `/session`,
+  `/mcp`, `/resource`, `/index`, `/project`, `/plugin`, `/mode` and others gained the same rows.
+
 ### Changed
 
 - **`/connect` is now the one place to find, locate and connect models.** Pick Ollama, LM Studio, llama.cpp or an

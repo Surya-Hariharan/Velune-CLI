@@ -9,6 +9,21 @@ from dataclasses import dataclass
 _log = logging.getLogger("velune.cli.slash_commands")
 
 
+@dataclass(frozen=True)
+class Subcommand:
+    """One discoverable ``/<command> <name>`` entry shown in the command palette."""
+
+    name: str
+    description: str
+    # e.g. "<model-id>"; when set the palette inserts "/cmd name " and waits for the argument.
+    args_hint: str = ""
+    search_terms: tuple[str, ...] = ()
+
+    @property
+    def runs_immediately(self) -> bool:
+        return not self.args_hint
+
+
 @dataclass
 class SlashCommand:
     name: str
@@ -27,6 +42,8 @@ class SlashCommand:
     examples: tuple[str, ...] = ()
     search_terms: tuple[str, ...] = ()
     shortcut: str | None = None
+    # Discoverable subcommands, surfaced as rows in the command palette.
+    subcommands: tuple[Subcommand, ...] = ()
     # Free-form permission tags gating dispatch (see
     # VeluneREPL._handle_slash_command). Only "confirm" is currently
     # interpreted — it asks the user (honoring --yes/auto-accept) before the

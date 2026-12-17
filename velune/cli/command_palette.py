@@ -31,7 +31,7 @@ from prompt_toolkit.widgets import Frame
 
 from velune.cli import design
 from velune.cli.autocomplete import CATEGORY_ORDER
-from velune.cli.slash_commands import SlashCommand
+from velune.cli.slash_commands import SlashCommand, Subcommand
 
 if TYPE_CHECKING:
     from prompt_toolkit.shortcuts import PromptSession
@@ -86,6 +86,12 @@ class PaletteMatch:
     # (empty-query) view breaks recently-used commands out into their own
     # "Recent" group at the top — see CommandPaletteModel.matches().
     group: str
+    # Set when this row is a "/command subcommand" entry rather than the command itself.
+    subcommand: Subcommand | None = None
+
+
+# Commands whose "/<cmd> " text is owned by another palette (the model picker).
+_SELF_MANAGED = frozenset({"model"})
 
 
 class CommandPaletteModel:
@@ -112,6 +118,40 @@ class CommandPaletteModel:
         self.commands = [cmd for cmd in commands if not cmd.hidden]
         self.selected_index = 0
         self._last_query = None
+
+    def context_from_text(self, text: str) -> tuple[SlashCommand, str] | None:
+        """``(command, partial)`` when *text* is ``/<cmd> <partial>`` for a command that has
+        subcommands and *partial* is still a single word (the user is picking one)."""
+        if not text.startswith("/"):
+            return None
+        head, sep, rest = text[1:].partition(" ")
+        if not sep or any(ch.isspace() for ch in rest):
+            return None
+        head = head.lower()
+        for cmd in self.commands:
+            if cmd.name in _SELF_MANAGED or not cmd.subcommands:
+                continue
+            if head == cmd.name or head in (a.lower() for a in cmd.aliases):
+                return cmd, rest
+        return None
+
+    def sub_matches(self, command: SlashCommand, partial: str) -> list[PaletteMatch]:
+        """Subcommands of *command* filtered by *partial*, in declared order."""
+        if partial != self._last_query:
+            self.selected_index = 0
+            self._last_query = partial
+        q = partial.lower()
+        out: list[PaletteMatch] = []
+        for sub in command.subcommands:
+            if q and not sub.name.lower().lstrip("<").startswith(q):
+                words = [w for t in sub.search_terms for w in t.lower().split()]
+                if not any(w.startswith(q) for w in words):
+                    continue
+            out.append(
+                PaletteMatch(command=command, score=1, group=f"/{command.name}", subcommand=sub)
+            )
+        self.selected_index = min(self.selected_index, len(out) - 1) if out else 0
+        return out
 
     @staticmethod
     def query_from_text(text: str) -> str | None:
@@ -243,6 +283,28 @@ class CommandPaletteModel:
             ]
             scored = [match for match in scored if match.score > 0]
 
+            # Subcommand rows ("/connect ollama") so a feature is findable by its own name
+            # or keywords, e.g. "/ollama", "/drive", "/gguf", "/resume".
+            for command in candidates:
+                for sub in command.subcommands:
+                    sub_score = max(
+                        self._contains_score(query, sub.name.lstrip("<"), allow_substring=False)
+                        * 5,
+                        max(
+                            (self._contains_score(query, t) * 4 for t in sub.search_terms),
+                            default=0,
+                        ),
+                    )
+                    if sub_score > 0:
+                        scored.append(
+                            PaletteMatch(
+                                command=command,
+                                score=sub_score,
+                                group=command.category,
+                                subcommand=sub,
+                            )
+                        )
+
             # Keep results grouped while ordering the groups themselves by
             # their strongest match. This preserves scanning structure without
             # hiding the most relevant result below a fixed category order.
@@ -256,6 +318,8 @@ class CommandPaletteModel:
                     match.group,
                     -match.score,
                     match.command.name,
+                    match.subcommand is not None,
+                    match.subcommand.name if match.subcommand else "",
                 )
             )
 
@@ -265,16 +329,21 @@ class CommandPaletteModel:
             self.selected_index = 0
         return scored
 
-    def move(self, query: str, amount: int) -> None:
-        matches = self.matches(query)
+    def _rows(self, query: str, within: SlashCommand | None) -> list[PaletteMatch]:
+        return self.sub_matches(within, query) if within else self.matches(query)
+
+    def move(self, query: str, amount: int, within: SlashCommand | None = None) -> None:
+        matches = self._rows(query, within)
         if matches:
             self.selected_index = (self.selected_index + amount) % len(matches)
 
-    def selected(self, query: str) -> SlashCommand | None:
-        matches = self.matches(query)
-        if not matches:
-            return None
-        return matches[self.selected_index].command
+    def selected_match(self, query: str, within: SlashCommand | None = None) -> PaletteMatch | None:
+        matches = self._rows(query, within)
+        return matches[self.selected_index] if matches else None
+
+    def selected(self, query: str, within: SlashCommand | None = None) -> SlashCommand | None:
+        match = self.selected_match(query, within)
+        return match.command if match else None
 
 
 class CommandPalette:
@@ -313,18 +382,34 @@ class CommandPalette:
     def query(self) -> str | None:
         return self.model.query_from_text(self._buffer_text())
 
+    def context(self) -> tuple[SlashCommand, str] | None:
+        """``(command, partial)`` while the user is choosing one of a command's subcommands."""
+        return self.model.context_from_text(self._buffer_text())
+
     def is_active(self) -> bool:
         if self._suppressed is not None and self._suppressed():
             return False
         text = self._buffer_text()
-        return self.model.query_from_text(text) is not None and text != self._dismissed_text
+        if text == self._dismissed_text:
+            return False
+        return self.model.query_from_text(text) is not None or self.context() is not None
+
+    def _rows_args(self) -> tuple[str, SlashCommand | None]:
+        ctx = self.context()
+        if ctx is not None:
+            return ctx[1], ctx[0]
+        return self.query() or "", None
+
+    def _selected_match(self):
+        query, within = self._rows_args()
+        return self.model.selected_match(query, within)
 
     def dismiss(self) -> None:
         self._dismissed_text = self._buffer_text()
 
     def _selected(self) -> SlashCommand | None:
-        query = self.query()
-        return self.model.selected(query) if query is not None else None
+        match = self._selected_match()
+        return match.command if match else None
 
     @staticmethod
     def _window_start(total: int, selected: int, limit: int) -> int:
@@ -333,12 +418,13 @@ class CommandPalette:
         return min(max(0, selected - limit // 2), total - limit)
 
     def render_commands(self) -> FormattedText:
-        query = self.query() or ""
-        matches = self.model.matches(query)
+        query, within = self._rows_args()
+        matches = self.model.sub_matches(within, query) if within else self.model.matches(query)
         count = len(matches)
+        shown = f"  /{within.name} {query}" if within else f"  /{query}"
         lines: list[tuple[str, str]] = [
             ("class:palette.label", "  SEARCH\n"),
-            ("class:palette.query", f"  /{query}"),
+            ("class:palette.query", shown),
             ("class:palette.muted", f"  {count} result{'s' if count != 1 else ''}\n\n"),
         ]
         if not matches:
@@ -350,6 +436,16 @@ class CommandPalette:
         visible = matches[start : start + limit]
         favorite_names = self.model.favorite_names()
         previous_group: str | None = None
+        name_width = max(
+            16,
+            1
+            + max(
+                len(f"/{m.command.name} {m.subcommand.name}")
+                if m.subcommand
+                else len(f"/{m.command.name}") + (2 if m.command.subcommands else 0)
+                for m in visible
+            ),
+        )
         for offset, match in enumerate(visible):
             index = start + offset
             command = match.command
@@ -364,16 +460,26 @@ class CommandPalette:
             style = "class:palette.selected" if selected else "class:palette.command"
             # Name + a short description so the grouped, empty-query view reads as a
             # browseable feature menu, not just a list of command names.
-            name_cell = f"/{command.name}"
-            desc = command.description
+            sub = match.subcommand
+            if sub is not None:
+                name_cell = f"/{command.name} {sub.name}"
+                desc = sub.description
+            else:
+                name_cell = f"/{command.name}"
+                desc = command.description
+                if command.subcommands:
+                    name_cell += " ▸"
             if len(desc) > 52:
                 desc = desc[:51].rstrip() + "…"
-            lines.append((style, f" {marker}{star} {name_cell:<16}"))
+            lines.append((style, f" {marker}{star} {name_cell:<{name_width}}"))
             lines.append(("class:palette.muted", f"{desc}\n"))
         return FormattedText(lines)
 
     def render_details(self) -> FormattedText:
-        command = self._selected()
+        match = self._selected_match()
+        command = match.command if match else None
+        if match is not None and match.subcommand is not None:
+            return self._render_sub_details(command, match.subcommand)
         if command is None:
             return FormattedText([("class:palette.muted", "  Keep typing to refine your search.")])
 
@@ -394,6 +500,16 @@ class CommandPalette:
         ]
         for example in examples[:3]:
             lines.append(("class:palette.code", f"  {example}\n"))
+        if command.subcommands:
+            lines.append(("", "\n"))
+            lines.append(
+                ("class:palette.label", "  SUBCOMMANDS  (type /" + command.name + " + space)\n")
+            )
+            for sub in command.subcommands[:8]:
+                hint = f" {sub.args_hint}" if sub.args_hint else ""
+                lines.append(("class:palette.code", f"  {sub.name}{hint}\n"))
+            if len(command.subcommands) > 8:
+                lines.append(("class:palette.muted", f"  +{len(command.subcommands) - 8} more\n"))
         lines.extend(
             [
                 ("", "\n"),
@@ -409,39 +525,87 @@ class CommandPalette:
         )
         return FormattedText(lines)
 
+    @staticmethod
+    def _insert_text(match: PaletteMatch) -> str:
+        sub = match.subcommand
+        if sub is None or sub.name.startswith("<"):
+            return f"/{match.command.name} "
+        return f"/{match.command.name} {sub.name} "
+
+    def _render_sub_details(self, command: SlashCommand, sub: Subcommand) -> FormattedText:
+        placeholder = sub.name.startswith("<")
+        line = f"/{command.name}" if placeholder else f"/{command.name} {sub.name}"
+        if sub.args_hint and not placeholder:
+            line += f" {sub.args_hint}"
+        elif placeholder:
+            line += f" {sub.args_hint}"
+        return FormattedText(
+            [
+                ("class:palette.title", f"  {line}\n"),
+                ("class:palette.muted", f"  {command.category} · /{command.name}\n\n"),
+                ("class:palette.label", "  DESCRIPTION\n"),
+                ("class:palette.text", f"  {sub.description}\n\n"),
+                ("class:palette.label", "  USAGE\n"),
+                ("class:palette.code", f"  {line}\n\n"),
+                (
+                    "class:palette.muted",
+                    "  Up/Down navigate  Enter "
+                    + ("run  " if sub.runs_immediately else "fill in  ")
+                    + "Tab complete  Esc close",
+                ),
+            ]
+        )
+
     def add_bindings(self, bindings: KeyBindings) -> None:
         active = Condition(self.is_active)
 
         @bindings.add("up", filter=active, eager=True)
         def _up(event) -> None:
-            self.model.move(self.query() or "", -1)
+            query, within = self._rows_args()
+            self.model.move(query, -1, within)
             event.app.invalidate()
 
         @bindings.add("down", filter=active, eager=True)
         def _down(event) -> None:
-            self.model.move(self.query() or "", 1)
+            query, within = self._rows_args()
+            self.model.move(query, 1, within)
             event.app.invalidate()
 
         @bindings.add("tab", filter=active, eager=True)
         def _complete(event) -> None:
-            command = self._selected()
-            if command is None:
+            match = self._selected_match()
+            if match is None:
                 return
-            event.current_buffer.text = f"/{command.name} "
+            event.current_buffer.text = self._insert_text(match)
             event.current_buffer.cursor_position = len(event.current_buffer.text)
             self._dismissed_text = None
 
         @bindings.add("enter", filter=active, eager=True)
         def _run(event) -> None:
-            command = self._selected()
-            if command is None:
+            match = self._selected_match()
+            command = match.command if match else None
+            if match is None or command is None:
                 # Zero matches: hand the text to the REPL as typed so it reports
                 # "Unknown command" and clears the composer, instead of
                 # swallowing Enter and leaving a dead "No matching commands".
                 self._dismissed_text = None
                 event.current_buffer.validate_and_handle()
                 return
-            event.current_buffer.text = f"/{command.name}"
+            sub = match.subcommand
+            if sub is not None and sub.name.startswith("<") and self._rows_args()[0]:
+                # "/connect anthropic": the user already typed the argument; run it as typed.
+                self._dismissed_text = None
+                event.current_buffer.validate_and_handle()
+                return
+            if sub is not None and not sub.runs_immediately:
+                # Needs an argument: fill in "/cmd sub " and let the user type it.
+                event.current_buffer.text = self._insert_text(match)
+                event.current_buffer.cursor_position = len(event.current_buffer.text)
+                self._dismissed_text = None
+                return
+            event.current_buffer.text = (
+                f"/{command.name} {sub.name}" if sub is not None else f"/{command.name}"
+            )
             event.current_buffer.cursor_position = len(event.current_buffer.text)
             self._dismissed_text = None
             event.current_buffer.validate_and_handle()

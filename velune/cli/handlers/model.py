@@ -852,7 +852,8 @@ async def _model_status(repl: VeluneREPL) -> None:
     if repl.active_model is None:
         repl.console.print(
             "[yellow]No active model.[/yellow] "
-            "[dim]Use [bold]/connect[/bold] to find models, then [bold]/model[/bold].[/dim]"
+            "[dim]Use [bold]/connect[/bold] for a cloud key or [bold]/connect ollama[/bold] "
+            "for local models, then [bold]/model[/bold].[/dim]"
         )
         return
     m = repl.active_model

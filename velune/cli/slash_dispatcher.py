@@ -15,7 +15,7 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from velune.cli.slash_commands import SlashCommand, SlashCommandRegistry
+from velune.cli.slash_commands import SlashCommand, SlashCommandRegistry, Subcommand
 
 if TYPE_CHECKING:
     from velune.cli.repl import VeluneREPL
@@ -83,6 +83,124 @@ _BUILTIN_CATEGORIES: dict[str, str] = {
     "backup": "System",
     "restore": "System",
     "recover": "System",
+}
+
+
+_S = Subcommand
+
+# Discoverable subcommands per built-in, shown as rows in the command palette so a new
+# user can find e.g. "/connect ollama" without knowing it exists. Applied onto each command
+# in build_slash_registry. A test keeps these in step with each command's ``usage`` string.
+_BUILTIN_SUBCOMMANDS: dict[str, tuple[Subcommand, ...]] = {
+    "connect": (
+        _S(
+            "ollama",
+            "Local models: find Ollama models here or on an external drive",
+            search_terms=("local model", "gguf", "ssd", "external drive", "usb", "drive", "folder"),
+        ),
+        _S(
+            "lmstudio",
+            "Local models: connect LM Studio's running server",
+            search_terms=("local model", "lm studio", "gguf"),
+        ),
+        _S(
+            "llamacpp",
+            "Local models: connect a llama.cpp server",
+            search_terms=("local model", "llama.cpp", "gguf"),
+        ),
+        _S(
+            "openai-compat",
+            "Local models: any OpenAI-compatible server (vLLM, LocalAI)",
+            search_terms=("local model", "vllm", "localai", "self-hosted"),
+        ),
+        _S(
+            "<provider>",
+            "Cloud: paste an API key (anthropic, openai, google, groq, ...)",
+            args_hint="<provider-id>",
+            search_terms=("api key", "anthropic", "openai", "gemini", "claude", "cloud"),
+        ),
+    ),
+    "model": (
+        _S("use", "Switch to a model by id", args_hint="<model-id>"),
+        _S("list", "List every model you can use"),
+        _S("status", "Show the active model and whether it is ready"),
+        _S("remove", "Remove a model from the list", args_hint="<model-id>"),
+    ),
+    "session": (
+        _S("list", "List saved sessions"),
+        _S("resume", "Resume a session", args_hint="<id>"),
+        _S("summary", "Summarize a session", args_hint="<id>"),
+        _S("save", "Save this session"),
+        _S("export", "Export this session to a file"),
+        _S("import", "Import a session from a file", args_hint="<path>"),
+        _S("rename", "Rename a session", args_hint="<id> <title>"),
+        _S("search", "Search past sessions", args_hint="<query>"),
+    ),
+    "mcp": (
+        _S("servers", "List MCP servers"),
+        _S("tools", "List tools the servers provide"),
+        _S("resources", "List resources the servers provide"),
+        _S("connect", "Connect to a server", args_hint="<name>"),
+        _S("disconnect", "Disconnect a server", args_hint="<name>"),
+        _S("refresh", "Reload a server's tools", args_hint="<name>"),
+    ),
+    "resource": (
+        _S("list", "List known local resources"),
+        _S("discover", "Look for Docker, databases and more on this machine"),
+        _S("configure", "Save credentials for a resource", args_hint="<id>"),
+        _S("connect", "Connect a resource", args_hint="<id>"),
+        _S("disconnect", "Disconnect a resource", args_hint="<id>"),
+        _S("status", "Show connected resources"),
+        _S("info", "Show what a resource can do", args_hint="<id>"),
+    ),
+    "index": (
+        _S("init", "Index this workspace (standard depth)"),
+        _S("quick", "Fast, shallow index"),
+        _S("standard", "Balanced index"),
+        _S("deep", "Thorough index (slowest)"),
+        _S("status", "Show indexing progress"),
+        _S("cancel", "Stop indexing"),
+        _S("rebuild", "Re-index everything from scratch"),
+    ),
+    "project": (
+        _S("open", "Open a project folder", args_hint="<path>"),
+        _S("close", "Close the current project"),
+        _S("status", "Show the current project"),
+        _S("list", "List known projects"),
+        _S("add", "Remember a project folder", args_hint="<path>"),
+    ),
+    "memory": (
+        _S("stats", "Show memory tier sizes"),
+        _S("clear", "Clear working memory (asks first)"),
+    ),
+    "theme": (
+        _S("colorblind", "Colorblind-safe colours", args_hint="on|off"),
+        _S("motion", "Animated spinners", args_hint="on|off"),
+    ),
+    "plugin": (
+        _S("list", "List plugins"),
+        _S("enable", "Enable a plugin", args_hint="<name>"),
+        _S("disable", "Disable a plugin", args_hint="<name>"),
+        _S("reload", "Reload plugins"),
+        _S("show", "Show a plugin's details", args_hint="<name>"),
+    ),
+    "mode": (
+        _S("fast", "Smaller model, less context: quicker answers"),
+        _S("max", "Largest model, full context"),
+        _S("normal", "Balanced default"),
+        _S("status", "Show the current mode"),
+    ),
+    "council": (
+        _S("show", "Reopen a past council run"),
+        _S("models", "See or set which model each role uses"),
+    ),
+    "skills": (_S("show", "Show one skill or permission profile", args_hint="<name>"),),
+    "jobs": (
+        _S("task", "Only task jobs"),
+        _S("cognition", "Only indexing jobs"),
+        _S("shell", "Only shell jobs"),
+        _S("cancel", "Cancel a job", args_hint="<id>"),
+    ),
 }
 
 
@@ -205,7 +323,7 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
             aliases=["login", "auth"],
             category="Providers",
             description="Connect a provider or find local models — cloud keys, Ollama, LM Studio, external drives",
-            usage="/connect [provider-id] [path]",
+            usage="/connect [ollama|lmstudio|llamacpp|openai-compat|<provider-id>] [path]",
             handler=repl._cmd_login,
             examples=(
                 "/connect",
@@ -808,6 +926,7 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
     # completer derive grouping from the command itself — never a parallel dict.
     for cmd in registry.all_unique():
         cmd.category = _BUILTIN_CATEGORIES.get(cmd.name, cmd.category)
+        cmd.subcommands = _BUILTIN_SUBCOMMANDS.get(cmd.name, cmd.subcommands)
 
     # Everything registered above is a built-in. Seal it: a command file or a plugin loaded
     # from here on cannot take any of these names or aliases, or a reserved name.
