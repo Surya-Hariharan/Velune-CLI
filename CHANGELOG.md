@@ -10,6 +10,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **`!command` passthrough and `/vim`.** `!git status` or `!pytest -q` runs a command in the workspace through
+  the same permission checks as the model's `execute_command` (typing it approves ordinary commands; high-risk
+  ones still ask, blocked ones are refused), shows the output, and shares it with the model on the next
+  message. `/vim [on|off]` switches the prompt to vi key bindings and remembers the choice.
 - **Live task checklist.** Models with tool support keep a checklist with the new `todo_write` tool for work
   with three or more steps; it renders under the tool card (☐ pending, ◐ in progress, ☒ done) and `/todos` shows
   it again. It changes nothing on disk, so it runs in every mode including PLAN, and it is cleared with the

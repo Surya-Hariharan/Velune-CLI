@@ -589,6 +589,15 @@ class FullscreenREPLUI:
         self._app.style = Style.from_dict(design.themed_style(self._build_style()))
         self._app.invalidate()
 
+    def set_vim_mode(self, enabled: bool) -> None:
+        """Vi key bindings in the composer (``/vim``). Safe before the app exists."""
+        from prompt_toolkit.enums import EditingMode
+
+        self._vim_mode = bool(enabled)
+        if self._app is not None:
+            self._app.editing_mode = EditingMode.VI if self._vim_mode else EditingMode.EMACS
+            self._app.invalidate()
+
     def __init__(
         self,
         *,
@@ -675,6 +684,7 @@ class FullscreenREPLUI:
         self._last_stream_render: float = 0.0
         self._running = False
         self._app: Application[None] | None = None
+        self._vim_mode = False
         self._busy = False
         self._live_cards: list[ToolCardHandle] = []
         self._thinking_task: asyncio.Task | None = None
@@ -940,9 +950,12 @@ class FullscreenREPLUI:
         root_style = f"bg:{design.BACKGROUND}" if design.color_enabled() else ""
         root = VSplit([content], align=HorizontalAlign.LEFT, style=root_style)
 
+        from prompt_toolkit.enums import EditingMode
+
         self._app = Application(
             layout=Layout(root, focused_element=self.buffer),
             key_bindings=kb,
+            editing_mode=EditingMode.VI if self._vim_mode else EditingMode.EMACS,
             style=Style.from_dict(design.themed_style(style)),
             # The alternate screen buffer: Velune owns the terminal the way
             # vim/k9s/btop do — the shell prompt is fully hidden while this

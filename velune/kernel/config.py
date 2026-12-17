@@ -187,6 +187,8 @@ class DisplayConfig(BaseModel):
     # Renders LaTeX math in responses ($x^2$, \[ ... \], matrices) as Unicode
     # text — see velune/cli/rendering/math/. False shows the raw source instead.
     math_rendering: bool = True
+    # Vi key bindings in the prompt composer. Toggle live with `/vim`.
+    vim_mode: bool = False
 
 
 class ThemeConfig(BaseModel):

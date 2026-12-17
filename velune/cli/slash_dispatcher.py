@@ -71,6 +71,7 @@ _BUILTIN_CATEGORIES: dict[str, str] = {
     # Settings
     "config": "Settings",
     "theme": "Settings",
+    "vim": "Settings",
     "crashreports": "Settings",
     # System
     "help": "System",
@@ -196,6 +197,11 @@ _BUILTIN_SUBCOMMANDS: dict[str, tuple[Subcommand, ...]] = {
     "council": (
         _S("show", "Reopen a past council run"),
         _S("models", "See or set which model each role uses"),
+    ),
+    "vim": (
+        _S("on", "Use vi key bindings"),
+        _S("off", "Back to the default bindings"),
+        _S("status", "Show whether vim mode is on"),
     ),
     "init": (_S("--force", "Replace an existing VELUNE.md with a fresh draft"),),
     "skills": (_S("show", "Show one skill or permission profile", args_hint="<name>"),),
@@ -806,6 +812,17 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
             handler=repl._cmd_auto,
             examples=("/auto",),
             search_terms=("execution mode", "autonomous", "agent", "auto-approve", "yolo"),
+        )
+    )
+    registry.register(
+        SlashCommand(
+            name="vim",
+            aliases=[],
+            description="Toggle vi key bindings in the prompt",
+            usage="/vim [on|off|status]",
+            handler=repl._cmd_vim,
+            examples=("/vim", "/vim on", "/vim off"),
+            search_terms=("vi", "keybindings", "key bindings", "editing mode", "modal"),
         )
     )
     registry.register(

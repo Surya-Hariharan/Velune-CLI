@@ -1,7 +1,7 @@
 # Slash Commands
 
 *The full reference for everything you can type inside the Velune CLI REPL —
-46 commands across 12 categories.*
+47 commands across 12 categories.*
 
 For commands run in the terminal *before* the REPL starts (`velune run`,
 `velune doctor`, …), see the [command table in the reference](reference.md#commands)
@@ -191,6 +191,11 @@ Inspecting the 4-tier memory system and the context window.
 | `compact` | — | `/compact [focus]` | Summarize older messages to free context (keeps the latest turns) |
 | `init` | — | `/init [--force]` | Create VELUNE.md: project instructions Velune reads every turn |
 
+> **Shell passthrough.** Type `!<command>` (for example `!git status` or `!pytest -q`) to run a
+> command in the workspace without asking the model. It goes through the same permission checks
+> as the model's `execute_command` tool, runs without a shell (no pipes or `cd`), and its output
+> is shared with the model on your next message.
+
 > **Project instructions.** Velune reads `VELUNE.md`, `AGENTS.md` and `CLAUDE.md` from the
 > project root (and `~/.velune/VELUNE.md` for every project) at the start of every turn.
 > `/init` drafts a `VELUNE.md`; type `# <note>` at the prompt to append a note to it.
@@ -269,6 +274,7 @@ Configuration and appearance.
 | --- | --- | --- | --- |
 | `config` | `cfg` | `/config` | Show current system configuration settings |
 | `theme` | `appearance` | `/theme [theme-id\|colorblind\|motion] [on\|off]` | Switch the colour theme, or toggle an accessibility modifier |
+| `vim` | — | `/vim [on\|off\|status]` | Toggle vi key bindings in the prompt |
 | `crashreports` | `crash-reports` | `/crashreports [on\|off]` | Show or toggle opt-in local crash reporting (off by default, never transmitted) |
 
 > Typing `/theme` and pressing Enter opens the **theme palette** — arrow keys

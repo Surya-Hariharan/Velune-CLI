@@ -148,6 +148,7 @@ class VeluneREPL:
         # See ``cmd_model``'s carry-over path in cli/handlers/model.py.
         self._pending_prompt_text: str = ""
         self._fullscreen_ui = None
+        self._plain_session = None
         # Built by _build_fullscreen_ui(); stays None in --plain (linear) mode,
         # where there is no Application for a multi-step flow to draw into —
         # interactive_host.install() is simply skipped, so /connect and
@@ -790,9 +791,15 @@ class VeluneREPL:
 
         if plain:
             session = self._build_plain_session()
+            self._plain_session = session
         else:
             ui = self._build_fullscreen_ui()
             self._fullscreen_ui = ui
+        from velune.cli.handlers.shell import apply_vim_mode, vim_enabled
+
+        if vim_enabled(self):
+            apply_vim_mode(self, True)
+        if not plain:
             self.console = ui.console
             self.runtime.console = ui.console
             self.container.register_instance("runtime.console", ui.console)
@@ -873,6 +880,7 @@ class VeluneREPL:
         track(asyncio.create_task(self._reverify_stale_keys(), name="velune.reverify_keys"))
 
         from velune.cli.handlers import instructions as _instructions
+        from velune.cli.handlers import shell as _shell
         from velune.cli.handlers import updates as _updates
 
         _updates.report_last_result(self)
@@ -919,6 +927,8 @@ class VeluneREPL:
                         await self._handle_slash_command(text)
                     elif _instructions.is_note_input(text):
                         await _instructions.add_note(self, text)
+                    elif _shell.is_bang_input(text):
+                        await _shell.run_bang(self, text)
                     else:
                         await self._handle_prompt(text)
                 except KeyboardInterrupt:
@@ -2005,6 +2015,11 @@ class VeluneREPL:
         from velune.cli.handlers.memory import cmd_memory
 
         await cmd_memory(self, args)
+
+    async def _cmd_vim(self, args: str) -> None:
+        from velune.cli.handlers.shell import cmd_vim
+
+        await cmd_vim(self, args)
 
     async def _cmd_todos(self, args: str) -> None:
         from velune.cli.handlers.memory import cmd_todos
