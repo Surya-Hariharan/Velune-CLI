@@ -53,6 +53,7 @@ _BUILTIN_CATEGORIES: dict[str, str] = {
     "context": "Memory",
     "init": "Memory",
     "compact": "Memory",
+    "todos": "Memory",
     # Tools
     "plugin": "Tools",
     "hooks": "Tools",
@@ -671,6 +672,17 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
             examples=("/context",),
             search_terms=("tokens", "context window", "usage", "conversation length", "how full"),
             shortcut="/ctx",
+        )
+    )
+    registry.register(
+        SlashCommand(
+            name="todos",
+            aliases=["todo"],
+            description="Show the model's task checklist for the current request",
+            usage="/todos",
+            handler=repl._cmd_todos,
+            examples=("/todos",),
+            search_terms=("checklist", "tasks", "progress", "steps", "plan progress"),
         )
     )
     registry.register(

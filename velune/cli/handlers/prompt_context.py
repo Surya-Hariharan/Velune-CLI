@@ -496,7 +496,8 @@ def _execution_mode_instructions(repl: Any, workspace: Path) -> str:
         f" Workspace: {workspace}. For files and folders use the filesystem tools "
         "(write_file, create_directory, delete_directory, move_path, delete_file) rather "
         "than shell commands; execute_command has no shell, so builtins such as mkdir, "
-        "del or pipes are unavailable."
+        "del or pipes are unavailable. For work with 3 or more steps, keep a checklist "
+        "with todo_write and update it as you go."
     )
     if mode is ExecutionMode.AUTO:
         common += (

@@ -2006,6 +2006,11 @@ class VeluneREPL:
 
         await cmd_memory(self, args)
 
+    async def _cmd_todos(self, args: str) -> None:
+        from velune.cli.handlers.memory import cmd_todos
+
+        await cmd_todos(self, args)
+
     async def _cmd_compact(self, args: str) -> None:
         from velune.cli.handlers.compact import cmd_compact
 

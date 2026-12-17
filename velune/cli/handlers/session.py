@@ -143,6 +143,9 @@ async def _archive_and_restart(
         _log.warning("Could not archive the previous session: %s", exc)
 
     await repl._end_episodic_session()
+    from velune.cli.handlers.tool_chat import reset_todos
+
+    reset_todos(repl)
     repl._conversation = conversation
     repl._session_id = uuid.uuid4().hex[:8]
     repl.session_tokens = 0

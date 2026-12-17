@@ -74,6 +74,7 @@ _TOOL_VERBS: dict[str, str] = {
     "find_references": "References",
     "execute_command": "Run",
     "web_fetch": "Fetch",
+    "todo_write": "Todos",
     "terminal_history": "History",
     "git_status": "Git status",
     "git_diff": "Git diff",
@@ -178,6 +179,19 @@ def _summarize_integration(result: str) -> list[tuple[str, str]] | None:
     return None
 
 
+def _todo_items(data: dict[str, Any]):
+    """The checklist a successful ``todo_write`` call set, or None."""
+    if data.get("error"):
+        return None
+    try:
+        from velune.tools.todo import parse_todos
+
+        args = data.get("arguments")
+        return parse_todos(args.get("todos") if isinstance(args, dict) else args)
+    except Exception:
+        return None
+
+
 def _summarize_result(
     name: str, data: dict[str, Any], diff: FileDiff | None, target: str
 ) -> list[tuple[str, str]]:
@@ -204,6 +218,12 @@ def _summarize_result(
                 f"Updated {label} with {added} additions and {removed} removals",
             )
         ]
+    if name == "todo_write":
+        items = _todo_items(data)
+        if items is not None:
+            from velune.tools.todo import progress
+
+            return [(_RESULT_STYLE, progress(items) if items else "Cleared the checklist")]
     if name == "read_file":
         if len(result) >= 2000:  # event payload truncates; count would lie
             return [(_RESULT_STYLE, f"Read {target}".strip())]
@@ -270,6 +290,23 @@ def reset_integration_tools(repl: VeluneREPL) -> None:
     source = getattr(repl, "_integration_tools", None)
     if source is not None:
         source.scope.reset()
+    reset_todos(repl)
+
+
+def todo_tool(repl: Any):
+    """The session's ``todo_write`` tool, or None before the registry is warm."""
+    try:
+        registry = repl.container.get("runtime.tool_registry")
+        return registry.get("todo_write") if registry is not None else None
+    except Exception:
+        return None
+
+
+def reset_todos(repl: Any) -> None:
+    """Clear the model's checklist: it belongs to the conversation that just ended."""
+    tool = todo_tool(repl)
+    if tool is not None and hasattr(tool, "reset"):
+        tool.reset()
 
 
 def _last_user_text(messages: list[dict[str, Any]]) -> str:
@@ -1019,6 +1056,36 @@ class _ToolActivityUI:
                 from velune.execution.diff_preview import DiffPreview
 
                 DiffPreview(self._console).render_diff(diff)
+        if name == "todo_write":
+            self._show_checklist(data)
+
+    def _show_checklist(self, data: dict[str, Any]) -> None:
+        """Render the model's checklist under its card. Display only: never raises."""
+        try:
+            items = _todo_items(data)
+            if not items:
+                return
+            styles = {
+                "completed": "class:conversation.tool.result",
+                "in_progress": "class:conversation.tool.name",
+                "pending": "class:conversation.tool.result",
+            }
+            from velune.tools.todo import MARKS
+
+            if self._fullscreen_ui is not None:
+                self._fullscreen_ui.append_fragment_lines(
+                    [[(styles[i.status], f"     {MARKS[i.status]} {i.content}")] for i in items]
+                )
+            else:
+                from rich.markup import escape
+
+                for i in items:
+                    style = "bold" if i.status == "in_progress" else "dim"
+                    self._console.print(
+                        f"      [{style}]{MARKS[i.status]} {escape(i.content)}[/{style}]"
+                    )
+        except Exception as exc:
+            _log.debug("Checklist render failed (non-fatal): %s", exc)
 
     def _on_tool_denied(self, data: dict[str, Any]) -> None:
         name = str(data.get("name") or "")

@@ -32,6 +32,7 @@ def _create_tool_registry(env: RuntimeEnvironment):
     from velune.tools.filesystem.edit import EditFile
     from velune.tools.filesystem.mutation import FileVersionTracker
     from velune.tools.plan import WritePlan
+    from velune.tools.todo import TodoWrite
 
     logger = logging.getLogger("velune.tools.module")
 
@@ -66,6 +67,7 @@ def _create_tool_registry(env: RuntimeEnvironment):
         DeleteDirectory(workspace=ws, tracker=tracker),
         MovePath(workspace=ws, tracker=tracker),
         WritePlan(workspace=ws),
+        TodoWrite(),
         GrepFiles(workspace=ws),
         FindFiles(workspace=ws),
         GitLog(workspace=ws),

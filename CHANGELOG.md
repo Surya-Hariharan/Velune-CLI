@@ -10,6 +10,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Live task checklist.** Models with tool support keep a checklist with the new `todo_write` tool for work
+  with three or more steps; it renders under the tool card (☐ pending, ◐ in progress, ☒ done) and `/todos` shows
+  it again. It changes nothing on disk, so it runs in every mode including PLAN, and it is cleared with the
+  conversation (`/new`, `/fork`, resuming a session).
 - **`/compact [focus]` and auto-compaction.** Older messages are folded into one summary while the latest turns
   stay verbatim. When the conversation passes 80% of the model's context window, Velune compacts it before the
   next turn and says so. With no model, or if the summary call fails or times out, a local digest of the

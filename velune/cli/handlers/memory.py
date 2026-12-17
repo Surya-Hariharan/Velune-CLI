@@ -55,6 +55,27 @@ async def cmd_memory(repl: VeluneREPL, args: str) -> None:
     repl.console.print("[dim]→ /context to see token usage[/dim]")
 
 
+async def cmd_todos(repl: VeluneREPL, args: str) -> None:
+    """Show the model's current task checklist."""
+    from rich.markup import escape
+
+    from velune.cli.handlers.tool_chat import todo_tool
+    from velune.tools.todo import MARKS, progress
+
+    tool = todo_tool(repl)
+    items = list(getattr(tool, "items", []) or [])
+    if not items:
+        repl.console.print(
+            "[dim]No checklist yet. The model keeps one for multi-step tasks "
+            "(it needs a model with tool support).[/dim]"
+        )
+        return
+    repl.console.print(f"[cyan]Todos:[/cyan] [dim]{escape(progress(items))}[/dim]")
+    for item in items:
+        style = "bold" if item.status == "in_progress" else "dim"
+        repl.console.print(f"  [{style}]{MARKS[item.status]} {escape(item.content)}[/{style}]")
+
+
 async def cmd_context(repl: VeluneREPL, args: str) -> None:
     from pathlib import Path
 
