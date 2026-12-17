@@ -1598,6 +1598,12 @@ class VeluneREPL:
         except Exception as exc:
             _log.debug("Mention resolution error (non-fatal): %s", exc)
 
+        # Near the context limit: summarize older messages before this turn is
+        # assembled. Failures are swallowed inside; the turn always proceeds.
+        from velune.cli.handlers.compact import maybe_auto_compact
+
+        await maybe_auto_compact(self, model, provider)
+
         # Plan mode: tell the model whether this message starts a plan,
         # revises the waiting plan, or approves it for execution.
         from velune.cli.handlers import plan_flow
@@ -1999,6 +2005,11 @@ class VeluneREPL:
         from velune.cli.handlers.memory import cmd_memory
 
         await cmd_memory(self, args)
+
+    async def _cmd_compact(self, args: str) -> None:
+        from velune.cli.handlers.compact import cmd_compact
+
+        await cmd_compact(self, args)
 
     async def _cmd_init(self, args: str) -> None:
         from velune.cli.handlers.instructions import cmd_init

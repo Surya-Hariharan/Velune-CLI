@@ -93,5 +93,6 @@ async def cmd_context(repl: VeluneREPL, args: str) -> None:
     )
     if pct > 85:
         repl.console.print(
-            "[yellow]Context window nearly full. Type /new to start a fresh conversation.[/yellow]"
+            "[yellow]Context window nearly full. Type /compact to summarize older messages, "
+            "or /new to start fresh.[/yellow]"
         )

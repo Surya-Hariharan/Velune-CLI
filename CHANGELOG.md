@@ -10,6 +10,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **`/compact [focus]` and auto-compaction.** Older messages are folded into one summary while the latest turns
+  stay verbatim. When the conversation passes 80% of the model's context window, Velune compacts it before the
+  next turn and says so. With no model, or if the summary call fails or times out, a local digest of the
+  requests and tool activity is used; an interrupted compaction leaves the conversation unchanged.
 - **Project instructions (`VELUNE.md`).** Velune reads `VELUNE.md`, `AGENTS.md` and `CLAUDE.md` from the project
   root, plus `~/.velune/VELUNE.md`, and sends them with every chat turn, `/council` run and `velune ask`/`run`.
   `/init` drafts a `VELUNE.md` from the project (no model needed), `velune init` creates one when none exists,

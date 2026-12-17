@@ -52,6 +52,7 @@ _BUILTIN_CATEGORIES: dict[str, str] = {
     "memory": "Memory",
     "context": "Memory",
     "init": "Memory",
+    "compact": "Memory",
     # Tools
     "plugin": "Tools",
     "hooks": "Tools",
@@ -670,6 +671,24 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
             examples=("/context",),
             search_terms=("tokens", "context window", "usage", "conversation length", "how full"),
             shortcut="/ctx",
+        )
+    )
+    registry.register(
+        SlashCommand(
+            name="compact",
+            aliases=[],
+            description="Summarize older messages to free context (keeps the latest turns)",
+            usage="/compact [focus]",
+            handler=repl._cmd_compact,
+            examples=("/compact", "/compact keep the auth refactor details"),
+            search_terms=(
+                "summarize",
+                "summary",
+                "context full",
+                "shrink",
+                "free tokens",
+                "long conversation",
+            ),
         )
     )
     registry.register(

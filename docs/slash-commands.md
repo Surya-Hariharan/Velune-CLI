@@ -1,7 +1,7 @@
 # Slash Commands
 
 *The full reference for everything you can type inside the Velune CLI REPL —
-44 commands across 12 categories.*
+45 commands across 12 categories.*
 
 For commands run in the terminal *before* the REPL starts (`velune run`,
 `velune doctor`, …), see the [command table in the reference](reference.md#commands)
@@ -187,6 +187,7 @@ Inspecting the 4-tier memory system and the context window.
 | --- | --- | --- | --- |
 | `memory` | `mem` | `/memory [clear\|stats]` | Inspect the 4-tier memory system: working, episodic, semantic, lineage |
 | `context` | `ctx` | `/context` | Show context window usage for the current conversation |
+| `compact` | — | `/compact [focus]` | Summarize older messages to free context (keeps the latest turns) |
 | `init` | — | `/init [--force]` | Create VELUNE.md: project instructions Velune reads every turn |
 
 > **Project instructions.** Velune reads `VELUNE.md`, `AGENTS.md` and `CLAUDE.md` from the
