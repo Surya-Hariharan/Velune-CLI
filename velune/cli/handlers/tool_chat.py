@@ -76,6 +76,7 @@ _TOOL_VERBS: dict[str, str] = {
     "web_fetch": "Fetch",
     "todo_write": "Todos",
     "web_search": "Web search",
+    "delegate": "Delegate",
     "terminal_history": "History",
     "git_status": "Git status",
     "git_diff": "Git diff",
@@ -129,6 +130,7 @@ def _describe_call(name: str, arguments: Any, workspace: Path | None) -> tuple[s
             "query",
             "url",
             "symbol",
+            "task",
             # integration tools: the thing being acted on
             "container",
             "job_id",
@@ -429,6 +431,11 @@ async def run_tool_chat(
     ui = _ToolActivityUI(repl)
     gate = session_gate(repl, ui, intent_confidence=intent_confidence)
     ctx.gate = gate
+    # This turn's registry also offers `delegate`, bound to this provider/model and
+    # gate. A per-turn copy: the shared registry (council, background jobs) is untouched.
+    from velune.tools.delegate import with_delegate
+
+    registry = with_delegate(registry, provider, model.model_id, ctx)
     runner = ToolLoopRunner(
         provider,
         registry,

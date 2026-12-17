@@ -10,6 +10,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **`delegate`: read-only subagents the model starts itself.** In chat, the model can hand a self-contained
+  research question to a subagent that runs its own bounded tool loop (8 turns, 3-minute limit) with read-only
+  local tools only — no writes, commands, network or further delegation — through the same permission gate.
+  Only its answer (capped) returns, keeping long explorations out of the main context. Provider errors and
+  timeouts come back as a tool error; Ctrl+C stops it with the turn. Council runs and background jobs do not
+  get the tool.
 - **`web_search` tool, off by default.** `/websearch on` lets the model search with DuckDuckGo (no key);
   `/websearch brave` (needs `BRAVE_API_KEY`) and `/websearch searxng` (your own server, `[web] searxng_url`)
   are alternatives. While search is off the tool is not offered at all, so nothing leaves the machine; when on,
