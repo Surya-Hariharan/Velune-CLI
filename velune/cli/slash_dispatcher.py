@@ -51,6 +51,7 @@ _BUILTIN_CATEGORIES: dict[str, str] = {
     # Memory
     "memory": "Memory",
     "context": "Memory",
+    "init": "Memory",
     # Tools
     "plugin": "Tools",
     "hooks": "Tools",
@@ -194,6 +195,7 @@ _BUILTIN_SUBCOMMANDS: dict[str, tuple[Subcommand, ...]] = {
         _S("show", "Reopen a past council run"),
         _S("models", "See or set which model each role uses"),
     ),
+    "init": (_S("--force", "Replace an existing VELUNE.md with a fresh draft"),),
     "skills": (_S("show", "Show one skill or permission profile", args_hint="<name>"),),
     "jobs": (
         _S("task", "Only task jobs"),
@@ -668,6 +670,25 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
             examples=("/context",),
             search_terms=("tokens", "context window", "usage", "conversation length", "how full"),
             shortcut="/ctx",
+        )
+    )
+    registry.register(
+        SlashCommand(
+            name="init",
+            aliases=[],
+            description="Create VELUNE.md: project instructions Velune reads every turn",
+            usage="/init [--force]",
+            handler=repl._cmd_init,
+            examples=("/init", "/init --force"),
+            search_terms=(
+                "instructions",
+                "velune.md",
+                "agents.md",
+                "claude.md",
+                "rules",
+                "project notes",
+                "conventions",
+            ),
         )
     )
 

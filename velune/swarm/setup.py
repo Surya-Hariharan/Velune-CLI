@@ -147,6 +147,15 @@ async def repository_summary(container: Any, max_tokens: int = CONTEXT_TOKENS) -
     return summary
 
 
+async def agent_context(container: Any) -> str:
+    """Project instructions (VELUNE.md and friends) followed by the repository summary."""
+    from velune.context.instructions import load_project_instructions
+
+    instructions = load_project_instructions(workspace_of(container))
+    summary = await repository_summary(container)
+    return "\n\n".join(part for part in (instructions.text, summary) if part)
+
+
 async def repository_texts(container: Any, max_tokens: int) -> tuple[str, str]:
     """The repository summary and architectural-drift notes, each wrapped as untrusted.
 
@@ -259,7 +268,7 @@ async def run_headless(
         model_id=model.model_id,
         registry=_optional(container, "runtime.tool_registry"),
         ctx=ctx,
-        context=context if context is not None else await repository_summary(container),
+        context=context if context is not None else await agent_context(container),
         context_window=int(getattr(model, "context_length", 0) or 32_768),
         tools=supports_tools(provider),
         local=bool(getattr(model, "is_local", False)),

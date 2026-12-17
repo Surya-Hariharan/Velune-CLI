@@ -10,6 +10,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Project instructions (`VELUNE.md`).** Velune reads `VELUNE.md`, `AGENTS.md` and `CLAUDE.md` from the project
+  root, plus `~/.velune/VELUNE.md`, and sends them with every chat turn, `/council` run and `velune ask`/`run`.
+  `/init` drafts a `VELUNE.md` from the project (no model needed), `velune init` creates one when none exists,
+  `# <note>` at the prompt appends a note, and `/context` shows which files are loaded. Missing, unreadable or
+  oversized files never break a turn: they are skipped or capped.
 - **Subcommands are discoverable in the command palette.** Type `/connect ` to list its options (`ollama`,
   `lmstudio`, `llamacpp`, `openai-compat`, cloud provider), or search by intent (`/ollama`, `/drive`, `/gguf`,
   `/resume`) to land on rows like `/connect ollama`. Commands with subcommands are marked `▸`; `/session`,

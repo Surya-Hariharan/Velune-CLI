@@ -117,6 +117,20 @@ def init_command(
         ignore_file.write_text(DEFAULT_VELUNEIGNORE, encoding="utf-8")
         console.print(f"[{design.OK}]Created .veluneignore[/{design.OK}]")
 
+    # VELUNE.md — project instructions read on every turn. Left alone when the
+    # project already has one (or an AGENTS.md / CLAUDE.md, which Velune reads too).
+    if not any((workspace / n).exists() for n in ("VELUNE.md", "AGENTS.md", "CLAUDE.md")):
+        try:
+            from velune.context.instructions import draft_instructions
+
+            (workspace / "VELUNE.md").write_text(draft_instructions(workspace), encoding="utf-8")
+            console.print(
+                f"[{design.OK}]Created VELUNE.md[/{design.OK}]"
+                f" [{design.MUTED}](project instructions — edit to taste)[/{design.MUTED}]"
+            )
+        except OSError:
+            pass
+
     # config.toml
     config_path = velune_dir / "config.toml"
     if not config_path.exists():

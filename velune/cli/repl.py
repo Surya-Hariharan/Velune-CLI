@@ -872,6 +872,7 @@ class VeluneREPL:
 
         track(asyncio.create_task(self._reverify_stale_keys(), name="velune.reverify_keys"))
 
+        from velune.cli.handlers import instructions as _instructions
         from velune.cli.handlers import updates as _updates
 
         _updates.report_last_result(self)
@@ -916,6 +917,8 @@ class VeluneREPL:
                         await self._cmd_clear("")
                     elif text.startswith("/"):
                         await self._handle_slash_command(text)
+                    elif _instructions.is_note_input(text):
+                        await _instructions.add_note(self, text)
                     else:
                         await self._handle_prompt(text)
                 except KeyboardInterrupt:
@@ -1996,6 +1999,11 @@ class VeluneREPL:
         from velune.cli.handlers.memory import cmd_memory
 
         await cmd_memory(self, args)
+
+    async def _cmd_init(self, args: str) -> None:
+        from velune.cli.handlers.instructions import cmd_init
+
+        await cmd_init(self, args)
 
     async def _cmd_context(self, args: str) -> None:
         from velune.cli.handlers.memory import cmd_context

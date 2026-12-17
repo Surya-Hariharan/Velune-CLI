@@ -187,10 +187,14 @@ def outcome_json(prompt: str, outcome: SwarmOutcome) -> dict[str, Any]:
 async def _context(cli_context: CLIContext, prompt: str) -> str:
     """Repository summary (only inside a project) plus relevant memory, both untrusted."""
     from velune.cli.handlers.prompt_context import retrieve_memory_context
+    from velune.context.instructions import load_project_instructions
     from velune.swarm.setup import repository_summary, wrap_untrusted
 
     container = cli_context.container
     parts = []
+    instructions = load_project_instructions(cli_context.workspace)
+    if instructions:
+        parts.append(instructions.text)
     if _looks_like_project(cli_context.workspace):
         parts.append(await repository_summary(container))
     else:

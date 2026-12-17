@@ -101,6 +101,13 @@ async def build_turn_context(
         f"Velune session — mode: {repl._mode_manager.current.value}, model: {model.model_id}."
         + _execution_mode_instructions(repl, workspace)
     )
+    # Project instructions (VELUNE.md / AGENTS.md / CLAUDE.md) ride in the
+    # system prompt: never trimmed, and present on the plain streaming path too.
+    from velune.context.instructions import load_project_instructions
+
+    instructions = load_project_instructions(workspace)
+    if instructions:
+        system_text += "\n\n" + instructions.text
     chunks.append(
         ContextChunk(
             section=ContextSection.SYSTEM_PROMPT,

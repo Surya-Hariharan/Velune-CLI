@@ -56,7 +56,28 @@ async def cmd_memory(repl: VeluneREPL, args: str) -> None:
 
 
 async def cmd_context(repl: VeluneREPL, args: str) -> None:
+    from pathlib import Path
+
+    from velune.context.instructions import load_project_instructions
     from velune.context.token_counter import estimate_tokens
+
+    try:
+        workspace = Path(repl.container.get("runtime.workspace") or ".")
+    except Exception:
+        workspace = Path.cwd()
+    instructions = load_project_instructions(workspace)
+    if instructions:
+        names = ", ".join(
+            p.name if p.parent == workspace.resolve() else str(p) for p in instructions.sources
+        )
+        repl.console.print(
+            f"[cyan]Instructions:[/cyan] {names} "
+            f"[dim](~{estimate_tokens(instructions.text):,} tokens, sent every turn)[/dim]"
+        )
+    else:
+        repl.console.print(
+            "[dim]Instructions: none — run [bold]/init[/bold] to create VELUNE.md.[/dim]"
+        )
 
     if not repl._conversation:
         repl.console.print("[dim]No conversation context yet.[/dim]")

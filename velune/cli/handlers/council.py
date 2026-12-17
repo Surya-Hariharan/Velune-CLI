@@ -443,7 +443,7 @@ async def _repl_env(repl: VeluneREPL, model: Any, provider: Any) -> tuple[Any, A
         tool_loop_available,
     )
     from velune.swarm.agent import AgentEnv
-    from velune.swarm.setup import repository_summary, role_models
+    from velune.swarm.setup import agent_context, role_models
     from velune.tools.base.tool import ToolCallContext
 
     workspace = repl.container.get("runtime.workspace")
@@ -465,7 +465,7 @@ async def _repl_env(repl: VeluneREPL, model: Any, provider: Any) -> tuple[Any, A
         mcp_registry=repl._mcp_registry,
         ctx=ctx,
         base_approver=_make_approver(repl, activity),
-        context=await repository_summary(repl.container),
+        context=await agent_context(repl.container),
         context_window=int(getattr(model, "context_length", 0) or 32_768),
         tools=tool_loop_available(repl, model, provider),
         integrations=_swarm_integrations(repl, ctx.workspace),
