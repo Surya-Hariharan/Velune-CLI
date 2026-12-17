@@ -75,6 +75,7 @@ _TOOL_VERBS: dict[str, str] = {
     "execute_command": "Run",
     "web_fetch": "Fetch",
     "todo_write": "Todos",
+    "web_search": "Web search",
     "terminal_history": "History",
     "git_status": "Git status",
     "git_diff": "Git diff",
@@ -218,6 +219,9 @@ def _summarize_result(
                 f"Updated {label} with {added} additions and {removed} removals",
             )
         ]
+    if name == "web_search":
+        hits = len(re.findall(r"^\d+\. ", result, flags=re.MULTILINE))
+        return [(_RESULT_STYLE, f"{hits} results" if hits else (first or "No results")[:160])]
     if name == "todo_write":
         items = _todo_items(data)
         if items is not None:

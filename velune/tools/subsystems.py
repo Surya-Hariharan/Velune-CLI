@@ -85,6 +85,16 @@ def _create_tool_registry(env: RuntimeEnvironment):
         FindReferences(workspace=ws),
         WebFetch(),
     ]
+    # Web search only when the user turned it on: local-first by default.
+    try:
+        from velune.tools.web.search import build_web_search
+
+        search_tool = build_web_search(env.config)
+        if search_tool is not None:
+            default_tools.append(search_tool)
+    except Exception as exc:
+        logger.warning("Web search unavailable: %s", exc)
+
     for tool in default_tools:
         tool_registry.register(tool)
 

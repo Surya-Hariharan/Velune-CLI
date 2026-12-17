@@ -389,7 +389,7 @@ Velune keeps its own background work light, and has a few switches for slow mach
 
 ### Commands
 
-Run `velune --help` or `velune <command> --help` for full signatures. Inside the REPL there are 49 slash commands in 12
+Run `velune --help` or `velune <command> --help` for full signatures. Inside the REPL there are 50 slash commands in 12
 categories; press Tab to complete, and run `/help` for aliases and usage. The status bar shows background jobs (`bg:N`),
 unread proactive alerts (`alerts:N`) and MCP connection counts.
 

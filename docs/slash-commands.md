@@ -1,7 +1,7 @@
 # Slash Commands
 
 *The full reference for everything you can type inside the Velune CLI REPL —
-49 commands across 12 categories.*
+50 commands across 12 categories.*
 
 For commands run in the terminal *before* the REPL starts (`velune run`,
 `velune doctor`, …), see the [command table in the reference](reference.md#commands)
@@ -277,6 +277,7 @@ Configuration and appearance.
 | `config` | `cfg` | `/config` | Show current system configuration settings |
 | `theme` | `appearance` | `/theme [theme-id\|colorblind\|motion] [on\|off]` | Switch the colour theme, or toggle an accessibility modifier |
 | `vim` | — | `/vim [on\|off\|status]` | Toggle vi key bindings in the prompt |
+| `websearch` | `web` | `/websearch [on\|off\|status\|duckduckgo\|brave\|searxng]` | Let the model search the web (off by default; asks before each query in MANUAL) |
 | `crashreports` | `crash-reports` | `/crashreports [on\|off]` | Show or toggle opt-in local crash reporting (off by default, never transmitted) |
 
 > Typing `/theme` and pressing Enter opens the **theme palette** — arrow keys

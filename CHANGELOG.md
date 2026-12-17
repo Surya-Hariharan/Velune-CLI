@@ -10,6 +10,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **`web_search` tool, off by default.** `/websearch on` lets the model search with DuckDuckGo (no key);
+  `/websearch brave` (needs `BRAVE_API_KEY`) and `/websearch searxng` (your own server, `[web] searxng_url`)
+  are alternatives. While search is off the tool is not offered at all, so nothing leaves the machine; when on,
+  MANUAL mode asks before each query. Offline, timeouts, rate limiting and unreadable pages return a readable
+  tool error instead of failing the turn.
 - **Piped input for `velune ask` and `velune run`.** `git diff | velune ask "review this"` sends the prompt and
   then the piped text; `-` or no argument makes stdin the prompt. Stdin is read only from a real pipe or file
   (never an idle non-terminal, which would hang), capped and decoded leniently. With piped input `run` denies

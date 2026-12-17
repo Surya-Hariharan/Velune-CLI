@@ -191,6 +191,15 @@ class DisplayConfig(BaseModel):
     vim_mode: bool = False
 
 
+class WebConfig(BaseModel):
+    """Web search for the model. Off by default: Velune is local-first."""
+
+    # "off" | "duckduckgo" (no key) | "brave" (BRAVE_API_KEY) | "searxng" (searxng_url).
+    # Toggle live with `/websearch`.
+    search: str = "off"
+    searxng_url: str = ""
+
+
 class ThemeConfig(BaseModel):
     """The active colour theme.
 
@@ -455,6 +464,7 @@ class VeluneConfig(BaseSettings):
     display: DisplayConfig = Field(default_factory=DisplayConfig)
     theme: ThemeConfig = Field(default_factory=ThemeConfig)
     update: UpdateConfig = Field(default_factory=UpdateConfig)
+    web: WebConfig = Field(default_factory=WebConfig)
 
     # ---------------------------------------------------------------------------
     # Startup validation

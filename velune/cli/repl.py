@@ -2026,6 +2026,11 @@ class VeluneREPL:
 
         await cmd_security_review(self, args)
 
+    async def _cmd_websearch(self, args: str) -> None:
+        from velune.cli.handlers.web import cmd_websearch
+
+        await cmd_websearch(self, args)
+
     async def _cmd_vim(self, args: str) -> None:
         from velune.cli.handlers.shell import cmd_vim
 

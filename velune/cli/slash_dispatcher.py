@@ -74,6 +74,7 @@ _BUILTIN_CATEGORIES: dict[str, str] = {
     "config": "Settings",
     "theme": "Settings",
     "vim": "Settings",
+    "websearch": "Settings",
     "crashreports": "Settings",
     # System
     "help": "System",
@@ -199,6 +200,14 @@ _BUILTIN_SUBCOMMANDS: dict[str, tuple[Subcommand, ...]] = {
     "council": (
         _S("show", "Reopen a past council run"),
         _S("models", "See or set which model each role uses"),
+    ),
+    "websearch": (
+        _S("on", "Turn web search on (DuckDuckGo unless you picked another)"),
+        _S("off", "Turn web search off"),
+        _S("status", "Show whether web search is on"),
+        _S("duckduckgo", "Use DuckDuckGo (no key)"),
+        _S("brave", "Use Brave Search (needs BRAVE_API_KEY)"),
+        _S("searxng", "Use your own SearXNG server"),
     ),
     "vim": (
         _S("on", "Use vi key bindings"),
@@ -860,6 +869,17 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
             handler=repl._cmd_auto,
             examples=("/auto",),
             search_terms=("execution mode", "autonomous", "agent", "auto-approve", "yolo"),
+        )
+    )
+    registry.register(
+        SlashCommand(
+            name="websearch",
+            aliases=["web"],
+            description="Let the model search the web (off by default; asks before each query in MANUAL)",
+            usage="/websearch [on|off|status|duckduckgo|brave|searxng]",
+            handler=repl._cmd_websearch,
+            examples=("/websearch", "/websearch on", "/websearch brave", "/websearch off"),
+            search_terms=("internet", "search engine", "google", "online", "browse", "duckduckgo"),
         )
     )
     registry.register(
