@@ -167,24 +167,6 @@ class WorkingMemoryTier:
         """Update transient state variables."""
         self._state[key] = value
 
-    def get_state(self, key: str, default: Any = None) -> Any:
-        """Retrieve a transient state variable."""
-        return self._state.get(key, default)
-
-    def log_execution_step(self, step_name: str, payload: dict[str, Any]) -> None:
-        """Record a transient execution step log."""
-        self._execution_logs.append(
-            {
-                "step": step_name,
-                "payload": payload,
-                "timestamp": time.time(),
-            }
-        )
-
-    def get_execution_logs(self) -> list[dict[str, Any]]:
-        """Get all transient execution logs."""
-        return list(self._execution_logs)
-
     def clear(self) -> None:
         """Clear all active working memory structures."""
         self._turns.clear()

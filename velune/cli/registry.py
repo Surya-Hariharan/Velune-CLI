@@ -17,10 +17,9 @@ set in perfect sync — both derive from the same specs.
 from __future__ import annotations
 
 import importlib
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from importlib.metadata import EntryPoint, entry_points
-from types import ModuleType
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -348,11 +347,6 @@ PANEL_ORDER: tuple[str, ...] = (_CORE, _WORKSPACE, _SETUP, _ANALYTICS, _DIAG, _R
 BUILTIN_COMMAND_MODULES: Sequence[str] = tuple(dict.fromkeys(spec.module for spec in COMMAND_SPECS))
 
 
-def discover_builtin_modules() -> list[ModuleType]:
-    """Import and return built-in command modules (eager — diagnostics only)."""
-    return [importlib.import_module(name) for name in BUILTIN_COMMAND_MODULES]
-
-
 def discover_plugin_entry_points(group: str = "velune.commands") -> list[EntryPoint]:
     """Return third-party command extension entry points."""
     return list(entry_points(group=group))
@@ -414,14 +408,6 @@ def register_commands(
     for spec in COMMAND_SPECS:
         _attach_spec(app, spec)
     _attach_plugins(app, container)
-
-
-def iter_specs(include_hidden: bool = False) -> Iterable[CommandSpec]:
-    """Yield command specs in panel order (built-ins only)."""
-    for panel in PANEL_ORDER:
-        for spec in COMMAND_SPECS:
-            if spec.panel == panel and (include_hidden or not spec.hidden):
-                yield spec
 
 
 def render_root_help() -> None:

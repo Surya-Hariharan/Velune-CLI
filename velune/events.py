@@ -97,22 +97,6 @@ class CognitiveBus:
                 del self._subscribers[event_type]
             logger.debug("Unsubscribed from pattern '%s'", event_type)
 
-    async def emit_and_wait(self, event: Event, timeout: float = 5.0) -> Event:
-        """Emits an event and suspends execution until a correlating event returns."""
-        future: asyncio.Future[Event] = asyncio.get_running_loop().create_future()
-        self._pending_responses[event.event_id] = future
-
-        await self.emit(event)
-
-        try:
-            response = await asyncio.wait_for(future, timeout=timeout)
-            return response
-        except TimeoutError:
-            logger.error("Timeout waiting for correlation event to emitted ID: %s", event.event_id)
-            raise TimeoutError(f"Event correlation timeout for {event.event_id}")
-        finally:
-            self._pending_responses.pop(event.event_id, None)
-
     async def replay(self, from_timestamp: datetime) -> AsyncIterator[Event]:
         """Asynchronously stream events in history since from_timestamp."""
         target_timestamp = from_timestamp.timestamp()

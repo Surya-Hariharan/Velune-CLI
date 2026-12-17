@@ -74,71 +74,6 @@ class TestThreeBrainResult:
         r = ThreeBrainResult(working_hits=[_make_turn()])
         assert not r.is_empty()
 
-    def test_as_context_block_empty_result(self):
-        assert ThreeBrainResult().as_context_block() == ""
-
-    def test_as_context_block_includes_working_section(self):
-        r = ThreeBrainResult(working_hits=[_make_turn("user", "fix the bug")])
-        block = r.as_context_block()
-        assert "Working Memory" in block
-        assert "fix the bug" in block
-
-    def test_as_context_block_includes_semantic_section(self):
-        r = ThreeBrainResult(semantic_hits=[_make_retrieved("vector result", "2 hours ago")])
-        block = r.as_context_block()
-        assert "Semantic Memory" in block
-        assert "vector result" in block
-
-    def test_as_context_block_includes_episodic_section(self):
-        r = ThreeBrainResult(episodic_hits=[_make_episodic_turn("assistant", "I fixed it")])
-        block = r.as_context_block()
-        assert "Episodic Memory" in block
-        assert "I fixed it" in block
-
-    def test_as_context_block_includes_kg_context(self):
-        r = ThreeBrainResult(kg_context="Graph: 42 files, 200 symbols")
-        block = r.as_context_block()
-        assert "Code Graph Context" in block
-        assert "42 files" in block
-
-    def test_as_context_block_staleness_annotation(self):
-        r = ThreeBrainResult(
-            working_hits=[_make_turn()],
-            stale_file_count=3,
-        )
-        block = r.as_context_block()
-        assert "3 file(s) changed" in block
-
-    def test_as_context_block_no_staleness_when_zero(self):
-        r = ThreeBrainResult(working_hits=[_make_turn()], stale_file_count=0)
-        block = r.as_context_block()
-        assert "changed" not in block
-
-    def test_as_context_block_truncated_at_max_chars(self):
-        # Each section header + 3 turns (capped at 120 chars each) = ~400+ chars per brain.
-        # Three brains + KG context will comfortably exceed max_chars=300.
-        many_turns = [_make_turn("user", "x" * 120) for _ in range(5)]
-        semantic_hits = [_make_retrieved("y" * 120) for _ in range(5)]
-        episodic_hits = [_make_episodic_turn("user", "z" * 100) for _ in range(5)]
-        r = ThreeBrainResult(
-            working_hits=many_turns,
-            semantic_hits=semantic_hits,
-            episodic_hits=episodic_hits,
-            kg_context="w" * 600,
-        )
-        block = r.as_context_block(max_chars=300)
-        assert len(block) <= 320
-        assert "truncated" in block
-
-    def test_as_context_block_shows_last_3_working_turns(self):
-        turns = [_make_turn("user", f"turn {i}") for i in range(6)]
-        r = ThreeBrainResult(working_hits=turns)
-        block = r.as_context_block()
-        # Only the last 3 should appear
-        assert "turn 5" in block
-        assert "turn 3" in block
-        assert "turn 0" not in block
-
     def test_query_field_stored(self):
         r = ThreeBrainResult(query="how does auth work")
         assert r.query == "how does auth work"
@@ -454,22 +389,3 @@ class TestQueryAllBrainsActive:
         result = await coord.query("q", "ses-1", "/ws")
         assert result.stale_file_count == 3
 
-    async def test_context_block_combines_all_sections(self):
-        working_turns = [_make_turn("user", "current")]
-        semantic_hits = [_make_retrieved("semantic")]
-        episodic_turns = [_make_episodic_turn("user", "historical")]
-
-        working = MagicMock()
-        working.get_recent_turns = MagicMock(return_value=working_turns)
-        semantic = MagicMock()
-        semantic.search = AsyncMock(return_value=semantic_hits)
-        episodic = MagicMock()
-        episodic.search_by_content = AsyncMock(return_value=episodic_turns)
-
-        coord = ThreeBrainCoordinator(working, semantic, episodic)
-        result = await coord.query("test", "ses-1", "/ws")
-        block = result.as_context_block()
-
-        assert "Working Memory" in block
-        assert "Semantic Memory" in block
-        assert "Episodic Memory" in block

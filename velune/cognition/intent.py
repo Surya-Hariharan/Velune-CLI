@@ -11,8 +11,6 @@ import re
 
 from velune._compat import StrEnum
 
-_WORD_BOUNDARY = re.compile(r"\b")  # used in _score word-boundary checks
-
 
 class IntentType(StrEnum):
     """Canonical intent categories recognised by Velune's orchestration layer."""

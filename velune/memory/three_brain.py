@@ -77,58 +77,6 @@ class ThreeBrainResult:
         """True when no brain returned any content."""
         return self.total_hits() == 0 and self.kg_context is None
 
-    def as_context_block(self, max_chars: int = _MAX_CONTEXT_CHARS) -> str:
-        """Render all brain hits as a compact text block for LLM injection.
-
-        Returns an empty string if all brains returned no content.
-        """
-        parts: list[str] = []
-
-        # Brain 1: Working (most recent in-session turns)
-        if self.working_hits:
-            lines: list[str] = []
-            for t in self.working_hits[-3:]:
-                role = getattr(t, "role", "?")
-                content = str(getattr(t, "content", ""))[:120]
-                lines.append(f"  [{role}] {content}")
-            parts.append("## Working Memory (current session)\n" + "\n".join(lines))
-
-        # Brain 2: Semantic (similar past context via ANN)
-        if self.semantic_hits:
-            lines = []
-            for r in self.semantic_hits[:3]:
-                attribution = getattr(r, "attribution", "")
-                content = str(getattr(r, "content", ""))[:120]
-                lines.append(f"  [{attribution}] {content}")
-            parts.append("## Semantic Memory (similar past context)\n" + "\n".join(lines))
-
-        # Brain 3: Episodic (historical session turns)
-        if self.episodic_hits:
-            lines = []
-            for t in self.episodic_hits[:3]:
-                role = getattr(t, "role", "?")
-                content = str(getattr(t, "content", ""))[:100]
-                lines.append(f"  [{role}] {content}")
-            parts.append("## Episodic Memory (historical sessions)\n" + "\n".join(lines))
-
-        # KG code-graph context
-        if self.kg_context:
-            parts.append(f"## Code Graph Context\n{self.kg_context[:600]}")
-
-        # Staleness note
-        if self.stale_file_count:
-            parts.append(
-                f"_Note: {self.stale_file_count} file(s) changed since last memory index._"
-            )
-
-        if not parts:
-            return ""
-
-        block = "\n\n".join(parts)
-        if len(block) > max_chars:
-            block = block[:max_chars] + "\n...(truncated)"
-        return block
-
 
 # ---------------------------------------------------------------------------
 # Coordinator

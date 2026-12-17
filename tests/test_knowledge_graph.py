@@ -502,18 +502,6 @@ class TestKnowledgeQuery:
         results = _run(query.find_by_label("zzz_nonexistent"))
         assert results == []
 
-    def test_subgraph_for_symbol(self, query: KnowledgeQuery):
-        ctx = _run(query.subgraph_for_symbol("sym:utils.py:Helper", depth=1))
-        assert ctx.focus_id == "sym:utils.py:Helper"
-        node_ids = {n.id for n in ctx.nodes}
-        # Helper.do_work should be reachable via CONTAINS
-        assert "sym:utils.py:Helper.do_work" in node_ids
-
-    def test_subgraph_as_text(self, query: KnowledgeQuery):
-        ctx = _run(query.subgraph_for_symbol("sym:utils.py:Helper", depth=1))
-        text = ctx.as_text()
-        assert "sym:utils.py:Helper" in text
-
     def test_summary_text_empty_graph(self, graph: KnowledgeGraph):
         kq = KnowledgeQuery(graph)
         text = _run(kq.summary_text())

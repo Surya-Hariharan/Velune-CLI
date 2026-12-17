@@ -54,10 +54,6 @@ class LifecycleCoordinator:
         self._states[name] = ComponentStatus.UNINITIALIZED
         logger.debug("Component '%s' registered for lifecycle tracking.", name)
 
-    def get_status(self, name: str) -> ComponentStatus:
-        """Retrieve the current state of a registered component."""
-        return self._states.get(name, ComponentStatus.UNINITIALIZED)
-
     def set_status(self, name: str, status: ComponentStatus) -> None:
         """Explicitly set a component status."""
         if name in self._states:

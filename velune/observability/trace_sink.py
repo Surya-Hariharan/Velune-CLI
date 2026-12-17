@@ -31,29 +31,6 @@ def trace_log_for_workspace(workspace: Path) -> TraceLog:
     return TraceLog(workspace_storage_dir(workspace) / TRACE_FILENAME)
 
 
-def record_milestone(log: TraceLog, run_id: str, seq: int, phase: str, message: str) -> None:
-    """Persist one orchestration milestone as a trace event.
-
-    Shared by the orchestrator's progress callback so the event shape stored for
-    a streamed phase is defined (and tested) in exactly one place. ``phase`` is
-    the lowercased council stage (``planner``, ``coder``, …) or empty for an
-    unlabeled progress line, in which case the event is tagged ``council``.
-    """
-    import time
-
-    stage = phase or "council"
-    log.append(
-        {
-            "event_id": f"{run_id}-{seq}",
-            "event_type": f"council.{phase or 'progress'}",
-            "timestamp": time.time(),
-            "source": stage,
-            "correlation_id": run_id,
-            "data": {"message": message},
-        }
-    )
-
-
 class TraceSink:
     """Persist every bus event to a :class:`TraceLog`."""
 

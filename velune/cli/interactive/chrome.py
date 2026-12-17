@@ -96,14 +96,6 @@ class WizardController:
     def set_status(self, text: str) -> None:
         self.status_line = text
 
-    def request_cancel(self) -> None:
-        """Abort the whole wizard, as if the user pressed Ctrl-C.
-
-        For stage code that offers its own "quit setup" menu option distinct
-        from the always-available Ctrl-C shortcut.
-        """
-        self._cancel_event.set()
-
     async def run(self, body: Callable[[], Awaitable[T]]) -> T:
         """Start the persistent ``Application`` and drive *body* alongside it.
 

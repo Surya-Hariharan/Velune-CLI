@@ -26,14 +26,12 @@ import asyncio
 import logging
 
 from velune.providers.keystore import (
-    KeyState,
     get_key,
     key_source,
     list_recheck_due_providers,
     mark_invalid,
     mark_verified,
     note_check_failure,
-    verification_state,
 )
 from velune.providers.validation import (
     KEY_REJECTING_STATUSES,
@@ -121,16 +119,3 @@ async def reverify_stale(max_concurrency: int | None = None) -> list[ValidationR
         logger.info("Re-verification rejected key(s) for: %s", ", ".join(newly_invalid))
 
     return results
-
-
-async def ensure_verified(provider_id: str) -> KeyState:
-    """Re-verify *provider_id* if it is stale, then report its state.
-
-    For a caller that is about to actually use the credential and would rather
-    pay one round-trip than fail mid-request.
-    """
-    state = verification_state(provider_id)
-    if state is KeyState.STALE:
-        await reverify(provider_id)
-        state = verification_state(provider_id)
-    return state

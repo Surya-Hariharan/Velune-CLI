@@ -147,10 +147,6 @@ class LocalModelRecord:
         known = set(cls.__dataclass_fields__)
         return cls(**{k: v for k, v in raw.items() if k in known})
 
-    def failure_message(self) -> str:
-        """A one-line, user-facing description of why the model is unavailable."""
-        return self.last_error or f"{self.model_id} is unavailable."
-
     def next_action(self) -> str:
         try:
             kind = FailureKind(self.last_error_kind or FailureKind.UNKNOWN)

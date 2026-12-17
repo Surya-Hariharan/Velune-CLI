@@ -181,13 +181,6 @@ class SlashCompleter(Completer):
         command palette so both surfaces agree on "recently used")."""
         return list(self._recent)
 
-    def set_model_ids(self, model_ids: list[str]) -> None:
-        self._model_ids = list(model_ids)
-
-    def set_symbol_names(self, names: list[str]) -> None:
-        """Replace the in-memory symbol name cache."""
-        self._symbol_names = list(names)
-
     def get_completions(self, document: Document, complete_event):
         text = document.text_before_cursor
 

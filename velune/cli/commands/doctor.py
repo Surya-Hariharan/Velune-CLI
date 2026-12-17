@@ -343,16 +343,6 @@ def _apply_fixes() -> None:
         except Exception as e:
             console.print(f"[red]Failed to create default velune.toml: {e}[/red]")
 
-    # Fix 3: Initialize databases
-    db_file = velune_dir / "velune_cognitive_core.db"
-    try:
-        from velune.telemetry.cognition import CognitivePerformanceAnalytics
-
-        CognitivePerformanceAnalytics(db_path=db_file)
-        console.print("[green]SQLite database successfully initialized.[/green]")
-    except Exception as e:
-        console.print(f"[red]Failed to initialize SQLite database: {e}[/red]")
-
     console.print("[yellow]Re-running checks after fixes...[/yellow]\n")
 
 

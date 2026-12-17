@@ -14,7 +14,6 @@ from rich.text import Text
 from velune.cli.context import CLIContext
 
 console = Console()
-run_cmd = typer.Typer(help="Autonomous council run commands")
 
 
 def run_command(

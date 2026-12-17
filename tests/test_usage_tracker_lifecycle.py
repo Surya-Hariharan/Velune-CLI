@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 from velune.telemetry import usage_tracker as ut
-from velune.telemetry.usage_tracker import SessionUsageTracker, UsageEvent
+from velune.telemetry.usage_tracker import SessionUsageTracker
 
 
 class _Spy:
@@ -71,10 +71,6 @@ def test_every_operation_closes_its_connection(tracker, spy):
     tracker.get_provider_usage()
     tracker.get_model_usage()
     tracker.get_total_cost()
-    tracker.get_cache_stats()
-    tracker.get_recent_sessions()
-    tracker.get_stats_last_n_days()
-    tracker.cleanup_old_records(days=0)
 
     assert spy.opened, "the tracker should have opened connections"
     assert spy.open_handles() == 0
@@ -83,24 +79,6 @@ def test_every_operation_closes_its_connection(tracker, spy):
 def test_init_closes_its_connection(tmp_path, spy):
     SessionUsageTracker(tmp_path / "usage.db")
     assert spy.opened and spy.open_handles() == 0
-
-
-def test_record_event_closes_its_connection(tracker, spy):
-    tracker.record_event(
-        UsageEvent(
-            session_id="s1",
-            timestamp="2026-01-01T00:00:00",
-            provider_id="openai",
-            model_id="gpt-4o",
-            input_tokens=1,
-            output_tokens=1,
-            latency_ms=1.0,
-            success=True,
-            error_code=None,
-            cost_usd=0.0,
-        )
-    )
-    assert spy.open_handles() == 0
 
 
 def test_connection_is_closed_when_the_statement_fails(tracker, spy):
@@ -112,8 +90,6 @@ def test_connection_is_closed_when_the_statement_fails(tracker, spy):
         tracker.get_session_total_tokens("s1")
     with pytest.raises(sqlite3.OperationalError):
         _record(tracker)
-    with pytest.raises(sqlite3.OperationalError):
-        tracker.cleanup_old_records()
 
     assert spy.open_handles() == 0
 
@@ -169,7 +145,7 @@ def test_no_resource_warning_under_default_filters(tmp_path):
         tracker = SessionUsageTracker(tmp_path / "usage.db")
         _record(tracker, n=5)
         tracker.get_session_summary("s1")
-        tracker.get_recent_sessions()
+        tracker.get_provider_usage()
         del tracker
         gc.collect()
 

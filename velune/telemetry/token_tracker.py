@@ -121,21 +121,6 @@ class SessionUsage:
     def completion_tokens(self) -> int:
         return sum(u.completion_tokens for u in self.usages)
 
-    def by_provider(self) -> dict[str, int]:
-        result: dict[str, int] = {}
-        for u in self.usages:
-            result[u.provider_id] = result.get(u.provider_id, 0) + u.total_tokens
-        return result
-
-    def summary_line(self) -> str:
-        parts = [f"{self.total_tokens:,} tokens"]
-        if self.total_cost > 0:
-            parts.append(f"~${self.total_cost:.4f}")
-        else:
-            parts.append("free")
-        parts.append("session total")
-        return " · ".join(parts)
-
 
 # ---------------------------------------------------------------------------
 # Process-level session tracker — populated by inference call sites

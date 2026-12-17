@@ -239,30 +239,6 @@ class SemanticMemory:
             )
         )
 
-    async def index_session_summary(
-        self,
-        session_id: str,
-        summary: str,
-        workspace_root: str = "",
-    ) -> None:
-        """Non-blocking: enqueue a session summary for background embedding."""
-        if not self._pipeline:
-            return
-        from velune.memory.embedding_pipeline import EmbedQueueItem
-
-        self._pipeline.enqueue(
-            EmbedQueueItem(
-                record_id=f"sum-{uuid.uuid4().hex[:12]}",
-                turn_id="",
-                session_id=session_id,
-                role="system",
-                content=summary,
-                source_type="session_summary",
-                workspace_root=workspace_root,
-                created_at=time.time(),
-            )
-        )
-
     # ── Maintenance ────────────────────────────────────────────────────────────
 
     async def prune_low_vitality(self, threshold: float = 0.2) -> int:

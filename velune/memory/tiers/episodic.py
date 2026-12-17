@@ -122,26 +122,6 @@ class EpisodicMemoryTier:
         except Exception as exc:
             logger.error("Failed to insert episodic turn: %s", exc)
 
-    async def add_execution_step(
-        self,
-        session_id: str,
-        step_name: str,
-        status: str,
-        payload: dict[str, Any] | None = None,
-    ) -> None:
-        """Record an autonomous execution step."""
-        payload_str = json.dumps(payload or {})
-        try:
-            async with self._pool.write() as conn:
-                await conn.execute(
-                    "INSERT INTO execution_steps"
-                    " (session_id, step_name, status, payload, timestamp)"
-                    " VALUES (?, ?, ?, ?, ?)",
-                    (session_id, step_name, status, payload_str, time.time()),
-                )
-        except Exception as exc:
-            logger.error("Failed to insert episodic execution step: %s", exc)
-
     async def delete_session(self, session_id: str) -> None:
         """Delete all records associated with a session."""
         try:
@@ -189,34 +169,6 @@ class EpisodicMemoryTier:
         except Exception as exc:
             logger.error("Failed to query episodic turns: %s", exc)
         return turns
-
-    async def get_execution_steps(self, session_id: str) -> list[EpisodicStep]:
-        """Fetch all execution steps for a session."""
-        steps: list[EpisodicStep] = []
-        try:
-            async with self._pool.read() as conn:
-                cursor = await conn.execute(
-                    "SELECT id, session_id, step_name, status, payload, timestamp"
-                    " FROM execution_steps"
-                    " WHERE session_id = ?"
-                    " ORDER BY timestamp ASC",
-                    (session_id,),
-                )
-                rows = await cursor.fetchall()
-            for row in rows:
-                steps.append(
-                    EpisodicStep(
-                        id=row["id"],
-                        session_id=row["session_id"],
-                        step_name=row["step_name"],
-                        status=row["status"],
-                        payload=json.loads(row["payload"]),
-                        timestamp=row["timestamp"],
-                    )
-                )
-        except Exception as exc:
-            logger.error("Failed to query episodic execution steps: %s", exc)
-        return steps
 
 
 # ─────────────────────────────────────────────────────────────────────────────

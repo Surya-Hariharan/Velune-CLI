@@ -247,17 +247,13 @@ ICON_ERROR = "✗"
 ICON_WARNING = "⚠"
 ICON_INFO = "·"
 ICON_ARROW = "→"
-ICON_SELECTED = "▶"
-ICON_UNSELECTED = " "
 ICON_BULLET = "•"
 ICON_ELLIPSIS = "…"
-ICON_CURSOR = "█"
 ICON_DIAMOND = "◆"  # brand mark / compact logo lockup
 ICON_BRANCH = "⎇"  # git branch indicator
 
 # --- Spacing tokens --------------------------------------------------------
 # Rich padding tuples: (top/bottom, left/right)
-PADDING_NONE = (0, 0)
 PADDING_COMPACT = (0, 1)  # tight inline use
 PADDING_DEFAULT = (0, 2)  # standard panels
 PADDING_RELAXED = (1, 2)  # modals, dialogs

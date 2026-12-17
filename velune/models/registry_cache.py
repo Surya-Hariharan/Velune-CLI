@@ -131,21 +131,6 @@ class ModelRegistryCache:
         )
         return loaded
 
-    def is_fresh(self) -> bool:
-        """True if any entry in the cache is within its TTL."""
-        if not self.path.exists():
-            return False
-        try:
-            payload = json.loads(self.path.read_text(encoding="utf-8"))
-            saved_at = float(payload.get("saved_at", 0.0))
-            models = payload.get("models", [])
-            if not models:
-                return False
-            # Consider fresh if the oldest TTL allows it (use minimum TTL for safety)
-            return (time.time() - saved_at) <= _LOCAL_TTL_S
-        except Exception:
-            return False
-
     # ------------------------------------------------------------------
     # Serialization helpers
     # ------------------------------------------------------------------

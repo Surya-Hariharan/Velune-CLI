@@ -180,10 +180,6 @@ class ResourceManager:
 
         return HttpConnector(config=self._config.get("http"), workspace=self._workspace)
 
-    def set_approver(self, approver: Approver) -> None:
-        """Install the legacy approver (the *ask* callback of a MANUAL gate)."""
-        self._approver = approver
-
     def set_context_factory(self, factory: ContextFactory | None) -> None:
         """Route authorization through the session's permission gate."""
         self._context_factory = factory

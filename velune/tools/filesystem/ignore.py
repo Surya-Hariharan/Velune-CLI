@@ -747,10 +747,6 @@ class VeluneIgnore:
         """Return the subset of *paths* that are NOT ignored."""
         return [p for p in paths if not self.is_ignored(p)]
 
-    def filter_strings(self, paths: list[str]) -> list[str]:
-        """String-path variant of :meth:`filter`."""
-        return [p for p in paths if not self.is_ignored(Path(p))]
-
     @property
     def root(self) -> Path:
         return self._root

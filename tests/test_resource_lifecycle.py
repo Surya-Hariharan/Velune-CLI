@@ -206,33 +206,3 @@ async def test_exit_trips_the_cancel_event_of_a_command_running_on_a_worker_thre
         assert time.monotonic() - started < 2.0
     finally:
         cancellation.unregister(event)
-
-
-# ── SQLiteManager write path ──────────────────────────────────────────────────
-
-
-async def test_sqlite_manager_write_closes_its_connection_when_the_statement_fails(
-    tmp_path, monkeypatch
-):
-    from velune.memory.storage import sqlite_manager as sm
-
-    opened: list[sqlite3.Connection] = []
-    real = sqlite3.connect
-
-    def spy(*a, **k):
-        conn = real(*a, **k)
-        opened.append(conn)
-        return conn
-
-    monkeypatch.setattr(sm.sqlite3, "connect", spy)
-    manager = sm.SQLiteManager(tmp_path / "m.db")
-    try:
-        with pytest.raises(sqlite3.OperationalError):
-            manager._do_write("INSERT INTO missing_table VALUES (1)", ())
-    finally:
-        await manager.shutdown()
-
-    assert opened
-    for conn in opened:
-        with pytest.raises(sqlite3.ProgrammingError):
-            conn.execute("SELECT 1")

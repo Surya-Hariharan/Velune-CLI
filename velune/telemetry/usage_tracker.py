@@ -125,45 +125,6 @@ _FALLBACK_COSTS: dict[str, dict[str, float]] = {
 
 
 @dataclass
-class UsageEvent:
-    """A single model completion event for the analytics pipeline."""
-
-    provider_id: str
-    model_id: str
-    session_id: str
-    input_tokens: int
-    output_tokens: int
-    latency_ms: float = 0.0
-    success: bool = True
-    error_code: str | None = None
-    cost_usd: float | None = None
-    timestamp: str = field(default_factory=lambda: _utcnow_naive().isoformat())
-
-    def __post_init__(self) -> None:
-        if self.cost_usd is None:
-            self.cost_usd = _estimate_cost(
-                self.provider_id, self.model_id, self.input_tokens, self.output_tokens
-            )
-
-
-@dataclass
-class UsageRecord:
-    """Single record of model usage (DB row)."""
-
-    session_id: str
-    timestamp: str
-    provider_id: str
-    model: str
-    input_tokens: int
-    output_tokens: int
-    total_tokens: int
-    latency_ms: float = 0.0
-    success: bool = True
-    error_code: str | None = None
-    estimated_cost: float | None = None
-
-
-@dataclass
 class ProviderUsage:
     """Aggregate usage statistics for a single provider."""
 
@@ -330,45 +291,6 @@ class SessionUsageTracker:
     # ------------------------------------------------------------------
     # Write
     # ------------------------------------------------------------------
-
-    def record_event(self, event: UsageEvent) -> None:
-        """Record a :class:`UsageEvent` from the analytics pipeline."""
-        total = event.input_tokens + event.output_tokens
-        with self._lock:
-            with self._connect() as conn:
-                conn.execute(
-                    """
-                    INSERT INTO usage_records
-                    (session_id, timestamp, provider_id, model,
-                     input_tokens, output_tokens, total_tokens,
-                     latency_ms, success, error_code, estimated_cost,
-                     cache_creation_tokens, cache_read_tokens)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        event.session_id,
-                        event.timestamp,
-                        event.provider_id,
-                        event.model_id,
-                        event.input_tokens,
-                        event.output_tokens,
-                        total,
-                        event.latency_ms,
-                        1 if event.success else 0,
-                        event.error_code,
-                        event.cost_usd,
-                        getattr(event, "cache_creation_tokens", 0),
-                        getattr(event, "cache_read_tokens", 0),
-                    ),
-                )
-                conn.commit()
-        logger.debug(
-            "Usage event recorded",
-            provider=event.provider_id,
-            model=event.model_id,
-            tokens=total,
-            cost=event.cost_usd,
-        )
 
     def record_completion(
         self,
@@ -575,86 +497,9 @@ class SessionUsageTracker:
             ).fetchone()
         return row[0] or 0.0
 
-    def get_cache_stats(self, days: int = 30) -> dict:
-        """Return aggregated cache token statistics over *days* days."""
-        cutoff = (_utcnow_naive() - timedelta(days=days)).isoformat()
-        with self._connect() as conn:
-            row = conn.execute(
-                """
-                SELECT
-                    SUM(cache_creation_tokens) AS creation_tokens,
-                    SUM(cache_read_tokens)     AS read_tokens,
-                    COUNT(CASE WHEN cache_creation_tokens > 0 THEN 1 END) AS cache_writes,
-                    COUNT(CASE WHEN cache_read_tokens > 0 THEN 1 END)     AS cache_hits
-                FROM usage_records
-                WHERE timestamp > ?
-                """,
-                (cutoff,),
-            ).fetchone()
-        return {
-            "days": days,
-            "cache_creation_tokens": row[0] or 0,
-            "cache_read_tokens": row[1] or 0,
-            "cache_writes": row[2] or 0,
-            "cache_hits": row[3] or 0,
-        }
-
     # ------------------------------------------------------------------
     # Historical queries (kept from v1)
     # ------------------------------------------------------------------
-
-    def get_recent_sessions(self, days: int = 7) -> list[UsageSummary]:
-        cutoff = (_utcnow_naive() - timedelta(days=days)).isoformat()
-        with self._connect() as conn:
-            session_ids = [
-                row[0]
-                for row in conn.execute(
-                    "SELECT DISTINCT session_id FROM usage_records WHERE timestamp > ? ORDER BY timestamp DESC",
-                    (cutoff,),
-                ).fetchall()
-            ]
-        return [s for s_id in session_ids if (s := self.get_session_summary(s_id))]
-
-    def get_stats_last_n_days(self, days: int = 7) -> dict:
-        cutoff = (_utcnow_naive() - timedelta(days=days)).isoformat()
-        with self._connect() as conn:
-            row = conn.execute(
-                """
-                SELECT COUNT(DISTINCT session_id), SUM(total_tokens),
-                       SUM(estimated_cost), COUNT(*)
-                FROM usage_records WHERE timestamp > ?
-                """,
-                (cutoff,),
-            ).fetchone()
-            most_used = conn.execute(
-                """
-                SELECT model, SUM(total_tokens)
-                FROM usage_records WHERE timestamp > ?
-                GROUP BY model ORDER BY SUM(total_tokens) DESC LIMIT 1
-                """,
-                (cutoff,),
-            ).fetchone()
-
-        return {
-            "days": days,
-            "session_count": row[0] if row else 0,
-            "total_tokens": row[1] if row and row[1] else 0,
-            "total_cost": row[2] if row and row[2] else 0,
-            "completion_count": row[3] if row else 0,
-            "most_used_model": most_used[0] if most_used else None,
-            "most_used_model_tokens": most_used[1] if most_used else 0,
-        }
-
-    def cleanup_old_records(self, days: int = 90) -> int:
-        cutoff = (_utcnow_naive() - timedelta(days=days)).isoformat()
-        with self._lock:
-            with self._connect() as conn:
-                cursor = conn.execute("DELETE FROM usage_records WHERE timestamp < ?", (cutoff,))
-                count = cursor.rowcount
-                conn.commit()
-        if count > 0:
-            logger.info("Cleaned up old usage records", count=count, days_old=days)
-        return count
 
 
 # ---------------------------------------------------------------------------

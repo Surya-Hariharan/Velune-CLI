@@ -631,10 +631,6 @@ class ModelCapabilityRegistry:
                 unique.append(model)
         return unique
 
-    def get_by_provider(self, provider_id: str) -> list[ModelDescriptor]:
-        """List all models registered under a specific provider."""
-        return [model for model in self.list_all() if model.provider_id == provider_id]
-
     def _apply_probe_results(self, model: ModelDescriptor, probes: dict) -> None:
         """Map float probe scores (0.0-1.0) to CapabilityLevel and update model descriptor.
 

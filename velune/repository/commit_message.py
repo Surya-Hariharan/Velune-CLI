@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-import subprocess
 from pathlib import Path
 
 
@@ -44,28 +43,3 @@ class CommitMessageGenerator:
         if len(sentence) > 60:
             sentence = sentence[:57] + "..."
         return sentence or task[:60]
-
-    def _compute_diff_stats(self, workspace: Path) -> dict:
-        """Run git diff --numstat HEAD~1 and return added/removed totals."""
-        try:
-            result = subprocess.run(
-                ["git", "diff", "--numstat", "HEAD~1"],
-                cwd=workspace,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-            )
-            added = removed = files = 0
-            for line in result.stdout.splitlines():
-                parts = line.split("\t")
-                if len(parts) >= 2:
-                    try:
-                        added += int(parts[0])
-                        removed += int(parts[1])
-                        files += 1
-                    except ValueError:
-                        pass
-            return {"added": added, "removed": removed, "files_changed": files}
-        except Exception:
-            return {"added": 0, "removed": 0, "files_changed": 0}

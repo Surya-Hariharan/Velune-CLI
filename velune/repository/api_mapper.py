@@ -172,7 +172,6 @@ def resolve_connections(amap: APIConnectionMap) -> list[RouteConnection]:
 # Regex patterns
 # ---------------------------------------------------------------------------
 
-_HTTP_METHODS = r"(?:GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)"
 
 # FastAPI / Starlette
 _FASTAPI_ROUTE = re.compile(
@@ -209,9 +208,6 @@ _NEXTJS_EXPORT = re.compile(
 
 # Handler / function name on the next line after a decorator
 _PY_FUNC_DEF = re.compile(r"^(?:async\s+)?def\s+(\w+)\s*\(")
-_JS_FUNC_NAME = re.compile(
-    r"(?:function\s+(\w+)|const\s+(\w+)\s*=\s*(?:async\s*)?\(|(\w+)\s*:\s*(?:async\s*)?\()"
-)
 
 # ---------------------------------------------------------------------------
 # Frontend call patterns

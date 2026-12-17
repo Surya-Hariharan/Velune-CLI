@@ -17,8 +17,6 @@ if TYPE_CHECKING:
 
 _log = logging.getLogger("velune.cli.onboarding")
 
-_MAX_LOCAL_RETRIES = 3
-_MAX_KEY_ATTEMPTS = 3
 
 # ── Progress persistence ───────────────────────────────────────────────────
 

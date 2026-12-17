@@ -63,14 +63,6 @@ class ContextChunk:
             ContextSection.CURRENT_PROMPT,
         )
 
-    def trim_score(self) -> float:
-        """Score for sorting chunks by trim-ability (lower = trim first).
-
-        Lower scores are candidates for trimming. Combines trust_score
-        (lower = less trustworthy) and priority (lower = less important).
-        """
-        return self.trust_score * self.priority
-
 
 @dataclass
 class ContextAssemblyReport:

@@ -2160,27 +2160,8 @@ class VeluneREPL:
         await cmd_login(self, args)
 
     # Backwards-compat aliases used by the old private API in tests/tools
-    async def _restore_active_model(self) -> None:
-        from velune.cli.handlers.model import restore_active_model
-
-        restore_active_model(self)
-
-    def _poll_and_render_alerts(self) -> None:
-        from velune.cli.handlers.council import poll_and_render_alerts
-
-        poll_and_render_alerts(self)
 
     def _register_plugin_commands(self, plugins) -> None:
         from velune.cli.handlers.plugins import register_plugin_commands
 
         register_plugin_commands(self, plugins)
-
-
-async def run_repl(runtime: RuntimeContext) -> None:
-    """Coroutine entry point for the REPL session.
-
-    Callers should use ``velune.kernel.entrypoint.launch()`` to drive this from
-    a synchronous context; do not call ``asyncio.run`` directly.
-    """
-    repl = VeluneREPL(runtime)
-    await repl.run()

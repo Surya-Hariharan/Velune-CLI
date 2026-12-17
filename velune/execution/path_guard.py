@@ -79,15 +79,3 @@ def is_within_workspace(path: Path, workspace: Path) -> bool:
         return True
     except (PathTraversalError, OSError):
         return False
-
-
-def validate_workspace_path(path: Path, workspace: Path, label: str = "path") -> None:
-    """Raise ValueError if *path* is outside *workspace*.
-
-    Delegates to ``PathGuard.validate()`` and re-wraps ``PathTraversalError``
-    as ``ValueError`` for callers that pre-date the typed exception.
-    """
-    try:
-        PathGuard(workspace).validate(path)
-    except PathTraversalError as exc:
-        raise ValueError(f"Security: {label} — {exc}") from exc

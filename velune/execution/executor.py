@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from pathlib import Path
 from typing import Any
 
-from velune.core.trace import TracedLogger
 from velune.execution.sandbox import SubprocessSandbox
 
-logger = TracedLogger("velune.execution.executor")
+logger = logging.getLogger("velune.execution.executor")
 
 # Docker stop (10s grace) + rm; bounded so a wedged daemon cannot hang application exit.
 SANDBOX_STOP_TIMEOUT_S = 20.0

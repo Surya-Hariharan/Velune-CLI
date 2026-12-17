@@ -33,8 +33,6 @@ from velune.integrations.base import (
     ResourceNotFoundError,
 )
 
-_GITLAB_COM_API = "https://gitlab.com/api/v4"
-
 
 class GitLabProvider(BaseGitProvider):
     """GitLab REST API v4 provider (gitlab.com and self-hosted)."""

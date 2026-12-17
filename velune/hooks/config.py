@@ -243,14 +243,6 @@ def _load_toml_hooks(toml_path: Path) -> list[HookBinding]:
     return bindings
 
 
-def get_hooks_dir(workspace: Path | None = None) -> Path:
-    """Return the project-level hooks directory, creating it if needed."""
-    base = Path(workspace) if workspace else Path.home() / ".velune"
-    hooks_dir = base / ".velune"
-    hooks_dir.mkdir(parents=True, exist_ok=True)
-    return hooks_dir
-
-
 def write_default_hooks_config(workspace: Path) -> Path:
     """Write a starter hooks.json to the workspace if none exists."""
     target = Path(workspace) / ".velune" / "hooks.json"

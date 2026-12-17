@@ -96,8 +96,6 @@ def _ollama_base() -> str:
     return ollama_base_url()
 
 
-OLLAMA_BASE = _ollama_base()
-
 RECOMMENDED_MODELS: list[dict] = [
     {
         "model_id": "qwen2.5-coder:7b",

@@ -340,15 +340,6 @@ class NetworkPolicy:
                 continue  # an unusable entry grants nothing
         return cls(trusted_origins=frozenset(parsed), **kwargs)  # type: ignore[arg-type]
 
-    def with_trusted(self, *origins: Origin) -> NetworkPolicy:
-        return NetworkPolicy(
-            trusted_origins=self.trusted_origins | frozenset(origins),
-            allow_private_network=self.allow_private_network,
-            allow_loopback=self.allow_loopback,
-            resolve_timeout=self.resolve_timeout,
-            extra_blocked_hosts=self.extra_blocked_hosts,
-        )
-
     def is_trusted(self, origin: Origin) -> bool:
         return origin in self.trusted_origins
 

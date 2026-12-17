@@ -19,7 +19,7 @@ from velune.mcp.transports.base import ServerConfig, ToolInfo, TransportType
 from velune.mcp.transports.factory import make_connection
 
 if TYPE_CHECKING:
-    from velune.tools.base.tool import BaseTool
+    pass
 
 logger = logging.getLogger("velune.mcp.client")
 
@@ -174,18 +174,6 @@ class VeluneMCPClient:
                 "description": t.description,
                 "inputSchema": t.input_schema,
             }
-            for t in self._raw_tools
-        ]
-
-    def to_velune_tools(self) -> list[BaseTool]:
-        """Convert MCP tools to Velune BaseTool wrappers."""
-        return [
-            MCPToolWrapper(
-                client=self,
-                name=t.name,
-                description=t.description,
-                input_schema=t.input_schema,
-            )
             for t in self._raw_tools
         ]
 

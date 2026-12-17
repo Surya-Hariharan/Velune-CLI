@@ -87,23 +87,6 @@ def _split_fences(text: str) -> list[tuple[bool, str]]:
     return pieces
 
 
-def ends_inside_code_fence(text: str) -> bool:
-    pieces = _split_fences(text)
-    return bool(pieces) and pieces[-1][0] and not _fence_closed(pieces[-1][1])
-
-
-def _fence_closed(chunk: str) -> bool:
-    lines = chunk.split("\n")
-    if len(lines) < 2:
-        return False
-    m = _FENCE_OPEN.match(lines[0])
-    if not m:
-        return False
-    fence = m.group(2)
-    last = lines[-1].strip()
-    return last.startswith(fence[0] * len(fence)) and not last.strip(fence[0])
-
-
 # ── Display math ─────────────────────────────────────────────────────────────
 
 

@@ -39,8 +39,6 @@ logger = logging.getLogger("velune.mcp.server")
 
 COUNCIL_UNAVAILABLE = "Council not available - start the server with `velune mcp serve`"
 
-MAX_REQUEST_BYTES = 1 * 1024 * 1024  # 1 MB per request
-
 
 class RateLimiter:
     """Token-bucket rate limiter keyed by client ID.
@@ -678,75 +676,6 @@ class VeluneMCPServer:
                 "model": "velune-council",
                 "stopReason": "error",
             }
-
-    def get_tools_list(self) -> list[dict[str, Any]]:
-        """Return a list of all registered tools with their schemas (for testing/APIs)."""
-        tools = [
-            {
-                "name": "velune_ask",
-                "description": "Ask Velune about your repository",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "prompt": {
-                            "type": "string",
-                            "description": "Question about the repository",
-                        },
-                        "workspace_path": {
-                            "type": "string",
-                            "description": "Path to repository (optional)",
-                        },
-                    },
-                    "required": ["prompt"],
-                },
-            },
-            {
-                "name": "velune_search_memory",
-                "description": "Search Velune's memory for relevant past interactions",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "query": {"type": "string"},
-                        "workspace_path": {"type": "string"},
-                        "limit": {"type": "integer", "default": 5},
-                    },
-                    "required": ["query"],
-                },
-            },
-            {
-                "name": "velune_get_symbols",
-                "description": "Get code symbols (functions, classes) from the repository",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "workspace_path": {"type": "string"},
-                        "name_pattern": {"type": "string", "description": "Optional regex"},
-                    },
-                },
-            },
-            {
-                "name": "velune_estimate_blast_radius",
-                "description": "Estimate impact of changing a file on the codebase",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "workspace_path": {"type": "string"},
-                        "file_path": {"type": "string"},
-                    },
-                    "required": ["file_path"],
-                },
-            },
-        ]
-        if self.tool_registry:
-            for schema in self.tool_registry.list_tool_schemas():
-                tools.append(
-                    {
-                        "name": schema["name"],
-                        "description": schema["description"],
-                        "inputSchema": schema["schema"],
-                    }
-                )
-        return tools
 
     async def handle_json_rpc_request(self, request: dict[str, Any]) -> dict[str, Any]:
         """Process a JSON-RPC request (for testing/APIs)."""

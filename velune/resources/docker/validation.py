@@ -26,7 +26,7 @@ import posixpath
 import re
 import shlex
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path, PurePosixPath
 
 MAX_ENV = 64
 MAX_PORTS = 32
@@ -348,7 +348,3 @@ def capabilities(values: object) -> list[str]:
             raise DockerValidationError("a capability looks like NET_ADMIN")
         out.append(text)
     return out
-
-
-def is_windows_style(path: str) -> bool:
-    return bool(PureWindowsPath(path).drive)

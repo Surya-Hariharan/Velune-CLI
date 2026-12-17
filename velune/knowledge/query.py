@@ -122,19 +122,6 @@ class KnowledgeQuery:
     # Symbol-centric queries
     # ------------------------------------------------------------------
 
-    async def subgraph_for_symbol(self, symbol_id: str, depth: int = 2) -> SubgraphContext:
-        """Return a subgraph centered on a symbol node.
-
-        Parameters
-        ----------
-        symbol_id:
-            The stable symbol_id as stored in the graph.
-        depth:
-            BFS depth; 2 is usually enough for AI context.
-        """
-        nodes, edges = await self._graph.subgraph(symbol_id, depth=depth)
-        return SubgraphContext(focus_id=symbol_id, nodes=nodes, edges=edges)
-
     async def importers_of(self, file_path: str) -> list[str]:
         """Return relative paths of files that import the given file."""
         file_nid = f"file:{file_path}"

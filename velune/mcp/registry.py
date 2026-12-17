@@ -448,11 +448,6 @@ class MCPServerRegistry:
         entry = self._entries.get(name)
         return entry.tools if entry else []
 
-    def resources_for_server(self, name: str) -> list[ResourceInfo]:
-        """Return all resources for a specific server."""
-        entry = self._entries.get(name)
-        return entry.resources if entry else []
-
     async def refresh_tools(self, name: str) -> bool:
         """Re-fetch the tool list from a connected server (after hot-reload)."""
         entry = self._entries.get(name)

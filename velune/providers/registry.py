@@ -434,11 +434,6 @@ class ProviderRegistry:
 
         return sorted(p for p in self.list_providers() if has_key(p))
 
-    async def initialize_all(self) -> None:
-        for provider_name in self.list_providers():
-            provider = self.get_or_raise(provider_name)
-            await provider.initialize()
-
     async def shutdown_all(self) -> None:
         for provider in self._providers.values():
             await provider.shutdown()

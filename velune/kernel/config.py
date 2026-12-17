@@ -515,48 +515,10 @@ class VeluneConfig(BaseSettings):
 
         return errors
 
-    def save_to_project(self, workspace: Path) -> Path:
-        """Write only non-default values to .velune/config.toml.
-
-        Returns the path the file was written to.
-        """
-        project_config_dir = workspace / ".velune"
-        project_config_dir.mkdir(parents=True, exist_ok=True)
-        config_path = project_config_dir / "config.toml"
-
-        current_data = self.model_dump()
-        # Compare against hard-coded defaults, not an env-var-influenced instance.
-        default_data = _hardcoded_defaults()
-        non_default = _strip_defaults(current_data, default_data)
-
-        with open(config_path, "w", encoding="utf-8") as f:
-            toml.dump(non_default, f)
-
-        return config_path
-
 
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
-
-
-def _hardcoded_defaults() -> dict:
-    """Return a pure-default VeluneConfig dict, unaffected by environment variables."""
-    instance = VeluneConfig.model_construct(
-        project=ProjectConfig(),
-        workspace=WorkspaceConfig(),
-        context=ContextConfig(),
-        retrieval=RetrievalConfig(),
-        execution=ExecutionConfig(),
-        providers=ProvidersConfig(),
-        telemetry=TelemetryConfig(),
-        mcp=MCPConfig(),
-        swarm=SwarmConfig(),
-        resources=ResourcesConfig(),
-        display=DisplayConfig(),
-        theme=ThemeConfig(),
-    )
-    return instance.model_dump()
 
 
 def _deep_merge(base: dict, override: dict) -> dict:

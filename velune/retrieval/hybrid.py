@@ -357,14 +357,6 @@ class HybridRetriever:
 
         return run_async(self.retrieve(query))
 
-    async def check_embedding_available(self) -> bool:
-        """Returns True if a real embedding provider is available."""
-        try:
-            test_emb = await self._generate_embedding_async("test")
-            return test_emb is not None
-        except Exception:
-            return False
-
     def _deterministic_fallback_embedding(self, text: str) -> list[float]:
         """Sophisticated deterministic fallback embedding vector."""
         res = [0.0] * 1536

@@ -25,10 +25,6 @@ def set_auto_accept(auto_accept: bool) -> None:
     configure(auto_accept)
 
 
-def is_auto_accept() -> bool:
-    return _auto_accept
-
-
 # ---------------------------------------------------------------------------
 # Core types
 # ---------------------------------------------------------------------------

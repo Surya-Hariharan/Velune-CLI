@@ -613,29 +613,6 @@ class MemoryLifecycleManager:
         )
         return context
 
-    async def get_working_context(self, session_id: str, limit: int = 10) -> list[Any]:
-        """Return the N most recent turns from working memory.
-
-        Parameters
-        ----------
-        session_id:
-            The session whose context to return.
-        limit:
-            Maximum number of turns to return.
-
-        Returns
-        -------
-        list:
-            Recent turns in chronological order.
-        """
-        if not self.working:
-            return []
-        try:
-            return self.working.get_recent_turns(limit)
-        except Exception as exc:
-            logger.warning("Failed to get working context: %s", exc)
-            return []
-
     async def get_lineage_warnings(self, query: str) -> tuple[list[Decision], list[Failure]]:
         """Retrieve architectural decisions and failed experiments related to query.
 

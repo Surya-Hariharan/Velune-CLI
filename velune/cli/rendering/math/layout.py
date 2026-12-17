@@ -158,10 +158,6 @@ def layout(node: Node, ascii_only: bool = False) -> Box:
     return _lay(node, ascii_only)
 
 
-def _lin(node: Node, a: bool) -> str:
-    return linear.render(node, ascii_only=a)
-
-
 def _lay(node: Node, a: bool) -> Box:
     if isinstance(node, (Sym, Raw, TextNode, Space)):
         return atom(linear._r(node, a))

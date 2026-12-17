@@ -79,11 +79,6 @@ async def cancel_tracked(timeout: float = 5.0) -> None:
         )
 
 
-def tracked_task_count() -> int:
-    """Number of live fire-and-forget tasks. Exposed for diagnostics and tests."""
-    return len([t for t in _TRACKED_TASKS if not t.done()])
-
-
 class BackgroundTaskRegistry:
     """Tracks in-flight asyncio tasks with timeout and cancellation support."""
 

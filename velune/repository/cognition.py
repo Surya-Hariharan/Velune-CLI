@@ -71,16 +71,6 @@ class RepositoryCognitionService:
         """The IndexDelta from the most recent incremental index, or None."""
         return self._last_delta
 
-    def consume_delta(self) -> object | None:
-        """Return the pending delta and clear it, so it is announced only once.
-
-        Exists because callers genuinely need this and the property had no
-        setter — which is why ``cognition/orchestrator.py`` used to reach across
-        packages and poke ``_last_delta`` directly.
-        """
-        delta, self._last_delta = self._last_delta, None
-        return delta
-
     # ------------------------------------------------------------------
     # Lifecycle protocol (called by LifecycleCoordinator)
     # ------------------------------------------------------------------

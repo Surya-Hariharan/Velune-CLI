@@ -719,8 +719,3 @@ def validate_provider_sync(provider_id: str, api_key: str = "") -> ValidationRes
             status=ValidationStatus.UNKNOWN_ERROR,
             message=f"Validation error: {e}",
         )
-
-
-def supported_providers() -> list[str]:
-    """Return provider IDs that have a validator registered."""
-    return sorted(_VALIDATORS.keys())

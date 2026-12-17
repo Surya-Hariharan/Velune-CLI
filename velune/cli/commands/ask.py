@@ -13,7 +13,6 @@ if TYPE_CHECKING:
     from velune.swarm.run import SwarmOutcome
 
 console = Console()
-ask_cmd = typer.Typer(help="Interactive prompt entry point")
 
 
 def ask_command(

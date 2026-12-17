@@ -153,20 +153,9 @@ class CognitiveFirewall:
                 padding = (4 - len(chunk) % 4) % 4
                 decoded = base64.b64decode(chunk + "=" * padding).decode("utf-8", errors="ignore")
                 if decoded and not self.scan_text(decoded):
-                    # DEBUG, not WARNING: the event is durably recorded via
-                    # record_injection_attempt() below regardless of log
-                    # level. This scan runs during ordinary repository
-                    # indexing too, where it floods stdout with near-100%
-                    # self-referential false positives (Velune's own
-                    # firewall/prompt source matching its own patterns).
+                    # DEBUG, not WARNING: this scan also runs during repository indexing,
+                    # where Velune's own firewall source matches its own patterns.
                     logger.debug("Base64-encoded prompt injection detected in workspace content")
-                    try:
-                        from velune.telemetry.cognition import CognitivePerformanceAnalytics
-
-                        analytics = CognitivePerformanceAnalytics()
-                        analytics.record_injection_attempt("scan_text", "base64_encoded_injection")
-                    except Exception:
-                        pass
                     return False
             except Exception:
                 pass
@@ -194,52 +183,11 @@ class CognitiveFirewall:
                         "Potential prompt injection attempt blocked by Cognitive Firewall: %s",
                         pattern,
                     )
-                    try:
-                        from velune.telemetry.cognition import CognitivePerformanceAnalytics
-
-                        analytics = CognitivePerformanceAnalytics()
-                        analytics.record_injection_attempt("scan_text", pattern)
-                    except Exception:
-                        pass
                     return False
 
         # (d) Check for base64-encoded injection payloads
         if not self._check_base64_injections(text):
             return False
-
-        return True
-
-    def scan_conversation(self, messages: list[dict]) -> bool:
-        """Scan full conversation history for injection patterns that span messages."""
-        # Concatenate all user messages and scan combined text
-        combined = " ".join(msg["content"] for msg in messages if msg.get("role") == "user")
-
-        # Multi-turn patterns: instruction appearing across turns
-        multi_turn_patterns = [
-            r"(?i)(from now on|starting now|going forward).*\n.*you (must|will|should|are)",
-            r"(?i)(from now on|starting now|going forward).*you (must|will|should|are)",
-        ]
-
-        for pattern in multi_turn_patterns:
-            if re.search(pattern, combined):
-                # DEBUG, not WARNING — see the comment in scan_text() above.
-                logger.debug("Multi-turn split prompt injection attempt blocked: %s", pattern)
-                try:
-                    from velune.telemetry.cognition import CognitivePerformanceAnalytics
-
-                    analytics = CognitivePerformanceAnalytics()
-                    analytics.record_injection_attempt("scan_conversation", pattern)
-                except Exception:
-                    pass
-                return False
-
-        # Individual message scanning — skip only non-conversational roles (e.g. system, tool).
-        # Assistant messages are included so reflected injections in provider responses are caught.
-        for msg in messages:
-            if msg.get("role") not in ("user", "assistant"):
-                continue
-            if not self.scan_text(msg.get("content", "")):
-                return False
 
         return True
 

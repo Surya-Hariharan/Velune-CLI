@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from rich.console import Console
 from rich.panel import Panel
 
 from velune.cli import ui
@@ -97,13 +96,3 @@ def render_provider_error(exc: Exception) -> Panel:
         cause=str(exc),
         fix=_PROVIDER_ERROR_FIXES.get(kind, [_DOCTOR_HINT]),
     )
-
-
-def print_error(error: VeluneError, console: Console | None = None) -> None:
-    """Convenience wrapper: render and print a VeluneError to the given console."""
-    (console or Console()).print(render_error(error))
-
-
-def print_unexpected_error(exc: Exception, console: Console | None = None) -> None:
-    """Convenience wrapper: render and print an unexpected exception."""
-    (console or Console()).print(render_unexpected_error(exc))

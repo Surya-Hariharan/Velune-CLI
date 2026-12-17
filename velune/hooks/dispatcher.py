@@ -297,20 +297,6 @@ class HookDispatcher:
         )
         return await self._dispatch(HookEvent.STOP, payload)
 
-    async def dispatch_subagent_stop(
-        self,
-        reason: str = "normal_exit",
-        session_id: str | None = None,
-    ) -> HookResult:
-        """Fire the SubagentStop event when a council agent finishes."""
-        payload = {
-            "hook_event_name": "SubagentStop",
-            "reason": reason,
-            "session_id": session_id or self.session_id,
-            "workspace": str(self.workspace or ""),
-        }
-        return await self._dispatch(HookEvent.SUBAGENT_STOP, payload)
-
     async def dispatch_message_display(
         self,
         message: str,

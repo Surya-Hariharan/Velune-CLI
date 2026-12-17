@@ -7,14 +7,6 @@ from typing import Any, TypeVar
 T = TypeVar("T")
 
 
-def get_loop() -> asyncio.AbstractEventLoop:
-    """Return the running event loop, or a freshly created one."""
-    try:
-        return asyncio.get_running_loop()
-    except RuntimeError:
-        return asyncio.new_event_loop()
-
-
 def submit(coro: Coroutine[Any, Any, T]) -> T:
     """Run *coro* to completion from a synchronous call site.
 

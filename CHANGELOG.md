@@ -8,6 +8,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Removed
+
+- Code that nothing ran: unused type modules (`core/types/agent`, `task`, `memory`), the old orchestration
+  schemas, the unused JSON log formatter and trace logger, the write-only council-era analytics store
+  (`telemetry/cognition.py`) with the SQLite manager only it used, and about 70 unused functions and methods.
+- `velune doctor --fix` no longer creates an unused `velune_cognitive_core.db` in the current folder's `.velune/`.
+
 ## [0.9.12] - 2026-12-17
 
 ### Added

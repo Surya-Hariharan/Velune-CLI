@@ -95,6 +95,3 @@ class ModeManager:
     def set_mode(self, mode: SessionMode) -> ModeConfig:
         self._active = mode
         return self.config
-
-    def is_normal(self) -> bool:
-        return self._active == SessionMode.NORMAL

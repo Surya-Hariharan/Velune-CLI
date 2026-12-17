@@ -106,21 +106,6 @@ def test_validate_workspace_root_invalid(tmp_path):
     assert len(ws_errors) == 1
 
 
-def test_save_to_project(tmp_path):
-    config = VeluneConfig()
-    config.project.name = "saved_project"
-    config.execution.native_tools = False
-
-    saved_path = config.save_to_project(tmp_path)
-    assert saved_path.exists()
-
-    # Check contents
-    data = toml.load(saved_path)
-    assert data["project"]["name"] == "saved_project"
-    assert data["execution"]["native_tools"] is False
-    assert "memory" not in data  # Because it hasn't changed
-
-
 def test_deep_merge():
     base = {"a": 1, "b": {"c": 2}}
     override = {"b": {"d": 3}, "e": 4}

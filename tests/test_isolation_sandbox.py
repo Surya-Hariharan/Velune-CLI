@@ -75,16 +75,6 @@ def test_gpu_cache_write_lands_in_the_sandbox(sandbox_root):
     assert gpu._DISK_CACHE_PATH.exists()
 
 
-def test_cognitive_analytics_default_db_is_in_the_sandbox(sandbox_root):
-    from velune.core.paths import app_data_root
-    from velune.telemetry.cognition import CognitivePerformanceAnalytics
-
-    assert _inside(app_data_root(), sandbox_root)  # check BEFORE the db is created
-    analytics = CognitivePerformanceAnalytics()
-    analytics.record_injection_attempt("scan_text", "isolation-test")
-    assert _inside(Path(analytics.db_path), sandbox_root)
-
-
 def test_the_os_keyring_is_an_in_memory_backend():
     keyring = pytest.importorskip("keyring")
     backend = keyring.get_keyring()
