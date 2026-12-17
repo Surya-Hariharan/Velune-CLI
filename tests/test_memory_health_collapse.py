@@ -83,7 +83,6 @@ async def test_health_reads_semantic_indexed_count_from_store_table_size():
         episodic_memory=None,
         semantic_memory=semantic_memory,
         embedding_pipeline=None,
-        lineage_tier=None,
     )
     health = await manager.health()
     assert health.semantic_indexed_count == 42

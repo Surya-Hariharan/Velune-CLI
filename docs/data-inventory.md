@@ -33,7 +33,7 @@ choose others; there is no "all" option.
 
 The program and its uv environment; the lifecycle journal (`<data>/lifecycle/`);
 project files, including a workspace's own `.velune/` folder; the uv cache; other uv
-tools; daemon socket/PID files (live runtime state); the OS keyring entry (it holds a
+tools; the OS keyring entry (it holds a
 key, not credentials); anything not listed above. These are not candidates, so no
 option can select them.
 
@@ -99,4 +99,4 @@ a directory could still be swapped in the instant between the check and the `unl
 Fd-relative deletion (`dir_fd`) would close that gap on Linux/macOS; it is not implemented
 or verified. A running Velune may hold files open
 (especially on Windows), which makes those deletions fail and stop the run. Journal
-files are not used. Closing Velune and its daemon first is recommended.
+files are not used. Closing Velune first is recommended.

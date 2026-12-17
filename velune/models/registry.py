@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from pathlib import Path
 from typing import Any
@@ -23,9 +22,6 @@ from velune.models.profile_cache import ModelProfileCache
 from velune.providers.discovery.scanner import ModelDiscoveryScanner, ScanReport
 
 logger = logging.getLogger("velune.models.registry")
-
-# Most live startup probes in flight at once (see ModelCapabilityRegistry._probe).
-_MAX_CONCURRENT_PROBES = 4
 
 # A previous model is dropped by a refresh, kept unchanged, or kept but marked
 # unavailable with a (kind, reason).
@@ -200,11 +196,7 @@ class ModelCapabilityRegistry:
                 logger.debug("Model probing failed: %s", exc)
 
         self._replace(merged.values())
-        logger.info(
-            "Indexed %d models (%d validated)",
-            len(merged),
-            sum(1 for m in merged.values() if m.metadata.get("validated", True)),
-        )
+        logger.info("Indexed %d models", len(merged))
         # Persist to disk cache for next session
         try:
             if self._registry_cache is not None:
@@ -451,94 +443,20 @@ class ModelCapabilityRegistry:
     # ------------------------------------------------------------------
 
     async def _probe(self, discovered: list[ModelDescriptor]) -> None:
+        """Apply cached capability scores from ``velune models benchmark``.
+
+        No live probe runs here: benchmarking is explicit (it spends tokens).
+        """
         profile_cache = ModelProfileCache(Path(".velune") / "model_profiles.json")
-        from velune.models.probes import FastProbe
-
-        fast_probe = FastProbe()
-        gate = asyncio.Semaphore(_MAX_CONCURRENT_PROBES)
-
-        async def _bounded_ping(ping):
-            async with gate:
-                return await ping
-
-        probing_tasks = []
-        models_to_probe = []
-
         for model in discovered:
             if not is_available(model):
                 continue
             try:
                 cached = profile_cache.get(model.model_id, model.provider_id)
                 if cached:
-                    # Apply cached probe results to capability profile
                     self._apply_probe_results(model, cached["probes"])
-                    continue
             except Exception as exc:
                 logger.debug("Cached probe results unusable for %s: %s", model.model_id, exc)
-                continue
-
-            # Check if provider is available to probe
-            provider = None
-            try:
-                from velune.kernel.registry import get_container
-
-                provider_reg = get_container().get("runtime.provider_registry")
-                provider = provider_reg.get(model.provider_id)
-            except Exception:
-                pass
-
-            if provider:
-                models_to_probe.append(model)
-                probing_tasks.append(_bounded_ping(fast_probe.ping(provider, model.model_id)))
-
-        # Execute fast probes concurrently, but never more than _MAX_CONCURRENT_PROBES at once:
-        # one live request per discovered model at the same instant is a burst that trips
-        # per-key rate limits (Groq, OpenAI) and spikes CPU/network on startup.
-        if probing_tasks:
-            results = await asyncio.gather(*probing_tasks, return_exceptions=True)
-            for model, responsive in zip(models_to_probe, results, strict=False):
-                if isinstance(responsive, Exception):
-                    responsive = False
-
-                if responsive:
-                    model.metadata["validated"] = True
-                    try:
-                        from velune.daemon.client import DaemonClient
-
-                        if DaemonClient.is_running():
-                            # Delegate background probing to the active persistent Velune daemon!
-                            # Fire-and-forget the IPC dispatch, but track it so the
-                            # detached task isn't garbage-collected before it sends.
-                            from velune.core.task_registry import track
-
-                            track(
-                                asyncio.create_task(
-                                    DaemonClient.send_command(
-                                        "probe_model",
-                                        model_id=model.model_id,
-                                        provider_id=model.provider_id,
-                                    ),
-                                    name=f"daemon_probe_dispatch_{model.model_id}",
-                                )
-                            )
-                            logger.info(
-                                "Delegated full probing of model %s to the active Velune daemon process.",
-                                model.model_id,
-                            )
-                        else:
-                            from velune.kernel.registry import get_container
-
-                            task_reg = get_container().get("runtime.task_registry")
-                            task_reg.submit(
-                                name=f"full_probe_{model.model_id}",
-                                coro=self._probe_model_background(model, profile_cache),
-                                timeout_seconds=120.0,
-                            )
-                    except Exception:
-                        pass
-                else:
-                    model.metadata["validated"] = False
-                    logger.info("Model %s is not responding, skipping probe", model.model_id)
 
     # ------------------------------------------------------------------
     # Catalog API
@@ -694,39 +612,3 @@ class ModelCapabilityRegistry:
             model.capabilities.instruction_following.name,
             instruction_score,
         )
-
-    async def _probe_model_background(
-        self, model: ModelDescriptor, cache: ModelProfileCache
-    ) -> None:
-        """Run probes in background, update model in registry when done."""
-        try:
-            from velune.kernel.registry import get_container
-
-            container = get_container()
-            if not container.has("runtime.provider_registry"):
-                logger.debug(
-                    "No provider registry registered yet, skipping background probe for %s.",
-                    model.model_id,
-                )
-                return
-
-            provider_registry = container.get("runtime.provider_registry")
-            provider = provider_registry.get(model.provider_id)
-            if not provider:
-                logger.debug("No active provider found for %s, skipping probe.", model.model_id)
-                return
-
-            from velune.models.probes import ModelProber
-
-            prober = ModelProber(provider, model.model_id)
-            results = await prober.run_all_probes()
-            cache.set(model.model_id, model.provider_id, results)
-            self._apply_probe_results(model, results)
-            logger.info(
-                "Successfully probed %s: coding=%.2f reasoning=%.2f",
-                model.model_id,
-                results["coding"].score,
-                results["reasoning"].score,
-            )
-        except Exception as e:
-            logger.debug("Background probe failed for %s: %s", model.model_id, e)

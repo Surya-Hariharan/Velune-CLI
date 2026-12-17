@@ -217,7 +217,7 @@ before you accept it, especially in Auto mode.
 
 ## 6. Making Velune remember your codebase
 
-Memory has four tiers per workspace (working, episodic, semantic and lineage), so context can
+Memory has three tiers per workspace (working, episodic and semantic), so context can
 accumulate across sessions without you re-explaining it. It only has something to draw on once
 you have used the tool for a while:
 
@@ -226,7 +226,6 @@ you have used the tool for a while:
 - **Semantic** memory lets "fix the auth thing from yesterday" resolve to the actual prior
   conversation and files touched, once there is session history to search. It needs the
   optional `rag` extra.
-- **Lineage** memory records decisions and what was tried.
 
 Indexing separately builds a graph of the repository's files, symbols and imports, which
 retrieval also draws on.

@@ -683,7 +683,7 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
         SlashCommand(
             name="memory",
             aliases=["mem"],
-            description="Inspect the 4-tier memory system: working, episodic, semantic, lineage",
+            description="Inspect the 3-tier memory system: working, episodic, semantic",
             usage="/memory [clear|stats]",
             handler=repl._cmd_memory,
             examples=("/memory", "/memory stats", "/memory clear"),

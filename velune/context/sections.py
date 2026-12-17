@@ -19,7 +19,6 @@ class ContextSection(IntEnum):
     """
 
     SYSTEM_PROMPT = 1  # System instructions and role definition
-    COGNITIVE_CONTINUITY = 2  # Lineage decisions, failed experiments, lessons learned
     ARCHITECTURAL_DRIFT = 3  # URGENT: Current violations, breaking changes
     REPOSITORY_SNAPSHOT = 4  # File structure, detected architecture, codebase state
     RETRIEVED_CONTEXT = 5  # Results from RetrievalPipeline (most droppable)

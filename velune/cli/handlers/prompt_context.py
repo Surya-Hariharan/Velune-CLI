@@ -127,20 +127,16 @@ async def build_turn_context(
     # spliced back in the original section order to keep chunk ordering stable.
     #   - RETRIEVED_CONTEXT: hybrid file/code retrieval, planned by intent
     #   - RETRIEVED_CONTEXT: three-brain fan-out (semantic/episodic/kg)
-    #   - COGNITIVE_CONTINUITY: lineage decisions/failures
     #   - REPOSITORY_SNAPSHOT / ARCHITECTURAL_DRIFT
-    hybrid_chunks, memory_chunks, continuity_chunk, repo_chunks = await asyncio.gather(
+    hybrid_chunks, memory_chunks, repo_chunks = await asyncio.gather(
         _retrieve_hybrid(repl, text, depth, intent, confidence),
         retrieve_memory_context(
             repl.container, text, workspace, depth, budget.retrieval_allocation
         ),
-        _lineage_chunk(repl, text),
         _repository_snapshot_chunks(repl, repo_snapshot_budget),
     )
     chunks.extend(hybrid_chunks)
     chunks.extend(memory_chunks)
-    if continuity_chunk is not None:
-        chunks.append(continuity_chunk)
     chunks.extend(repo_chunks)
 
     # ── WORKING_MEMORY: prior conversation turns ─────────────────────────
@@ -189,7 +185,6 @@ async def build_turn_context(
     )
 
     assembled_context, report = ContextAssembler().assemble(chunks, budget, model)
-    _record_retrieval_feedback(repl, text, intent, confidence, chunks, report)
 
     messages: list[dict] = []
     if assembled_context:
@@ -239,39 +234,6 @@ async def _await_memory_subsystems(repl: VeluneREPL) -> None:
         )
     else:
         _log.debug("Tier-1 memory subsystems became ready after %.2fs.", waited)
-
-
-def _record_retrieval_feedback(
-    repl: VeluneREPL,
-    text: str,
-    intent: IntentType,
-    confidence: float,
-    chunks: list[ContextChunk],
-    report: ContextAssemblyReport,
-) -> None:
-    """Best-effort: record this turn's retrieval outcome. Never blocks or fails the turn."""
-    try:
-        recorder = (
-            repl.container.get("runtime.retrieval_feedback")
-            if repl.container.has("runtime.retrieval_feedback")
-            else None
-        )
-        if recorder is None:
-            return
-        from velune.retrieval.feedback import hit_counts_by_source
-
-        retrieved_sources = [
-            c.source for c in chunks if c.section == ContextSection.RETRIEVED_CONTEXT
-        ]
-        recorder.record(
-            query_text=text,
-            intent=intent.value,
-            confidence=confidence,
-            hit_counts_by_source=hit_counts_by_source(retrieved_sources),
-            report=report,
-        )
-    except Exception as exc:
-        _log.debug("Retrieval feedback recording failed (non-fatal): %s", exc)
 
 
 async def _retrieve_hybrid(
@@ -356,7 +318,7 @@ async def retrieve_memory_context(
     Previously this queried ``ThreeBrainCoordinator`` directly and reimplemented
     a cruder version of trust shaping inline (flat 0.6-0.7 trust scores, no
     age-based decay). ``MemoryLifecycleManager.retrieve()`` — built for exactly
-    this and already used elsewhere in this file for lineage warnings — wraps
+    this — wraps
     the same coordinator (they're the same injected instance; see
     ``velune/memory/subsystems.py::_create_memory_lifecycle``) and adds the
     LIVE/ZOMBIE/ARCHIVED vitality classification and trust decay it was
@@ -400,38 +362,6 @@ async def retrieve_memory_context(
             )
         )
     return chunks
-
-
-async def _lineage_chunk(repl: VeluneREPL, text: str) -> ContextChunk | None:
-    """Surface architectural decisions/failures relevant to this turn."""
-    try:
-        manager = repl.container.get("runtime.memory_lifecycle")
-    except Exception:
-        return None
-    if not manager:
-        return None
-    try:
-        decisions, failures = await manager.get_lineage_warnings(text)
-    except Exception as exc:
-        _log.debug("Lineage warning lookup failed (non-fatal): %s", exc)
-        return None
-    if not decisions and not failures:
-        return None
-
-    lines: list[str] = []
-    for d in decisions[:5]:
-        lines.append(f"  decision [{d.target_subsystem}]: {d.rationale}")
-    for f in failures[:5]:
-        lines.append(f"  failure [{f.target_subsystem}] {f.error_type}: {f.error_message}")
-    content = "[COGNITIVE CONTINUITY]\n" + "\n".join(lines)
-    return ContextChunk(
-        section=ContextSection.COGNITIVE_CONTINUITY,
-        content=content,
-        token_count=estimate_tokens(content),
-        source="lineage_memory",
-        trust_score=0.8,
-        priority=0.7,
-    )
 
 
 async def _repository_snapshot_chunks(

@@ -24,7 +24,6 @@ def _manager(**overrides) -> MemoryLifecycleManager:
         "episodic_memory": MagicMock(),
         "semantic_memory": MagicMock(),
         "embedding_pipeline": MagicMock(),
-        "lineage_tier": MagicMock(),
     }
     defaults.update(overrides)
     return MemoryLifecycleManager(**defaults)

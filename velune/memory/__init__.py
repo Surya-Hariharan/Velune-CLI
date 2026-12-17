@@ -1,7 +1,7 @@
 """Hierarchical Memory Subsystem for Velune Cognitive OS.
 
-Includes working (Tier 1), episodic (Tier 2), semantic (Tier 3)
-and lineage memory systems along with prioritized lifecycle managers.
+Includes working (Tier 1), episodic (Tier 2) and semantic (Tier 3) memory
+along with the lifecycle manager.
 
 The Three-Brain Coordinator provides a unified query interface across all tiers.
 """
@@ -9,7 +9,6 @@ The Three-Brain Coordinator provides a unified query interface across all tiers.
 from velune.memory.lifecycle import MemoryLifecycleManager
 from velune.memory.three_brain import ThreeBrainCoordinator, ThreeBrainResult
 from velune.memory.tiers.episodic import EpisodicMemoryTier, EpisodicStep, EpisodicTurn
-from velune.memory.tiers.lineage import LineageMemoryTier
 from velune.memory.tiers.semantic import CodeVectorConnection
 from velune.memory.tiers.working import MemoryTurn, WorkingMemoryTier
 
@@ -23,7 +22,6 @@ __all__ = [
     # conversational memory tier (that's SemanticMemory, LanceDB-backed;
     # see velune.memory.tiers.semantic for why there's only one of those).
     "CodeVectorConnection",
-    "LineageMemoryTier",
     # Three-Brain Coordinator — unified interface across all memory tiers
     "ThreeBrainCoordinator",
     "ThreeBrainResult",

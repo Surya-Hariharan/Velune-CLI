@@ -186,7 +186,6 @@ class HeuristicReranker:
             # Legacy / specialized labels retained for other callers.
             "symbol": 0.9,
             "import_graph": 0.85,
-            "lineage": 0.8,
             "call_graph": 0.75,
             "episodic": 0.7,
             "semantic": 0.6,

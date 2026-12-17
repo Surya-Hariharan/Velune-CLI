@@ -222,14 +222,6 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
         bootstrap="light",
     ),
     CommandSpec(
-        "daemon",
-        "typer",
-        "velune.cli.commands.daemon",
-        "daemon_cmd",
-        _DIAG,
-        "Start, stop, or check the background Velune service.",
-    ),
-    CommandSpec(
         "mcp",
         "typer",
         "velune.cli.commands.mcp",

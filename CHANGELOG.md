@@ -14,6 +14,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   schemas, the unused JSON log formatter and trace logger, the write-only council-era analytics store
   (`telemetry/cognition.py`) with the SQLite manager only it used, and about 70 unused functions and methods.
 - `velune doctor --fix` no longer creates an unused `velune_cognitive_core.db` in the current folder's `.velune/`.
+- **`velune daemon`.** Its background server answered `ask` with a placeholder and did nothing else useful.
+- **The lineage memory tier.** Nothing ever wrote to it, so it only read an empty database. Memory now has
+  three tiers: working, episodic and semantic.
+- Startup model probes that could never run (they looked providers up in an empty container). Cached
+  scores from `velune models benchmark` are still applied.
+- The unused event-bus queue and dispatch loop (events were always delivered inline), and the write-only
+  retrieval feedback recorder.
+
+### Fixed
+
+- Ending a session no longer writes every turn of the conversation to episodic memory a second time.
 
 ## [0.9.12] - 2026-12-17
 

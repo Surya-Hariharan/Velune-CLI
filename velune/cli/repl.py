@@ -1432,7 +1432,6 @@ class VeluneREPL:
                 sections_present = report_dict.get("sections_present", [])
                 data["three_brain"] = {
                     "retrieved_context_present": "RETRIEVED_CONTEXT" in sections_present,
-                    "cognitive_continuity_present": "COGNITIVE_CONTINUITY" in sections_present,
                 }
                 data["repository_brain"] = {
                     "snapshot_present": "REPOSITORY_SNAPSHOT" in sections_present,

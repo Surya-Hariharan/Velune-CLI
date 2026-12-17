@@ -52,14 +52,10 @@ class CognitiveBus:
 
     def __init__(self) -> None:
         self._subscribers: dict[str, set[EventHandler]] = {}
-        self._queue: asyncio.Queue[Event] = asyncio.Queue()
-        self._running: bool = False
-        self._dispatch_task: asyncio.Task | None = None
         self._history: deque[Event] = deque(maxlen=_HISTORY_MAXLEN)
-        self._pending_responses: dict[str, asyncio.Future[Event]] = {}
 
     async def emit(self, event: Event) -> None:
-        """Enqueue/Publish a kernel event to the bus."""
+        """Publish an event: record it in history and run every matching handler."""
         if len(self._history) >= _HISTORY_MAXLEN:
             oldest = self._history[0]
             logger.debug(
@@ -70,16 +66,7 @@ class CognitiveBus:
             )
         self._history.append(event)
 
-        if event.correlation_id and event.correlation_id in self._pending_responses:
-            future = self._pending_responses[event.correlation_id]
-            if not future.done():
-                future.set_result(event)
-
-        if not self._running:
-            await self._dispatch_immediate(event)
-            return
-
-        await self._queue.put(event)
+        await self._dispatch_immediate(event)
 
     async def subscribe(self, event_type: str, handler: EventHandler) -> Subscription:
         """Subscribe a handler to event types (supports wildcards like 'Memory*')."""
@@ -105,45 +92,6 @@ class CognitiveBus:
         sorted_events = sorted(filtered_events, key=lambda x: x.timestamp)
         for event in sorted_events:
             yield event
-
-    async def start(self) -> None:
-        """Start the background event dispatch loop."""
-        if self._running:
-            return
-        self._running = True
-        self._dispatch_task = asyncio.create_task(self._dispatch_loop())
-        logger.info("Kernel Event Bus started.")
-
-    async def stop(self) -> None:
-        """Flush the queue and terminate the dispatch loop."""
-        self._running = False
-        if self._dispatch_task:
-            self._dispatch_task.cancel()
-            try:
-                await self._dispatch_task
-            except asyncio.CancelledError:
-                pass
-
-        while not self._queue.empty():
-            try:
-                event = self._queue.get_nowait()
-                await self._dispatch_immediate(event)
-            except Exception as e:
-                logger.error("Error processing queue flush event: %s", e)
-
-        logger.info("Kernel Event Bus stopped.")
-
-    async def _dispatch_loop(self) -> None:
-        """Background loop reading and routing events from the queue."""
-        while self._running:
-            try:
-                event = await self._queue.get()
-                await self._dispatch_immediate(event)
-                self._queue.task_done()
-            except asyncio.CancelledError:
-                break
-            except Exception as e:
-                logger.error("Error in event bus dispatch loop: %s", e)
 
     async def _dispatch_immediate(self, event: Event) -> None:
         """Match event type and invoke all registered subscriber handlers."""

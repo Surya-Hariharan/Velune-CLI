@@ -44,12 +44,6 @@ def _create_retrieval_planner(env: RuntimeEnvironment):
     return RetrievalPlanner(config=retrieval_config)
 
 
-def _create_retrieval_feedback_recorder(env: RuntimeEnvironment):
-    from velune.retrieval.feedback import RetrievalFeedbackRecorder
-
-    return RetrievalFeedbackRecorder()
-
-
 RETRIEVAL_MODULES = [
     SubsystemModule(
         name="retrieval",
@@ -67,13 +61,5 @@ RETRIEVAL_MODULES = [
         name="retrieval_planner",
         factory=_create_retrieval_planner,
         container_key="runtime.retrieval_planner",
-    ),
-    # Same reasoning: a plain object accumulating a bounded in-memory
-    # history across the session — must be a shared instance, not
-    # reconstructed (and emptied) on every turn.
-    SubsystemModule(
-        name="retrieval_feedback",
-        factory=_create_retrieval_feedback_recorder,
-        container_key="runtime.retrieval_feedback",
     ),
 ]

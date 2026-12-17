@@ -31,13 +31,6 @@ def _create_code_vector_connection(env: RuntimeEnvironment):
     return CodeVectorConnection(path=str(qdrant_store_path(env.workspace)))
 
 
-def _create_lineage_tier(env: RuntimeEnvironment):
-    from velune.memory.tiers.lineage import LineageMemoryTier
-
-    pool = env.container.get("runtime.sqlite_pool")
-    return LineageMemoryTier(pool)
-
-
 def _create_lancedb_store(env: RuntimeEnvironment):
     from velune.core.paths import lancedb_store_path
     from velune.memory.storage.lancedb_store import LanceDBStore
@@ -98,7 +91,6 @@ def _create_memory_lifecycle(env: RuntimeEnvironment):
     episodic_memory = env.container.get("runtime.episodic_session_memory")
     semantic_memory = env.container.get("runtime.semantic_memory_lance")
     embedding_pipeline = env.container.get("runtime.embedding_pipeline")
-    lineage_tier = env.container.get("runtime.lineage_memory")
     three_brain = env.container.get("runtime.three_brain_coordinator")
     provider_registry = (
         env.container.get("runtime.provider_registry")
@@ -111,7 +103,6 @@ def _create_memory_lifecycle(env: RuntimeEnvironment):
         episodic_memory=episodic_memory,
         semantic_memory=semantic_memory,
         embedding_pipeline=embedding_pipeline,
-        lineage_tier=lineage_tier,
         episodic_session_memory=episodic_tier,
         three_brain=three_brain,
         provider_registry=provider_registry,
@@ -147,13 +138,6 @@ MEMORY_MODULES = [
         name="code_vector_client",
         factory=_create_code_vector_connection,
         container_key="runtime.code_vector_client",
-    ),
-    SubsystemModule(
-        name="lineage_memory",
-        factory=_create_lineage_tier,
-        container_key="runtime.lineage_memory",
-        lifecycle_key="lineage_memory",  # tier.initialize() → _init_db()
-        dependencies=["runtime.sqlite_pool"],
     ),
     SubsystemModule(
         name="lancedb_store",
@@ -204,7 +188,6 @@ MEMORY_MODULES = [
             "runtime.episodic_session_memory",
             "runtime.semantic_memory_lance",
             "runtime.embedding_pipeline",
-            "runtime.lineage_memory",
             "runtime.three_brain_coordinator",
         ],
     ),

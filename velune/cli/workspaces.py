@@ -40,7 +40,6 @@ _WORKSPACE_SCOPED_KEYS = frozenset(
         "runtime.sqlite_pool",
         "runtime.episodic_memory",
         "runtime.code_vector_client",
-        "runtime.lineage_memory",
         "runtime.lancedb_store",
         "runtime.embedding_pipeline",
         "runtime.semantic_memory_lance",

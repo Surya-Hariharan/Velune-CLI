@@ -25,7 +25,6 @@ def _make_manager() -> MemoryLifecycleManager:
         episodic_memory=MagicMock(),
         semantic_memory=MagicMock(),
         embedding_pipeline=MagicMock(),
-        lineage_tier=MagicMock(),
     )
 
 

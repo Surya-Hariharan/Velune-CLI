@@ -181,11 +181,11 @@ Opening workspaces and indexing them so Velune CLI understands the code.
 
 ## Memory
 
-Inspecting the 4-tier memory system and the context window.
+Inspecting the 3-tier memory system and the context window.
 
 | Command | Aliases | Usage | Description |
 | --- | --- | --- | --- |
-| `memory` | `mem` | `/memory [clear\|stats]` | Inspect the 4-tier memory system: working, episodic, semantic, lineage |
+| `memory` | `mem` | `/memory [clear\|stats]` | Inspect the 3-tier memory system: working, episodic, semantic |
 | `context` | `ctx` | `/context` | Show context window usage for the current conversation |
 | `todos` | `todo` | `/todos` | Show the model's task checklist for the current request |
 | `compact` | — | `/compact [focus]` | Summarize older messages to free context (keeps the latest turns) |

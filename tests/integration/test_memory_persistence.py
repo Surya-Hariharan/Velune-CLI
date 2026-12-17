@@ -63,7 +63,6 @@ async def _make_manager(
         episodic_memory=episodic,
         semantic_memory=None,
         embedding_pipeline=None,
-        lineage_tier=None,
         three_brain=coordinator,
         provider_registry=registry,
     )

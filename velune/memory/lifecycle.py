@@ -1,21 +1,9 @@
-"""Memory Subsystem Lifecycle and Coordinator.
+"""Memory lifecycle manager: one interface over the working, episodic and semantic tiers.
 
-Manages clean connections startup, shutdown flushes, and orchestrates
-transient to persistent memory ingestion.
-
-Phase 1 repairs:
-  * ``shutdown()`` now flushes any live working-memory turns into the
-    episodic SQLite tier before terminating.  This ensures turn history
-    survives process exit and is not silently discarded.
-  * ``get_recent_context(session_id, limit)`` exposes the minimal episodic
-    read path so orchestrators can hydrate context from previous sessions
-    without importing the episodic tier directly.
-
-Phase 2a: Enhanced MemoryLifecycleManager with:
-  * Multi-tier retrieval: working → episodic (LIKE) → semantic (ANN) → merged
-  * Vitality-based filtering: LIVE/ZOMBIE/ARCHIVED classification
-  * Lineage warnings: architectural decisions and failed experiments
-  * Health reporting: turn counts, queue depth, store size
+``record_turn`` writes a turn to episodic SQLite, queues it for semantic embedding and
+keeps it in working memory; ``retrieve`` fans a query out through the three-brain
+coordinator with vitality filtering (LIVE/ZOMBIE/ARCHIVED); ``health`` reports counts,
+queue depth and store sizes.
 """
 
 from __future__ import annotations
@@ -60,27 +48,6 @@ class RetrievedContext(BaseModel):
     workspace_root: str = ""
 
 
-class Decision(BaseModel):
-    """An architectural decision from the lineage tier."""
-
-    id: str
-    target_subsystem: str
-    rationale: str
-    architectural_impact: float = 0.0
-    consequences: str | None = None
-    timestamp: float = 0.0
-
-
-class Failure(BaseModel):
-    """A failed experiment from the lineage tier."""
-
-    id: int
-    target_subsystem: str
-    error_type: str
-    error_message: str
-    timestamp: float = 0.0
-
-
 @dataclass
 class MemoryHealth:
     """Health metrics for the memory subsystem."""
@@ -109,7 +76,7 @@ class MemoryHealth:
 
 
 class MemoryLifecycleManager:
-    """Coordinates all memory tiers: working, episodic, semantic, and lineage.
+    """Coordinates the memory tiers: working, episodic and semantic.
 
     Provides unified read (retrieve) and write (record_turn) interfaces,
     vitality-based filtering, and health metrics.
@@ -128,7 +95,6 @@ class MemoryLifecycleManager:
         episodic_memory: Any,
         semantic_memory: Any,
         embedding_pipeline: Any,
-        lineage_tier: Any,
         episodic_session_memory: Any | None = None,
         three_brain: Any | None = None,
         provider_registry: Any | None = None,
@@ -145,8 +111,6 @@ class MemoryLifecycleManager:
             LanceDB-backed semantic store (SemanticMemory).
         embedding_pipeline:
             Background embedding queue (EmbeddingPipeline).
-        lineage_tier:
-            Decision and failure store (LineageMemoryTier).
         episodic_session_memory:
             Optional session memory tier (EpisodicMemoryTier, legacy).
         three_brain:
@@ -164,7 +128,6 @@ class MemoryLifecycleManager:
         self.episodic_memory = episodic_memory
         self.semantic_memory = semantic_memory
         self.embedding_pipeline = embedding_pipeline
-        self.lineage = lineage_tier
         self.episodic_session_memory = episodic_session_memory
         self._three_brain_coordinator = three_brain
         self.provider_registry = provider_registry
@@ -193,24 +156,7 @@ class MemoryLifecycleManager:
         self._is_active = True
 
     async def shutdown(self) -> None:
-        """Flush queues and close connections."""
-        logger.info("MemoryLifecycleManager: shutting down...")
-        if self.working and self.episodic_memory:
-            session_id = getattr(self.working, "session_id", "default")
-            if hasattr(self.working, "evict_expired"):
-                self.working.evict_expired()
-            turns = self.working.get_turns()
-            if turns:
-                logger.debug("Flushing %d working turns to episodic", len(turns))
-                for turn in turns:
-                    try:
-                        await self.episodic_memory.record_turn(
-                            session_id=session_id,
-                            role=turn.role,
-                            content=turn.content,
-                        )
-                    except Exception as exc:
-                        logger.warning("Failed to flush turn: %s", exc)
+        """Mark the manager inactive. Turns are already in episodic memory (see record_turn)."""
         self._is_active = False
 
     async def record_turn(
@@ -613,70 +559,6 @@ class MemoryLifecycleManager:
         )
         return context
 
-    async def get_lineage_warnings(self, query: str) -> tuple[list[Decision], list[Failure]]:
-        """Retrieve architectural decisions and failed experiments related to query.
-
-        Returns two lists: approved decisions and past failures that might inform
-        the current decision.
-
-        Parameters
-        ----------
-        query:
-            The query context (e.g., a subsystem name or feature description).
-
-        Returns
-        -------
-        tuple[list[Decision], list[Failure]]:
-            (decisions, failures) both sorted by relevance.
-        """
-        decisions: list[Decision] = []
-        failures: list[Failure] = []
-
-        if not self.lineage:
-            return decisions, failures
-
-        try:
-            raw_decisions, raw_failures = await self.lineage.query_continuity_warnings(
-                prompt=query, repo_context=""
-            )
-            for d in raw_decisions:
-                try:
-                    decisions.append(
-                        Decision(
-                            id=str(d["id"]),
-                            target_subsystem=d.get("target_subsystem", ""),
-                            rationale=d.get("rationale", ""),
-                            architectural_impact=float(d.get("architectural_impact", 0.0)),
-                            consequences=d.get("consequences"),
-                            timestamp=float(d.get("timestamp", 0.0)),
-                        )
-                    )
-                except Exception:
-                    pass
-            for f in raw_failures:
-                try:
-                    failures.append(
-                        Failure(
-                            id=int(f["id"]),
-                            target_subsystem=f.get("target_subsystem", ""),
-                            error_type=f.get("error_type", ""),
-                            error_message=f.get("error_message", ""),
-                            timestamp=float(f.get("timestamp", 0.0)),
-                        )
-                    )
-                except Exception:
-                    pass
-            logger.debug(
-                "Lineage warnings: %d decisions, %d failures for query '%s'",
-                len(decisions),
-                len(failures),
-                query[:50],
-            )
-        except Exception as exc:
-            logger.warning("Failed to retrieve lineage warnings: %s", exc)
-
-        return decisions, failures
-
     async def health(self) -> MemoryHealth:
         """Return health metrics across all memory tiers.
 
@@ -789,7 +671,6 @@ async def read_memory_health(workspace: Path) -> MemoryHealth:
         episodic_memory=EpisodicMemory(pool),
         semantic_memory=SemanticMemory(store, None),
         embedding_pipeline=None,
-        lineage_tier=None,
     )
     try:
         return await manager.health()

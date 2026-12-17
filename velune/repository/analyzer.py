@@ -177,7 +177,6 @@ _VELUNE_LAYERS: list[tuple[str, list[str]]] = [
     ("plugins", ["velune/plugins/"]),
     ("orchestration", ["velune/orchestration/"]),
     ("tools", ["velune/tools/"]),
-    ("daemon", ["velune/daemon/"]),
     ("hardware", ["velune/hardware/"]),
     ("mcp", ["velune/mcp/"]),
 ]

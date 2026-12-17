@@ -29,8 +29,6 @@ HOME_CONSTANTS = [
     ("velune.models.local_models", "DEFAULT_PATH"),
     ("velune.providers.ollama_locations", "DEFAULT_LOCATIONS_PATH"),
     ("velune.cli.commands.file_commands", "_USER_COMMANDS_DIR"),
-    ("velune.daemon.transport", "DAEMON_SOCKET_PATH"),
-    ("velune.daemon.transport", "DAEMON_PID_FILE"),
 ]
 
 

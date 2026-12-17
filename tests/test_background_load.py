@@ -143,44 +143,6 @@ async def test_git_loop_backs_off_when_the_state_is_unchanged(tmp_path, monkeypa
 # ── startup model probes are bounded ──────────────────────────────────────────
 
 
-async def test_startup_model_probes_never_exceed_the_concurrency_cap(tmp_path, monkeypatch):
-    from tests.swarm_fakes import descriptor as make_model
-    from velune.kernel import registry as kernel_registry
-    from velune.models import probes
-    from velune.models import registry as model_registry
-    from velune.models.registry import ModelCapabilityRegistry
-
-    monkeypatch.chdir(tmp_path)  # the probe cache path is cwd-relative
-    provider_registry = SimpleNamespace(get=lambda pid: object())
-    container = SimpleNamespace(get=lambda key: provider_registry)
-    monkeypatch.setattr(kernel_registry, "get_container", lambda: container)
-
-    in_flight = 0
-    peak = 0
-
-    async def ping(self, provider, model_id):
-        nonlocal in_flight, peak
-        in_flight += 1
-        peak = max(peak, in_flight)
-        await asyncio.sleep(0.02)
-        in_flight -= 1
-        return False  # "not responding": no follow-up work, we only care about concurrency
-
-    monkeypatch.setattr(probes.FastProbe, "ping", ping)
-    models = [make_model(f"m{i}", "cloud", is_local=False) for i in range(20)]
-    reg = ModelCapabilityRegistry.__new__(ModelCapabilityRegistry)
-    await reg._probe(models)
-
-    assert peak == model_registry._MAX_CONCURRENT_PROBES
-    assert all(m.metadata.get("validated") is False for m in models)  # all 20 were probed
-
-
-def test_the_probe_cap_is_a_small_number():
-    from velune.models import registry as model_registry
-
-    assert 1 <= model_registry._MAX_CONCURRENT_PROBES <= 8
-
-
 @pytest.mark.parametrize("ticks", [0, 1, 4])
 def test_no_backoff_inside_the_threshold(ticks):
     assert backoff_delay(5.0, ticks, 30.0) == 5.0

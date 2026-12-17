@@ -304,12 +304,11 @@ tool, the safety model and provider support.
 
 ## Memory and repository cognition
 
-Memory has four tiers, stored per workspace:
+Memory has three tiers, stored per workspace:
 
 1. **Working:** current conversation turns, in process.
 2. **Episodic:** session history in SQLite.
 3. **Semantic:** vector search over past interactions (needs the `rag` extra).
-4. **Lineage:** decisions and what was tried.
 
 Separately, indexing builds a repository knowledge graph of files, symbols and imports. Retrieval combines BM25 keyword
 search, vector search and graph signals, then reranks with a heuristic reranker. Without the `rag` extra, vector search
@@ -402,7 +401,7 @@ unread proactive alerts (`alerts:N`) and MCP connection counts.
 | Workspace and sessions | `project init\|status\|graph\|tree\|list\|open\|resume\|explain\|forget` (alias `workspace`), `session list\|resume\|show\|delete\|import\|rename\|search\|archive\|unarchive\|export` |
 | Setup and models | `setup`, `models scan\|list\|refresh\|pull\|delete\|use\|benchmark\|health\|show`, `provider list\|add\|remove\|test\|models\|status\|api\|edit\|inspect\|default\|backup\|restore\|repair`, `config show\|get\|set`, `trust add\|list\|forget` |
 | Analytics and monitoring | `usage`, `quota`, `health` |
-| Diagnostics | `doctor [providers\|network]`, `logs [recent\|live]`, `status`, `pipeline trace "<query>"`, `daemon start\|stop\|status`, `mcp serve\|connect`, `memory stats\|inspect\|clear\|compact` |
+| Diagnostics | `doctor [providers\|network]`, `logs [recent\|live]`, `status`, `pipeline trace "<query>"`, `mcp serve\|connect`, `memory stats\|inspect\|clear\|compact` |
 | Lifecycle | `update [--check]`, `repair`, `uninstall`, `purge-data` |
 | Trust and recovery | `backup`, `restore`, `recover` |
 
