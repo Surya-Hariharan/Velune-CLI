@@ -50,6 +50,9 @@ Velune answers every one of them. And every answer points at a file in this repo
   five agents for it, and a permission profile decides what they may touch.
 - 🛡️ **You hold the leash.** Manual by default. Every change is a diff you approve. One command to undo.
 - 📚 **It remembers.** Four memory tiers per project, so it knows your code before you explain it.
+- 🧭 **The everyday loop.** `VELUNE.md` project instructions (also reads `AGENTS.md`/`CLAUDE.md`), `/compact`,
+  a live task checklist, `/review` and `/security-review`, `!command`, read-only `delegate` subagents, piped input
+  (`git diff | velune ask "review this"`) and opt-in web search.
 
 <div align="center">
 <img src="https://raw.githubusercontent.com/Surya-Hariharan/Velune-CLI/main/docs/assets/velune-swarm.svg" alt="The four built-in council skills and their stages. Coding: explorer, then implementer and tester together, then reviewer. Planning: analyst, architect, critic, planner. Review: mapper, then correctness and security together, then lead. Research: researcher, then writer. Six permission profiles decide what a team may do" width="100%">

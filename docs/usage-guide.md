@@ -80,6 +80,11 @@ sized to what you are about to do, when you want a particular depth:
 > backward compatibility. `/index status` shows freshness, and `/index rebuild` forces a
 > full rescan.
 
+`velune init` also writes a `VELUNE.md` when the project has none: standing instructions
+(commands, conventions, things to avoid) that Velune sends with every turn. It reads `AGENTS.md`
+and `CLAUDE.md` too, plus `~/.velune/VELUNE.md` for preferences that apply everywhere. Run `/init`
+to draft one inside the REPL, and type `# <note>` at the prompt to append a note to it.
+
 Without an index, chat and `/council` still work; they just start with less repository context
 (see [Choosing how a task runs](#4-choosing-how-a-task-runs)).
 
@@ -199,6 +204,12 @@ file's encoding and line endings. If you save a file while the agent is working 
 next change to that file is refused as a conflict and it re-reads the file first. See
 [Filesystem tools](filesystem-tools.md) for the full list of tools and the safety model.
 
+- `/review` runs the read-only review council on your uncommitted changes; `/review main`
+  reviews the branch since `main`, `/review HEAD~3..HEAD` a range, and `/security-review` adds a
+  security checklist. Add `--bg` to run it in the background.
+- `!git status` (or any `!<command>`) runs a command yourself, through the same permission
+  checks, and shares its output with the model on your next message.
+
 A council improves the odds of a good answer but does not guarantee one. Read the diff
 before you accept it, especially in Auto mode.
 
@@ -224,6 +235,14 @@ retrieval also draws on.
 conversation uses out of the model's context window. If a prompt seems to ignore history it
 should know about, check `/memory` before blaming the model: an empty or stale tier is a
 common cause.
+
+Long conversations do not have to end with `/new`. `/compact` folds older messages into one
+summary and keeps the latest turns (add a focus, e.g. `/compact keep the migration details`), and
+Velune does this on its own when the conversation passes 80% of the context window. With no model
+available it falls back to a local digest instead of failing.
+
+For multi-step work the model keeps a checklist with its `todo_write` tool; it appears under the
+tool card and `/todos` shows it again.
 
 `/memory clear` clears **working memory only** (the current turns), after a confirmation. To
 remove stored data, use `velune memory clear <working|episodic|all>` in the terminal, or

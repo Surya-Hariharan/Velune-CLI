@@ -186,6 +186,15 @@ def _render(repl: VeluneREPL, result: CompactResult, *, auto: bool = False) -> N
     )
 
 
+async def _interruptible(repl: VeluneREPL, run: Any) -> CompactResult:
+    """Await *run* so Ctrl+C cancels it; the conversation is untouched until it finishes."""
+    interrupts = getattr(repl, "_interrupts", None)
+    if interrupts is not None and hasattr(interrupts, "foreground"):
+        async with interrupts.foreground():
+            return await run
+    return await run
+
+
 async def cmd_compact(repl: VeluneREPL, args: str) -> None:
     focus = args.strip()
     if not repl._conversation:
@@ -198,16 +207,12 @@ async def cmd_compact(repl: VeluneREPL, args: str) -> None:
     except Exception as exc:
         _log.debug("No model for /compact, using the local digest: %s", exc)
     repl.console.print("[dim]Compacting the conversation…[/dim]")
-    run = compact_conversation(
-        repl._conversation, provider if model_id else None, model_id or "", focus=focus
+    result = await _interruptible(
+        repl,
+        compact_conversation(
+            repl._conversation, provider if model_id else None, model_id or "", focus=focus
+        ),
     )
-    interrupts = getattr(repl, "_interrupts", None)
-    if interrupts is not None and hasattr(interrupts, "foreground"):
-        # Ctrl+C cancels the summary call; the conversation is untouched until it finishes.
-        async with interrupts.foreground():
-            result = await run
-    else:
-        result = await run
     _render(repl, result)
     if result.changed:
         repl._autosave(force=True)
@@ -234,7 +239,9 @@ async def maybe_auto_compact(repl: VeluneREPL, model: Any, provider: Any) -> Non
         repl.console.print(
             f"[dim]Context {used / limit:.0%} full — compacting older messages…[/dim]"
         )
-        result = await compact_conversation(conversation, provider, model.model_id)
+        result = await _interruptible(
+            repl, compact_conversation(conversation, provider, model.model_id)
+        )
         repl._auto_compact_tokens = result.after_tokens
         _render(repl, result, auto=True)
         if result.changed:
