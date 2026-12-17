@@ -389,7 +389,7 @@ Velune keeps its own background work light, and has a few switches for slow mach
 
 ### Commands
 
-Run `velune --help` or `velune <command> --help` for full signatures. Inside the REPL there are 43 slash commands in 12
+Run `velune --help` or `velune <command> --help` for full signatures. Inside the REPL there are 49 slash commands in 12
 categories; press Tab to complete, and run `/help` for aliases and usage. The status bar shows background jobs (`bg:N`),
 unread proactive alerts (`alerts:N`) and MCP connection counts.
 
@@ -405,6 +405,10 @@ unread proactive alerts (`alerts:N`) and MCP connection counts.
 | Diagnostics | `doctor [providers\|network]`, `logs [recent\|live]`, `status`, `pipeline trace "<query>"`, `daemon start\|stop\|status`, `mcp serve\|connect`, `memory stats\|inspect\|clear\|compact` |
 | Lifecycle | `update [--check]`, `repair`, `uninstall`, `purge-data` |
 | Trust and recovery | `backup`, `restore`, `recover` |
+
+`ask` and `run` also read piped input: `git diff | velune ask "review this"` sends the prompt followed by the
+piped text, and `-` (or no argument) makes stdin the whole prompt. With piped input `run` cannot ask for approval,
+so it refuses changes unless you pass `--force` (or plan only with `--dry-run`), and a cost prompt needs `--yes`.
 
 `update --check` is read-only and works for any install. Applying an update, and `repair` and `uninstall`, change only a
 uv-installed copy and refuse other install methods. They leave your data in place; only `purge-data` deletes it. See

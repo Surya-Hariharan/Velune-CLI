@@ -10,6 +10,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Piped input for `velune ask` and `velune run`.** `git diff | velune ask "review this"` sends the prompt and
+  then the piped text; `-` or no argument makes stdin the prompt. Stdin is read only from a real pipe or file
+  (never an idle non-terminal, which would hang), capped and decoded leniently. With piped input `run` denies
+  approval prompts instead of reading EOF (use `--force` or `--dry-run`), and a cost prompt needs `--yes`.
 - **`/review` and `/security-review`.** Run the read-only review council on your uncommitted changes, a branch
   (`/review main`), a range (`/review HEAD~3..HEAD`) or a path, with an optional `-- focus` note and `--bg` to
   run as a background job. The security variant adds a security checklist. Not a git repository, nothing to

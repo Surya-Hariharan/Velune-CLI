@@ -39,6 +39,15 @@ def ask_command(
     if not isinstance(cli_context, CLIContext):
         raise typer.BadParameter("CLI context was not properly initialized")
 
+    # Piped text (`git diff | velune ask "review this"`) joins or replaces the
+    # argument; `-` means "the prompt is on stdin".
+    from velune.cli.stdin_input import combine_prompt, read_piped_stdin, stdin_is_piped
+
+    piped = read_piped_stdin()
+    if piped:
+        prompt = combine_prompt(prompt, piped)
+    elif prompt and prompt.strip() == "-":
+        prompt = ""
     # Whitespace-only input is empty: it would otherwise go through the whole
     # provider setup before failing.
     prompt = prompt.strip() if prompt else prompt
@@ -47,6 +56,13 @@ def ask_command(
             import json
 
             print(json.dumps({"error": "Prompt argument is required in JSON mode"}))
+            raise typer.Exit(code=1)
+        if stdin_is_piped():
+            # Empty pipe: there is no terminal to ask on, so say so instead of waiting.
+            console.print(
+                "[red]No prompt:[/red] pass one as an argument or pipe text in, "
+                'e.g. [bold]git diff | velune ask "review this"[/bold]'
+            )
             raise typer.Exit(code=1)
         prompt = typer.prompt("What would you like to ask Velune?").strip()
         if not prompt:

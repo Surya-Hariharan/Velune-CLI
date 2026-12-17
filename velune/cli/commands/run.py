@@ -19,7 +19,9 @@ run_cmd = typer.Typer(help="Autonomous council run commands")
 
 def run_command(
     ctx: typer.Context,
-    task: str = typer.Argument(..., help="Natural-language task to execute"),
+    task: str | None = typer.Argument(
+        None, help="Natural-language task to execute (`-` or omitted: read it from stdin)"
+    ),
     dry_run: bool = typer.Option(
         False,
         "--dry-run",
@@ -45,6 +47,22 @@ def run_command(
 
     # Propagate --yes into shared context so async helpers can read it
     cli_context.yes = yes or cli_context.yes
+
+    from velune.cli.stdin_input import combine_prompt, read_piped_stdin
+
+    piped = read_piped_stdin()
+    task = combine_prompt(task, piped) if piped else ("" if task == "-" else (task or "")).strip()
+    if not task:
+        if cli_context.json_mode:
+            import json
+
+            print(json.dumps({"error": "A task is required: pass it as an argument or on stdin"}))
+        else:
+            console.print(
+                "[red]No task:[/red] pass one as an argument or pipe it in, "
+                'e.g. [bold]velune run "add tests for utils.py"[/bold]'
+            )
+        raise typer.Exit(code=2)
 
     from velune.core.event_loop import submit
 
@@ -72,7 +90,20 @@ async def terminal_ask(tool_name: str, decision: Any) -> Any:
         f"{escape(getattr(decision, 'reason', '') or 'make a change')}"
         + (f"\n[dim]{escape(targets)}[/dim]" if targets else "")
     )
-    allowed = await asyncio.to_thread(Confirm.ask, "Allow?", default=False, console=console)
+    from velune.cli.stdin_input import stdin_is_piped
+
+    if stdin_is_piped():
+        # Stdin carried the task, so there is no keyboard to answer on: refuse
+        # rather than read EOF (or hang). --force or --dry-run avoid the question.
+        console.print(
+            "[yellow]Denied: input is piped, so Velune cannot ask.[/yellow] "
+            "[dim]Re-run with --force to allow changes, or --dry-run to only plan.[/dim]"
+        )
+        return Approval.DENY
+    try:
+        allowed = await asyncio.to_thread(Confirm.ask, "Allow?", default=False, console=console)
+    except (EOFError, KeyboardInterrupt):
+        allowed = False
     return Approval.ALLOW_ONCE if allowed else Approval.DENY
 
 
@@ -262,7 +293,18 @@ def _maybe_confirm_cost(cli_context: CLIContext, task: str) -> None:
     if cli_context.yes:
         return
 
-    answer = console.input("Proceed? [Y/n] ").strip().lower()
+    from velune.cli.stdin_input import stdin_is_piped
+
+    if stdin_is_piped():
+        console.print(
+            "[red]Aborted:[/red] input is piped, so Velune cannot ask. Add --yes to proceed."
+        )
+        raise typer.Exit(1)
+    try:
+        answer = console.input("Proceed? [Y/n] ").strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        console.print("[red]Aborted.[/red]")
+        raise typer.Exit(0) from None
     if answer in ("n", "no"):
         console.print("[red]Aborted.[/red]")
         raise typer.Exit(0)
