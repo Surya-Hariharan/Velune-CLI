@@ -150,7 +150,7 @@ class Delegate(BaseTool):
             result = await asyncio.wait_for(runner.run(request), timeout=self._timeout)
         except asyncio.CancelledError:
             raise
-        except TimeoutError as exc:
+        except (TimeoutError, asyncio.TimeoutError) as exc:  # distinct classes on 3.10
             raise RuntimeError(
                 f"the subagent did not finish within {self._timeout:.0f} seconds"
             ) from exc
