@@ -130,6 +130,9 @@ master.key
 # Internal docs (kept local, not published)
 docs/internal/
 
+# Generated local repository graph
+/docs/code-graph.html
+
 # Merge leftovers, extra tool caches, local-only config and scratch space
 *.orig
 *.rej

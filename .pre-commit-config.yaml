@@ -40,6 +40,14 @@ repos:
   # default `pre-commit install` — see CONTRIBUTING.md.
   - repo: local
     hooks:
+      - id: update-code-graph
+        name: Refresh the local code graph
+        language: python
+        entry: python scripts/update_code_graph.py
+        stages: [pre-commit]
+        pass_filenames: false
+        always_run: true
+
       - id: gitleaks-pre-push
         name: Secret scan (gitleaks, pre-push)
         language: script

@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Velune code graph</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #101316;
+    --panel: #171c21;
+    --line: #34414b;
+    --ink: #edf3f4;
+    --muted: #a9b7c2;
+    --in: #89bfec;
+    --out: #8ee3bd;
+    --highlight: #f4c981;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 system-ui, sans-serif; }
+  main { max-width: 1560px; margin: auto; padding: 24px clamp(14px, 3vw, 42px) 48px; }
+  h1, h2, h3, p { margin: 0; }
+  h1 { letter-spacing: -.04em; font-size: clamp(26px, 4vw, 42px); line-height: 1.15; }
+  h2 { font-size: 19px; }
+  h3 { font-size: 14px; }
+  small, .muted { color: var(--muted); }
+  a { color: var(--out); }
+  header p { margin-top: 8px; }
+  header { margin-bottom: 24px; }
+  button, select, input { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 7px; }
+  button { text-align: left; cursor: pointer; }
+  button:hover { border-color: var(--out); }
+  :focus-visible { outline: 2px solid var(--highlight); outline-offset: 2px; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; align-items: end; }
+  .toolbar label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+  input, select { padding: 8px 10px; min-height: 40px; color: var(--ink); }
+  .toolbar label:first-child { flex: 1 1 230px; }
+  .layout { display: grid; grid-template-columns: minmax(240px, 27%) minmax(0, 1fr); gap: 14px; }
+  section, aside { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; min-width: 0; }
+  #files { display: grid; align-content: start; gap: 5px; height: 548px; overflow: auto; padding: 4px 3px; margin-top: 8px; }
+  #files button, .graph button { padding: 7px 8px; width: 100%; overflow-wrap: anywhere; }
+  #files button { font: 12px/1.45 ui-monospace, monospace; }
+  button[aria-current="true"] { background: #29443a; border-color: var(--out); }
+  .graph { min-height: 200px; position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: center; gap: clamp(10px, 4vw, 65px); padding: 12px 2px; }
+  .graph canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .column { display: grid; justify-items: stretch; align-content: center; gap: 7px; z-index: 1; }
+  .column h3 { color: var(--muted); }
+  .column:first-of-type h3 { color: var(--in); }
+  .column:last-of-type h3 { color: var(--out); }
+  .node { font: 12px/1.4 ui-monospace, monospace; }
+  .node small { font: 11px/1.4 system-ui, sans-serif; display: block; margin-top: 2px; }
+  .center button { border-color: var(--highlight); }
+  #selected-title { overflow-wrap: anywhere; }
+  details { margin: 10px 0; }
+  summary { cursor: pointer; }
+  .links, .symbols { padding-left: 20px; overflow-wrap: anywhere; margin: 6px 0; }
+  .links li, .symbols li { margin-bottom: 4px; }
+  .links button, .finding button { padding: 3px 7px; overflow-wrap: anywhere; }
+  .finding { border-top: 1px solid var(--line); padding: 14px 0; }
+  .finding:last-child { padding-bottom: 0; }
+  .finding p { margin: 4px 0 8px; }
+  .finding .status { color: var(--highlight); font-size: 13px; }
+  .findings { margin-top: 14px; }
+  footer { margin-top: 14px; }
+  @media (max-width: 780px) {
+    .layout { grid-template-columns: 1fr; }
+    #files { height: 190px; }
+    .graph { gap: 10px; }
+  }
+  @media (prefers-color-scheme: light) {
+    :root { color-scheme: light; --bg: #f2f5f6; --panel: #fff; --line: #c6d2db; --ink: #17232b; --muted: #435765; --in: #1f5e89; --out: #1b633e; --highlight: #805200; }
+    button[aria-current="true"] { background: #e1f2e8; }
+  }
+</style>
+<main>
+  <header>
+    <h1>Velune code graph</h1>
+    <p id="metrics" class="muted"></p>
+  </header>
+  <div class="toolbar">
+    <label>Find a file or Python symbol<input id="search" type="search" placeholder="e.g. CognitiveBus or model_palette" autocomplete="off"></label>
+    <label>Package<select id="group"><option value="">All packages</option></select></label>
+    <label>Evidence<select id="kind"><option value="">All types</option></select></label>
+  </div>
+  <div class="layout">
+    <aside aria-labelledby="file-heading">
+      <h2 id="file-heading">Files <small id="shown"></small></h2>
+      <div id="files"></div>
+    </aside>
+    <section aria-labelledby="selected-title">
+      <h2 id="selected-title"></h2>
+      <p id="selected-note"></p>
+      <div class="graph" id="graph">
+        <canvas id="edges" aria-hidden="true"></canvas>
+        <div class="column" id="incoming"></div>
+        <div class="column center" id="selected"></div>
+        <div class="column" id="outgoing"></div>
+      </div>
+      <details><summary id="in-summary"></summary><ul class="links" id="all-in"></ul></details>
+      <details><summary id="out-summary"></summary><ul class="links" id="all-out"></ul></details>
+      <details><summary id="symbol-summary"></summary><ul class="symbols" id="symbols"></ul></details>
+    </section>
+  </div>
+  <section class="findings" aria-labelledby="findings-title">
+    <h2 id="findings-title">Cleanup findings <small>Reviewed at 63b3e40</small></h2>
+    <div id="findings"></div>
+  </section>
+  <footer>
+    <p class="muted">The graph includes tracked and new project files from the working tree. Git-ignored files and symlinks are excluded. Links show observed imports, module strings, recognized runtime service registration and lookup, and file references. Imports may be conditional or type-only. Runtime dispatch, framework callbacks, plugins, and downstream Python consumers can introduce additional links. Some assets and fixtures have no extracted links.</p>
+    <p><a href="architecture-map.md">Read the architecture and workflows</a></p>
+  </footer>
+</main>
+<script id="repository-data" type="application/json">__VELUNE_REPOSITORY_DATA__</script>
+<script>
+"use strict";
+const data = JSON.parse(document.getElementById("repository-data").textContent);
+const $ = id => document.getElementById(id);
+const pathIndex = new Map(data.nodes.map((row, index) => [row[0], index]));
+const inEdges = data.nodes.map(() => []);
+const outEdges = data.nodes.map(() => []);
+for (const edge of data.edges) {
+  inEdges[edge[1]].push(edge);
+  outEdges[edge[0]].push(edge);
+}
+const searchable = data.nodes.map(row => (row[0] + " " + row[4].map(symbol => symbol[0]).join(" ")).toLowerCase());
+let active = pathIndex.get("velune/main.py");
+
+function element(tag, text, parent) {
+  const node = document.createElement(tag);
+  if (text) node.textContent = text;
+  if (parent) parent.append(node);
+  return node;
+}
+
+function sourceLink(parent, path, line) {
+  const name = line ? path + ":" + line : "Open source";
+  const link = element("a", name, parent);
+  link.href = "../" + path.split("/").map(encodeURIComponent).join("/") + (line ? "#L" + line : "");
+  link.target = "_blank";
+  link.rel = "noopener";
+}
+
+function fileButton(parent, index, label, detail) {
+  const button = element("button", label || data.nodes[index][0], parent);
+  button.type = "button";
+  button.dataset.file = index;
+  button.setAttribute("aria-current", String(index === active));
+  button.onclick = () => inspect(index);
+  if (detail) element("small", detail, button);
+  return button;
+}
+
+function option(control, value, label) {
+  const item = element("option", label || value, control);
+  item.value = value;
+}
+
+function listFiles() {
+  const query = $("search").value.toLowerCase().trim();
+  const group = $("group").value;
+  $("files").replaceChildren();
+  let shown = 0;
+  for (let index = 0; index < data.nodes.length; index++) {
+    if (group && data.nodes[index][1] !== group) continue;
+    if (query && !searchable[index].includes(query)) continue;
+    fileButton($("files"), index);
+    shown++;
+  }
+  $("shown").textContent = "(" + shown.toLocaleString() + ")";
+  if (!shown) element("p", "No matching files.", $("files"));
+}
+
+function related(edges, incoming) {
+  const byNeighbor = new Map();
+  for (const edge of edges) {
+    if ($("kind").value && edge[2] !== $("kind").value) continue;
+    const index = edge[incoming ? 0 : 1];
+    if (!byNeighbor.has(index)) byNeighbor.set(index, []);
+    byNeighbor.get(index).push(edge);
+  }
+  return [...byNeighbor].sort((a, b) =>
+    (data.nodes[a[0]][2] === "test") - (data.nodes[b[0]][2] === "test")
+    || data.nodes[a[0]][0].localeCompare(data.nodes[b[0]][0]));
+}
+
+function renderNeighbors(neighbors, incoming) {
+  const side = incoming ? "incoming" : "outgoing";
+  const column = $(side);
+  const list = $(incoming ? "all-in" : "all-out");
+  column.replaceChildren();
+  list.replaceChildren();
+  const title = incoming ? "Referenced by" : "References";
+  element("h3", title, column);
+  $(incoming ? "in-summary" : "out-summary").textContent = title + " · " + neighbors.length + " files";
+  const preview = 7;
+  for (const [rank, [index, evidence]] of neighbors.entries()) {
+    const [path] = data.nodes[index];
+    const basename = path.split("/").at(-1);
+    if (rank < preview) {
+      const button = fileButton(column, index, basename, path.slice(0, -(basename.length + 1)));
+      button.classList.add("node");
+      button.title = path;
+    }
+    const item = element("li", "", list);
+    fileButton(item, index);
+    for (const edge of evidence) {
+      const note = element("small", " " + edge[2] + " · ", item);
+      sourceLink(note, data.nodes[edge[0]][0], edge[3][0]);
+      if (edge[3].length > 1) element("span", " (+" + (edge[3].length - 1) + " locations)", note);
+    }
+  }
+  if (!neighbors.length) element("small", "No matching links", column);
+  if (neighbors.length > preview) element("small", "+" + (neighbors.length - preview) + " in the list below", column);
+}
+
+function drawEdges() {
+  const canvas = $("edges");
+  const graph = $("graph").getBoundingClientRect();
+  const scale = window.devicePixelRatio || 1;
+  canvas.width = Math.ceil(graph.width * scale);
+  canvas.height = Math.ceil(graph.height * scale);
+  const ctx = canvas.getContext("2d");
+  ctx.scale(scale, scale);
+  const middle = $("selected").querySelector("button");
+  if (!middle) return;
+  const box = middle.getBoundingClientRect();
+  const colors = getComputedStyle(document.documentElement);
+  function arrow(from, to, color) {
+    const startX = from.right - graph.left, endX = to.left - graph.left;
+    const startY = from.top + from.height / 2 - graph.top, endY = to.top + to.height / 2 - graph.top;
+    const mid = (startX + endX) / 2;
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.moveTo(startX, startY);
+    ctx.bezierCurveTo(mid, startY, mid, endY, endX, endY);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(endX, endY);
+    ctx.lineTo(endX - 6, endY - 3);
+    ctx.lineTo(endX - 6, endY + 3);
+    ctx.fill();
+  }
+  for (const button of $("incoming").querySelectorAll("button"))
+    arrow(button.getBoundingClientRect(), box, colors.getPropertyValue("--in"));
+  for (const button of $("outgoing").querySelectorAll("button"))
+    arrow(box, button.getBoundingClientRect(), colors.getPropertyValue("--out"));
+}
+
+function inspect(index, navigate = true) {
+  active = index;
+  const [path, group, role, lines, symbols] = data.nodes[index];
+  if (navigate && location.hash !== "#" + encodeURIComponent(path))
+    history.replaceState(null, "", "#" + encodeURIComponent(path));
+  $("selected-title").textContent = path;
+  $("selected-note").textContent = group + " · " + role + " · " + lines.toLocaleString() + " lines · ";
+  sourceLink($("selected-note"), path);
+  $("selected").replaceChildren();
+  const selected = fileButton($("selected"), index, path.split("/").at(-1), "Selected file");
+  selected.classList.add("node");
+  renderNeighbors(related(inEdges[index], true), true);
+  renderNeighbors(related(outEdges[index], false), false);
+  $("symbol-summary").textContent = "Python symbols · " + symbols.length;
+  $("symbols").replaceChildren();
+  for (const [name, line] of symbols) {
+    const item = element("li", name + " · ", $("symbols"));
+    sourceLink(item, path, line);
+  }
+  for (const entry of $("files").querySelectorAll("button"))
+    entry.setAttribute("aria-current", String(Number(entry.dataset.file) === index));
+  window.requestAnimationFrame(drawEdges);
+}
+
+const findings = [
+  ["Strong removal candidate", "Event replay and in-memory history",
+   "Each emitted event is retained for replay. The tree contains no replay caller. The live event subscriber path and workspace trace sink are independent. Keep dispatch, subscriptions, and trace recording.",
+   [["velune/events.py",55],["velune/events.py",87],["velune/observability/trace_sink.py",34]]],
+  ["Strong removal candidate", "Unused retrieval preparation helpers",
+   "EmbeddingPipeline.embed_batch is the only reader of its concurrency setting. The queue worker calls embed_turn and embed_text one item at a time. ContextFingerprinter.fingerprint_segments is also unreferenced. Keep the active single-text embedding and fingerprint paths.",
+   [["velune/memory/embedding_pipeline.py",170],["velune/memory/subsystems.py",41],["velune/context/cache/fingerprint.py",25]]],
+  ["Strong removal candidate", "Unused working-memory expiry and scratch state",
+   "The TTL helpers have no callers, and the extra state and execution-log containers are written or cleared without affecting reads. Keep the session-scoped turn store and check direct Python callers before removing constructor options.",
+   [["velune/memory/tiers/working.py",56],["velune/memory/tiers/working.py",130]]],
+  ["Test-only path", "Duplicate repository change probe",
+   "probe_for_changes starts a private task and appears only in index-freshness tests. The live REPL uses auto-index, the watcher, and get_snapshot_fresh. Exercise the live freshness behavior when removing the alternate task path.",
+   [["velune/repository/cognition.py",91],["velune/repository/cognition.py",1001],["velune/intelligence/engine.py",216],["tests/test_index_freshness.py",72]]],
+  ["Product decision", "Claim calibration log with no operational feedback",
+   "Indexing writes classifier claims to JSONL. The outcome writer and calibration reader are used only in tests. Keep the log if the project needs evidence for future calibration. Otherwise retire the whole experiment without changing classification.",
+   [["velune/repository/cognition.py",707],["velune/repository/calibration.py",79],["tests/test_confidence_calibration_log.py",44]]],
+  ["Product decision", "Cold-start LLM guard without a production assertion",
+   "Indexing enters the scope, but only tests call the assertion that enforces it. The actual pipeline currently performs no model inference. Retire the scope if the planned model-driven analysis is off the roadmap.",
+   [["velune/repository/cognition.py",295],["velune/repository/llm_gate.py",75],["tests/test_llm_gate.py",62]]],
+  ["Contract cleanup", "Settings with no runtime effect",
+   "Resource auto_connect feeds a helper exercised only by tests. workspace.git_aware and telemetry.log_level are displayed by config show without driving the Git watcher or logging setup. Remove or deprecate them with a compatibility decision for existing config files.",
+   [["velune/resources/manager.py",258],["velune/kernel/config.py",38],["velune/kernel/config.py",226],["velune/core/runtime.py",62]]],
+  ["Contract cleanup", "Parallel MCP dispatcher",
+   "The standalone JSON-RPC dispatcher has a direct test caller. The CLI runs the SDK stdio server and its registered handlers. Verify the documented sampling method at the actual transport boundary before retiring the duplicate path.",
+   [["velune/mcp/server.py",680],["velune/mcp/server.py",750],["tests/test_mcp_council.py",88]]],
+  ["Simplify live code", "Two model pickers",
+   "The large full picker builds recommendations and its own model groups. The inline palette queries the registry. Share model selection data and availability, while preserving draft text, favorites, and recents.",
+   [["velune/cli/handlers/model.py",199],["velune/cli/model_palette.py",95]]],
+  ["Keep", "Dynamically dispatched connector operations",
+   "Operation handlers such as _do_transaction_execute have no literal Python calls. The connector resolves them by the operation name at runtime. Navigation and CLI callbacks can have similar indirect callers.",
+   [["velune/resources/sql_base.py",936],["velune/resources/sql_base.py",1530],["velune/resources/docker/connector.py",1201]]],
+];
+
+for (const [status, title, description, references] of findings) {
+  const finding = element("article", "", $("findings"));
+  finding.className = "finding";
+  const heading = element("h3", title, finding);
+  element("span", " · " + status, heading).className = "status";
+  element("p", description, finding);
+  const refs = element("ul", "", finding);
+  refs.className = "links";
+  for (const [path, line] of references) {
+    const item = element("li", "", refs);
+    const button = fileButton(item, pathIndex.get(path), "Map");
+    button.onclick = () => {
+      inspect(pathIndex.get(path));
+      $("selected-title").scrollIntoView({block: "start"});
+    };
+    item.append(" ");
+    sourceLink(item, path, line);
+  }
+}
+
+$("metrics").textContent = [
+  "Tree " + data.fingerprint, data.nodes.length.toLocaleString() + " project files",
+  data.python.toLocaleString() + " Python files", data.edges.length.toLocaleString() + " links",
+  ...(data.parseErrors.length ? [data.parseErrors.length + " Python files could not be parsed"] : [])
+].join(" · ");
+for (const group of [...new Set(data.nodes.map(row => row[1]))].sort()) option($("group"), group);
+for (const [kind, count] of Object.entries(data.kinds).sort()) option($("kind"), kind, kind + " (" + count.toLocaleString() + ")");
+$("search").addEventListener("input", listFiles);
+$("group").addEventListener("change", listFiles);
+$("kind").addEventListener("change", () => inspect(active));
+new ResizeObserver(drawEdges).observe($("graph"));
+if (location.hash) {
+  try { active = pathIndex.get(decodeURIComponent(location.hash.slice(1))) ?? active; }
+  catch { /* Ignore malformed URL fragments. */ }
+}
+listFiles();
+inspect(active, false);
+</script>
+</html>
