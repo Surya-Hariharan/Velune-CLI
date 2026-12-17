@@ -29,57 +29,6 @@ class ContextBudget:
     system_allocation: int = 512
 
     @classmethod
-    def from_mode(
-        cls,
-        mode: SessionMode,
-        model_context_window: int,
-        retrieval_bias: float = 0.55,
-    ) -> ContextBudget:
-        """Create a budget for the given session mode and model context.
-
-        Args:
-            mode: SessionMode (OPTIMUS, NORMAL, or GODLY)
-            model_context_window: Model's reported context length in tokens
-            retrieval_bias: Fraction of usable tokens given to retrieval vs.
-                working memory, clamped to [0.2, 0.8] so neither section is
-                ever starved entirely. Defaults to 0.55 — the original fixed
-                split — so existing callers are unaffected.
-
-        Returns:
-            ContextBudget with allocations tuned to the mode's constraints
-        """
-        from velune.cli.modes import SessionMode
-
-        # Phase 1: Determine total usable tokens based on mode
-        if mode == SessionMode.OPTIMUS:
-            total = min(4096, model_context_window)
-        elif mode == SessionMode.NORMAL:
-            total = min(16384, model_context_window)
-        elif mode == SessionMode.GODLY:
-            total = model_context_window
-        else:
-            # Fallback to NORMAL
-            total = min(16384, model_context_window)
-
-        # Phase 2: Reserve output space and system overhead
-        system_alloc = 512
-        output_reserve = min(2048, total // 4)
-        usable = total - output_reserve - system_alloc
-
-        # Phase 3: Allocate remaining budget proportionally
-        bias = min(0.8, max(0.2, retrieval_bias))
-        retrieval_alloc = int(usable * bias)
-        working_memory_alloc = int(usable * (1.0 - bias))
-
-        return cls(
-            total_tokens=total,
-            retrieval_allocation=retrieval_alloc,
-            working_memory_allocation=working_memory_alloc,
-            system_allocation=system_alloc,
-            output_reservation=output_reserve,
-        )
-
-    @classmethod
     def for_chat(
         cls,
         mode: SessionMode,

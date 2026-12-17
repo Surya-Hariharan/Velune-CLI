@@ -95,7 +95,6 @@ class MemoryLifecycleManager:
         episodic_memory: Any,
         semantic_memory: Any,
         embedding_pipeline: Any,
-        episodic_session_memory: Any | None = None,
         three_brain: Any | None = None,
         provider_registry: Any | None = None,
     ) -> None:
@@ -111,8 +110,6 @@ class MemoryLifecycleManager:
             LanceDB-backed semantic store (SemanticMemory).
         embedding_pipeline:
             Background embedding queue (EmbeddingPipeline).
-        episodic_session_memory:
-            Optional session memory tier (EpisodicMemoryTier, legacy).
         three_brain:
             Optional pre-built ThreeBrainCoordinator. ``retrieve()`` delegates
             its multi-tier fan-out to this instance instead of reimplementing
@@ -128,12 +125,9 @@ class MemoryLifecycleManager:
         self.episodic_memory = episodic_memory
         self.semantic_memory = semantic_memory
         self.embedding_pipeline = embedding_pipeline
-        self.episodic_session_memory = episodic_session_memory
         self._three_brain_coordinator = three_brain
         self.provider_registry = provider_registry
 
-        self._session_count = 0
-        self._is_active = False
         # Sessions with a compaction task in flight; guards against the user and
         # assistant record_turn calls both starting one for the same session.
         self._compactions_in_flight: set[str] = set()
@@ -149,15 +143,6 @@ class MemoryLifecycleManager:
                 self.working, self.semantic_memory, self.episodic_memory
             )
         return self._three_brain_coordinator
-
-    async def startup(self) -> None:
-        """Initialize all memory tiers."""
-        logger.info("MemoryLifecycleManager: starting up...")
-        self._is_active = True
-
-    async def shutdown(self) -> None:
-        """Mark the manager inactive. Turns are already in episodic memory (see record_turn)."""
-        self._is_active = False
 
     async def record_turn(
         self,

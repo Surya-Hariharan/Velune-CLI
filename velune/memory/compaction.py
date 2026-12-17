@@ -158,10 +158,7 @@ class ContextCompactor:
             logger.warning("Summary failed quality check")
             return None
 
-        # Store summary in episodic memory. EpisodicMemory.record_turn()'s
-        # schema has no metadata column (unlike the legacy EpisodicMemoryTier),
-        # so the compaction tag/counts live only in the working-memory turn
-        # _replace_turns_with_summary() adds below, not here.
+        # The compaction tag and counts are stored on the working-memory summary.
         summary_token_count = self._estimate_tokens_string(summary)
         try:
             await self.episodic_memory.record_turn(

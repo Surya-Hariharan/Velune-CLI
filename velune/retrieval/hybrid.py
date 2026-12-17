@@ -304,59 +304,6 @@ class HybridRetriever:
             metadata={"diagnostics": diagnostics},
         )
 
-    def search_sync(self, query: RetrievalQuery) -> RetrievalResult:
-        """Synchronous retrieval. DEPRECATED: use await retrieve() in async contexts.
-
-        Raises:
-            RuntimeError: If called from within a running event loop.
-        """
-        import asyncio
-        import warnings
-
-        warnings.warn(
-            "HybridRetriever.search_sync() is deprecated and will be removed in a future version. "
-            "Use 'await retriever.retrieve(query)' instead.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        try:
-            asyncio.get_running_loop()
-            raise RuntimeError(
-                "HybridRetriever.search_sync() cannot be called from an async context. "
-                "Use 'await retriever.retrieve(query)' instead."
-            )
-        except RuntimeError as e:
-            if "cannot be called" in str(e):
-                raise
-            # No running loop — safe to delegate to run_async().
-
-        from velune.kernel.entrypoint import run_async
-
-        return run_async(self.retrieve(query))
-
-    def search(self, query: RetrievalQuery) -> RetrievalResult:
-        """Synchronous interface. Do NOT call from within a running event loop.
-
-        Raises:
-            RuntimeError: If called from within a running event loop.
-        """
-        import asyncio
-
-        try:
-            asyncio.get_running_loop()
-            raise RuntimeError(
-                "HybridRetriever.search() cannot be called from an async context. "
-                "Use 'await retriever.retrieve()' instead."
-            )
-        except RuntimeError as e:
-            if "cannot be called" in str(e):
-                raise
-            # No running loop — safe to proceed.
-
-        from velune.kernel.entrypoint import run_async
-
-        return run_async(self.retrieve(query))
-
     def _deterministic_fallback_embedding(self, text: str) -> list[float]:
         """Sophisticated deterministic fallback embedding vector."""
         res = [0.0] * 1536

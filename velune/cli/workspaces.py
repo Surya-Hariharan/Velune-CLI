@@ -38,7 +38,6 @@ DEFAULT_REGISTRY_PATH = Path.home() / ".velune" / "workspaces.json"
 _WORKSPACE_SCOPED_KEYS = frozenset(
     {
         "runtime.sqlite_pool",
-        "runtime.episodic_memory",
         "runtime.code_vector_client",
         "runtime.lancedb_store",
         "runtime.embedding_pipeline",

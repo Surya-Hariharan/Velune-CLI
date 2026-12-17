@@ -201,7 +201,8 @@ Inspecting the 3-tier memory system and the context window.
 > `/init` drafts a `VELUNE.md`; type `# <note>` at the prompt to append a note to it.
 
 > `/memory clear` clears **working memory only** (the current turns), after a
-> confirmation. To remove stored data use `velune memory clear <tier>` or
+> confirmation. To clear a session's SQLite history, use
+> `velune memory clear episodic --session <id>`. For data categories, see
 > `velune purge-data`.
 
 ---

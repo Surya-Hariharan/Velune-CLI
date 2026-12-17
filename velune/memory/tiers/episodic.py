@@ -1,179 +1,17 @@
-"""Episodic Memory Tier (Tier 2).
-
-SQLite-backed store for structured historical reads of execution steps,
-intermediate tool outputs, and complete conversation traces.
-
-All I/O is async and routed through :class:`~velune.memory.storage.sqlite_pool.SQLiteConnectionPool`
-so concurrent coroutines never cause WAL write contention.
-
-Phase 2a also introduces :class:`EpisodicMemory` — a higher-level session/turn
-store with schema migrations, content search, and CognitiveBus integration.
-"""
+"""SQLite-backed episodic sessions and conversation turns."""
 
 from __future__ import annotations
 
-import json
 import logging
 import time
 import uuid
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from velune.memory.storage.sqlite_pool import SQLiteConnectionPool
 
 logger = logging.getLogger("velune.memory.tiers.episodic")
-
-_SCHEMA_SQL = """
-    CREATE TABLE IF NOT EXISTS conversation_turns (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        session_id TEXT NOT NULL,
-        role TEXT NOT NULL,
-        content TEXT NOT NULL,
-        timestamp REAL NOT NULL,
-        metadata TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS execution_steps (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        session_id TEXT NOT NULL,
-        step_name TEXT NOT NULL,
-        status TEXT NOT NULL,
-        payload TEXT NOT NULL,
-        timestamp REAL NOT NULL
-    );
-
-    CREATE INDEX IF NOT EXISTS idx_turns_session ON conversation_turns(session_id);
-    CREATE INDEX IF NOT EXISTS idx_steps_session ON execution_steps(session_id);
-"""
-
-
-class EpisodicTurn(BaseModel):
-    """An episodic conversation turn stored in SQLite."""
-
-    id: int | None = None
-    session_id: str
-    role: str
-    content: str
-    timestamp: float
-    metadata: dict[str, Any] = Field(default_factory=dict)
-
-
-class EpisodicStep(BaseModel):
-    """An episodic execution step stored in SQLite."""
-
-    id: int | None = None
-    session_id: str
-    step_name: str
-    status: str
-    payload: dict[str, Any] = Field(default_factory=dict)
-    timestamp: float
-
-
-class EpisodicMemoryTier:
-    """Tier 2: Persisted SQLite storage for local episodic trace retrieval.
-
-    Requires a :class:`~velune.memory.storage.sqlite_pool.SQLiteConnectionPool`
-    that has already been started.  Call ``await tier.initialize()`` before
-    any read or write operations; the :class:`~velune.kernel.bootstrap.RuntimeBootstrapper`
-    does this automatically when ``lifecycle_key`` is set.
-    """
-
-    def __init__(self, pool: SQLiteConnectionPool) -> None:
-        self._pool = pool
-
-    # ------------------------------------------------------------------
-    # Lifecycle
-    # ------------------------------------------------------------------
-
-    async def initialize(self) -> None:
-        """Create tables and indexes if they do not yet exist."""
-        await self._init_db()
-
-    async def _init_db(self) -> None:
-        async with self._pool.write() as conn:
-            for stmt in _SCHEMA_SQL.split(";"):
-                stmt = stmt.strip()
-                if stmt:
-                    await conn.execute(stmt)
-        logger.debug("EpisodicMemoryTier schema initialised.")
-
-    # ------------------------------------------------------------------
-    # Write operations
-    # ------------------------------------------------------------------
-
-    async def add_turn(
-        self,
-        session_id: str,
-        role: str,
-        content: str,
-        metadata: dict[str, Any] | None = None,
-    ) -> None:
-        """Persist a conversation turn."""
-        meta_str = json.dumps(metadata or {})
-        try:
-            async with self._pool.write() as conn:
-                await conn.execute(
-                    "INSERT INTO conversation_turns"
-                    " (session_id, role, content, timestamp, metadata)"
-                    " VALUES (?, ?, ?, ?, ?)",
-                    (session_id, role, content, time.time(), meta_str),
-                )
-        except Exception as exc:
-            logger.error("Failed to insert episodic turn: %s", exc)
-
-    async def delete_session(self, session_id: str) -> None:
-        """Delete all records associated with a session."""
-        try:
-            async with self._pool.write() as conn:
-                await conn.execute(
-                    "DELETE FROM conversation_turns WHERE session_id = ?",
-                    (session_id,),
-                )
-                await conn.execute(
-                    "DELETE FROM execution_steps WHERE session_id = ?",
-                    (session_id,),
-                )
-            logger.info("Deleted episodic history for session %s", session_id)
-        except Exception as exc:
-            logger.error("Failed to delete session history: %s", exc)
-
-    # ------------------------------------------------------------------
-    # Read operations
-    # ------------------------------------------------------------------
-
-    async def get_turns(self, session_id: str) -> list[EpisodicTurn]:
-        """Fetch all conversation turns for a session in chronological order."""
-        turns: list[EpisodicTurn] = []
-        try:
-            async with self._pool.read() as conn:
-                cursor = await conn.execute(
-                    "SELECT id, session_id, role, content, timestamp, metadata"
-                    " FROM conversation_turns"
-                    " WHERE session_id = ?"
-                    " ORDER BY timestamp ASC",
-                    (session_id,),
-                )
-                rows = await cursor.fetchall()
-            for row in rows:
-                turns.append(
-                    EpisodicTurn(
-                        id=row["id"],
-                        session_id=row["session_id"],
-                        role=row["role"],
-                        content=row["content"],
-                        timestamp=row["timestamp"],
-                        metadata=json.loads(row["metadata"]),
-                    )
-                )
-        except Exception as exc:
-            logger.error("Failed to query episodic turns: %s", exc)
-        return turns
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Phase 2a: session-scoped episodic memory with migrations and bus integration
-# ─────────────────────────────────────────────────────────────────────────────
 
 _V1_SCHEMA = """
 CREATE TABLE IF NOT EXISTS episodic_schema_version (
@@ -220,6 +58,17 @@ _MIGRATIONS: list[tuple[int, str]] = [
     (1, _V1_SCHEMA),
 ]
 
+_LEGACY_TABLES = ("conversation_turns", "execution_steps")
+
+
+async def _legacy_tables(conn: Any) -> set[str]:
+    """Identify historical tables without creating them in new workspaces."""
+    cursor = await conn.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (?, ?)",
+        _LEGACY_TABLES,
+    )
+    return {row[0] for row in await cursor.fetchall()}
+
 
 class Session(BaseModel):
     """A REPL session record from the episodic sessions table."""
@@ -250,11 +99,7 @@ class Turn(BaseModel):
 
 
 class EpisodicMemory:
-    """Phase-2a session-scoped episodic store with migrations and bus integration.
-
-    Sits on top of the same :class:`~velune.memory.storage.sqlite_pool.SQLiteConnectionPool`
-    as :class:`EpisodicMemoryTier` but manages its own *sessions / turns / memory_tags*
-    schema, versioned via a migration table.
+    """Persist sessions and turns in a versioned SQLite schema.
 
     Lifecycle
     ---------
@@ -398,6 +243,72 @@ class EpisodicMemory:
         return turn_id
 
     # ── Read operations ──────────────────────────────────────────────────────
+
+    async def inspect_turns(
+        self, session_id: str = "", limit: int = 10
+    ) -> list[tuple[str, str, str, str]]:
+        """Return the ID, session, role, and content for recent current and legacy turns."""
+        query = """
+            SELECT id, session_id, role, content
+            FROM turns
+            WHERE (? = '' OR session_id = ?)
+            ORDER BY created_at DESC, id DESC LIMIT ?
+        """
+        async with self._pool.read() as conn:
+            if "conversation_turns" in await _legacy_tables(conn):
+                query = """
+                    SELECT id, session_id, role, content FROM (
+                        SELECT id, session_id, role, content, created_at FROM turns
+                        UNION ALL
+                        SELECT 'legacy-' || id, session_id, role, content, timestamp
+                        FROM conversation_turns
+                    )
+                    WHERE (? = '' OR session_id = ?)
+                    ORDER BY created_at DESC, id DESC LIMIT ?
+                """
+            cursor = await conn.execute(query, (session_id, session_id, limit))
+            return [(row[0], row[1], row[2], row[3]) for row in await cursor.fetchall()]
+
+    async def count_turns(self) -> int:
+        """Count persisted conversation turns in this workspace's database."""
+        async with self._pool.read() as conn:
+            cursor = await conn.execute("SELECT COUNT(*) FROM turns")
+            current = await cursor.fetchone()
+            count = int(current[0]) if current else 0
+            if "conversation_turns" in await _legacy_tables(conn):
+                cursor = await conn.execute("SELECT COUNT(*) FROM conversation_turns")
+                legacy = await cursor.fetchone()
+                count += int(legacy[0]) if legacy else 0
+            return count
+
+    async def clear_session(self, session_id: str) -> bool:
+        """Clear one session's episodic history while retaining its session identity."""
+        if not session_id:
+            raise ValueError("A session ID is required.")
+        async with self._pool.write() as conn:
+            await conn.execute(
+                "DELETE FROM memory_tags WHERE turn_id IN (SELECT id FROM turns WHERE session_id = ?)",
+                (session_id,),
+            )
+            turns = await conn.execute("DELETE FROM turns WHERE session_id = ?", (session_id,))
+            summary = await conn.execute(
+                "UPDATE sessions SET summary = NULL, total_tokens = 0 "
+                "WHERE id = ? AND (summary IS NOT NULL OR total_tokens <> 0)",
+                (session_id,),
+            )
+            changed = turns.rowcount > 0 or summary.rowcount > 0
+            legacy = await _legacy_tables(conn)
+            if "conversation_turns" in legacy:
+                old_turns = await conn.execute(
+                    "DELETE FROM conversation_turns WHERE session_id = ?", (session_id,)
+                )
+                changed = changed or old_turns.rowcount > 0
+            if "execution_steps" in legacy:
+                steps = await conn.execute(
+                    "DELETE FROM execution_steps WHERE session_id = ?", (session_id,)
+                )
+                changed = changed or steps.rowcount > 0
+            return changed
 
     async def get_recent_turns(self, session_id: str, limit: int = 20) -> list[Turn]:
         """Return the *limit* most recent turns in chronological order."""

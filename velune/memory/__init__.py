@@ -8,16 +8,14 @@ The Three-Brain Coordinator provides a unified query interface across all tiers.
 
 from velune.memory.lifecycle import MemoryLifecycleManager
 from velune.memory.three_brain import ThreeBrainCoordinator, ThreeBrainResult
-from velune.memory.tiers.episodic import EpisodicMemoryTier, EpisodicStep, EpisodicTurn
+from velune.memory.tiers.episodic import EpisodicMemory
 from velune.memory.tiers.semantic import CodeVectorConnection
 from velune.memory.tiers.working import MemoryTurn, WorkingMemoryTier
 
 __all__ = [
     "WorkingMemoryTier",
     "MemoryTurn",
-    "EpisodicMemoryTier",
-    "EpisodicTurn",
-    "EpisodicStep",
+    "EpisodicMemory",
     # Qdrant connection for code/repository vector search — not a
     # conversational memory tier (that's SemanticMemory, LanceDB-backed;
     # see velune.memory.tiers.semantic for why there's only one of those).

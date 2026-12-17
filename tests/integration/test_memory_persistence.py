@@ -20,11 +20,21 @@ Run with: pytest tests/integration/test_memory_persistence.py -v -m integration
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from rich.console import Console
+from typer.testing import CliRunner
 
+from tests.async_run import run_with_deadline
+from velune.cli.commands.memory import memory_cmd
+from velune.cli.context import CLIContext
+from velune.core.runtime import RuntimeContext
+from velune.kernel.config import VeluneConfig
+from velune.kernel.lifecycle import LifecycleCoordinator
+from velune.kernel.registry import ServiceContainer
 from velune.memory.lifecycle import MemoryLifecycleManager
 from velune.memory.storage.sqlite_pool import SQLiteConnectionPool
 from velune.memory.three_brain import ThreeBrainCoordinator
@@ -32,6 +42,115 @@ from velune.memory.tiers.episodic import EpisodicMemory
 from velune.memory.tiers.working import WorkingMemoryTier
 
 pytestmark = pytest.mark.integration
+
+
+def test_memory_commands_use_live_episodic_store_and_preserve_legacy_access(tmp_path):
+    pool = SQLiteConnectionPool(tmp_path / "cognitive.db")
+    episodic = EpisodicMemory(pool)
+
+    async def seed():
+        await pool.startup()
+        try:
+            await episodic.initialize()
+            for session in ("selected", "other"):
+                await episodic.start_session(str(tmp_path), "local", "normal", session_id=session)
+                await episodic.record_turn(session, "user", f"live {session}", tokens=10)
+            assert (await episodic.inspect_turns("selected"))[0][1:] == (
+                "selected",
+                "user",
+                "live selected",
+            )
+            assert await episodic.count_turns() == 2
+            await episodic.end_session("selected")
+            await episodic.set_session_summary("selected", "a summary to clear")
+            async with pool.write() as conn:
+                await conn.execute(
+                    "CREATE TABLE conversation_turns (id INTEGER PRIMARY KEY, session_id TEXT, "
+                    "role TEXT, content TEXT, timestamp REAL, metadata TEXT)"
+                )
+                await conn.execute(
+                    "INSERT INTO conversation_turns VALUES "
+                    "(1, 'selected', 'user', 'legacy selected', 1, '{}'), "
+                    "(2, 'legacy-only', 'user', 'legacy retained', 2, '{}')"
+                )
+                await conn.execute("CREATE TABLE execution_steps (session_id TEXT)")
+                await conn.execute("INSERT INTO execution_steps VALUES ('selected'), ('other')")
+                await conn.execute(
+                    "INSERT INTO memory_tags (turn_id, tag) "
+                    "SELECT id, 'test-tag' FROM turns WHERE session_id = 'selected'"
+                )
+            assert await episodic.count_turns() == 4
+        finally:
+            await pool.shutdown()
+
+    run_with_deadline(seed())
+    runner = CliRunner()
+
+    def invoke(*args):
+        container = ServiceContainer()
+        lifecycle = LifecycleCoordinator()
+        lifecycle.register("sqlite_pool", pool)
+        container.register_instance("runtime.lifecycle", lifecycle)
+        container.register_instance("runtime.episodic_session_memory", episodic)
+        runtime = RuntimeContext(tmp_path, None, VeluneConfig(), Console(), "velune", container)
+        ctx = CLIContext(tmp_path, None, False, runtime, json_mode=True)
+        result = runner.invoke(memory_cmd, args, obj=ctx)
+        assert result.exit_code == 0, result.output
+        return json.loads(result.output)
+
+    before = invoke("inspect", "--tier", "episodic")
+    previews = [row["content_preview"] for row in before["records"]]
+    assert set(previews[:2]) == {"live other", "live selected"}
+    assert previews[2:] == ["legacy retained", "legacy selected"]
+    filtered = invoke("inspect", "--tier", "episodic", "--session", "selected", "--limit", "1")
+    assert filtered["records"][0]["session_id"] == "selected"
+    assert filtered["records"][0]["content_preview"] == "live selected"
+
+    cleared = invoke("clear", "episodic", "--session", "selected")
+    assert cleared == {"success": True, "cleared": ["episodic[session=selected]"], "errors": []}
+    assert invoke("clear", "episodic", "--session", "selected")["cleared"] == []
+    assert invoke("inspect", "--tier", "episodic", "--session", "selected") == {"records": []}
+    assert [
+        row["content_preview"] for row in invoke("inspect", "--tier", "episodic")["records"]
+    ] == [
+        "live other",
+        "legacy retained",
+    ]
+    assert not pool.is_healthy
+
+    async def verify_clear():
+        async with pool.read() as conn:
+            session = await conn.execute(
+                "SELECT summary, total_tokens FROM sessions WHERE id = 'selected'"
+            )
+            assert tuple(await session.fetchone()) == (None, 0)
+            tags = await conn.execute("SELECT COUNT(*) FROM memory_tags")
+            assert (await tags.fetchone())[0] == 0
+            steps = await conn.execute("SELECT session_id FROM execution_steps")
+            assert [row[0] for row in await steps.fetchall()] == ["other"]
+
+    run_with_deadline(verify_clear())
+
+
+async def test_cancelled_sqlite_write_rolls_back_before_shutdown(tmp_path):
+    db_path = tmp_path / "cognitive.db"
+    pool = SQLiteConnectionPool(db_path)
+    await pool.startup()
+    episodic = EpisodicMemory(pool)
+    try:
+        await episodic.initialize()
+        await episodic.start_session(str(tmp_path), "local", "normal", session_id="session")
+        await episodic.record_turn("session", "user", "keep this turn")
+        with pytest.raises(asyncio.CancelledError):
+            async with pool.write() as conn:
+                await conn.execute("DELETE FROM turns WHERE session_id = ?", ("session",))
+                raise asyncio.CancelledError
+    finally:
+        await pool.shutdown()
+
+    assert [turn.content for turn in await episodic.get_session_history("session")] == [
+        "keep this turn"
+    ]
 
 
 class _FakeProvider:

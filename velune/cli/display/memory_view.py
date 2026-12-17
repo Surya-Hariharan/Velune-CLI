@@ -113,21 +113,17 @@ class MemoryDisplayView:
             border_style="green",
             expand=True,
         )
-        table.add_column("Record ID / Key", style="bold cyan", width=25)
+        table.add_column("Session", style="bold cyan")
         table.add_column("Memory Tier", style="magenta")
-        table.add_column("Importance Score", style="yellow")
         table.add_column("Content Preview", style="white")
-        table.add_column("Age (s) / Status", style="blue")
+        table.add_column("Role", style="blue")
 
         for rec in records:
-            importance = rec.get("importance", 1.0)
-            importance_bar = "★" * int(importance * 5)
             table.add_row(
-                rec.get("id", "N/A"),
+                Text(rec.get("session_id", "")),
                 rec.get("tier", memory_type),
-                f"{importance:.2f} ({importance_bar})",
-                rec.get("content_preview", ""),
-                rec.get("status", "Active"),
+                Text(rec.get("content_preview", "")),
+                Text(rec.get("status", "")),
             )
         self.console.print(table)
         self.console.print()

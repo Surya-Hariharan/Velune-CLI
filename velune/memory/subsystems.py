@@ -17,13 +17,6 @@ def _create_working_tier(env: RuntimeEnvironment):
     return WorkingMemoryTier()
 
 
-def _create_episodic_tier(env: RuntimeEnvironment):
-    from velune.memory.tiers.episodic import EpisodicMemoryTier
-
-    pool = env.container.get("runtime.sqlite_pool")
-    return EpisodicMemoryTier(pool)
-
-
 def _create_code_vector_connection(env: RuntimeEnvironment):
     from velune.core.paths import qdrant_store_path
     from velune.memory.tiers.semantic import CodeVectorConnection
@@ -87,7 +80,6 @@ def _create_memory_lifecycle(env: RuntimeEnvironment):
     from velune.memory.lifecycle import MemoryLifecycleManager
 
     working_tier = env.container.get("runtime.working_memory")
-    episodic_tier = env.container.get("runtime.episodic_memory")
     episodic_memory = env.container.get("runtime.episodic_session_memory")
     semantic_memory = env.container.get("runtime.semantic_memory_lance")
     embedding_pipeline = env.container.get("runtime.embedding_pipeline")
@@ -103,7 +95,6 @@ def _create_memory_lifecycle(env: RuntimeEnvironment):
         episodic_memory=episodic_memory,
         semantic_memory=semantic_memory,
         embedding_pipeline=embedding_pipeline,
-        episodic_session_memory=episodic_tier,
         three_brain=three_brain,
         provider_registry=provider_registry,
     )
@@ -120,13 +111,6 @@ MEMORY_MODULES = [
         name="working_memory",
         factory=_create_working_tier,
         container_key="runtime.working_memory",
-    ),
-    SubsystemModule(
-        name="episodic_memory",
-        factory=_create_episodic_tier,
-        container_key="runtime.episodic_memory",
-        lifecycle_key="episodic_memory",  # tier.initialize() → _init_db()
-        dependencies=["runtime.sqlite_pool"],
     ),
     SubsystemModule(
         # Qdrant connection for code/repository vector search (used by
@@ -181,10 +165,8 @@ MEMORY_MODULES = [
         name="memory_lifecycle",
         factory=_create_memory_lifecycle,
         container_key="runtime.memory_lifecycle",
-        lifecycle_key="memory",
         dependencies=[
             "runtime.working_memory",
-            "runtime.episodic_memory",
             "runtime.episodic_session_memory",
             "runtime.semantic_memory_lance",
             "runtime.embedding_pipeline",

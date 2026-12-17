@@ -21,10 +21,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   scores from `velune models benchmark` are still applied.
 - The unused event-bus queue and dispatch loop (events were always delivered inline), and the write-only
   retrieval feedback recorder.
+- The `velune memory compact` placeholder, duplicate episodic store wiring, and unused synchronous retrieval and
+  bootstrap helpers. Interactive `/compact` still summarizes the current conversation.
 
 ### Fixed
 
 - Ending a session no longer writes every turn of the conversation to episodic memory a second time.
+- `velune memory inspect` and `velune memory clear` use the SQLite store that receives live turns and handle
+  older episodic records in the same workspace database.
 
 ## [0.9.12] - 2026-12-17
 

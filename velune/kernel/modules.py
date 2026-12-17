@@ -49,12 +49,3 @@ def load_background_modules() -> list[SubsystemModule]:
         + KNOWLEDGE_MODULES
         + INTELLIGENCE_MODULES
     )
-
-
-def __getattr__(name: str):
-    # Back-compat: a few call sites and tests import ``ALL_MODULES``. Resolve it
-    # lazily so merely importing this module never triggers the heavy Tier-1
-    # imports.
-    if name == "ALL_MODULES":
-        return list(CORE_MODULES) + load_background_modules()
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

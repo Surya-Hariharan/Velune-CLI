@@ -235,7 +235,7 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
         "velune.cli.commands.memory",
         "memory_cmd",
         _DIAG,
-        "Inspect, clear, or compact AI memory tiers.",
+        "Inspect or clear AI memory tiers.",
     ),
     CommandSpec(
         "status",

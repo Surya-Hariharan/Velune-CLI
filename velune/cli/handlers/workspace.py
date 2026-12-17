@@ -169,9 +169,9 @@ async def _project_status(repl: VeluneREPL) -> None:
     except Exception:
         pass
     try:
-        episodic_tier = repl.container.get("runtime.episodic_memory")
+        episodic_tier = repl.container.get("runtime.episodic_session_memory")
         if episodic_tier:
-            episodic_turns = len(await episodic_tier.get_turns("default"))
+            episodic_turns = await episodic_tier.count_turns()
     except Exception:
         pass
     try:

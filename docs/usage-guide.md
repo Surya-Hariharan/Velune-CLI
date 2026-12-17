@@ -243,9 +243,11 @@ available it falls back to a local digest instead of failing.
 For multi-step work the model keeps a checklist with its `todo_write` tool; it appears under the
 tool card and `/todos` shows it again.
 
-`/memory clear` clears **working memory only** (the current turns), after a confirmation. To
-remove stored data, use `velune memory clear <working|episodic|all>` in the terminal, or
-`velune purge-data` (see the [data inventory](data-inventory.md)).
+`/memory clear` clears the current working memory after confirmation. Use
+`velune memory inspect --tier episodic` to see recent SQLite turns and their session IDs.
+`velune memory clear episodic --session <id>` clears that session's SQLite history and summary.
+Saved transcripts and semantic memory are separate stores. See the [data inventory](data-inventory.md)
+for the categories covered by `velune purge-data`.
 
 > **How sources are chosen.** Which sources feed a given answer, and how much of each, is
 > decided by intent-aware retrieval rather than a fixed mix. Keyword (BM25), vector and
@@ -253,7 +255,8 @@ remove stored data, use `velune memory clear <working|episodic|all>` in the term
 > keywords; refactors and dependency questions lean on the graph), then reranked
 > heuristically.
 
-From the terminal, memory commands are `velune memory stats|inspect|clear|compact`.
+From the terminal, memory commands are `velune memory stats|inspect|clear`.
+Use `/compact` in chat to summarize the current conversation.
 
 ---
 
@@ -352,7 +355,7 @@ cases:
   keeps automatically.
 - `backup` and `restore` are the manual, explicit path for moving or restoring the full
   state (sessions, config, providers, memory, trust) as one archive. They are useful before
-  a risky operation such as `velune memory clear all`, or before upgrading Velune itself.
+  a risky operation such as `velune purge-data`, or before upgrading Velune itself.
 
 Restore only archives you made yourself: an archive carries the workspace trust list. See
 [SECURITY.md](../SECURITY.md#backup-and-recovery-secrets).

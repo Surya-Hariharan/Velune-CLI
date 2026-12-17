@@ -1,5 +1,3 @@
-import toml
-
 from velune.kernel.config import (
     ConfigLoader,
     VeluneConfig,
@@ -71,7 +69,7 @@ name = "toml_project"
     loader = ConfigLoader(config_file)
     # The TOML load sets project name from kwargs, taking precedence over env vars
     # Environment variables fill in the rest
-    config = loader.load_with_env_overrides()
+    config = loader.load()
     assert config.project.name == "toml_project"
     assert config.execution.native_tools is False
 

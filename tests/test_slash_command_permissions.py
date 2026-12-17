@@ -117,10 +117,7 @@ async def test_confirm_destructive_refuses_without_a_tty(monkeypatch):
 async def test_memory_clear_does_nothing_without_confirmation(monkeypatch):
     repl = MagicMock()
     working = MagicMock()
-    repl.container.get.side_effect = lambda key: {
-        "runtime.working_memory": working,
-        "runtime.episodic_memory": MagicMock(),
-    }.get(key)
+    repl.container.get.side_effect = {"runtime.working_memory": working}.get
     monkeypatch.setattr(
         "velune.cli.handlers.confirm.confirm_destructive", AsyncMock(return_value=False)
     )
@@ -134,10 +131,7 @@ async def test_memory_clear_does_nothing_without_confirmation(monkeypatch):
 async def test_memory_clear_wipes_working_memory_once_confirmed(monkeypatch):
     repl = MagicMock()
     working = MagicMock()
-    repl.container.get.side_effect = lambda key: {
-        "runtime.working_memory": working,
-        "runtime.episodic_memory": MagicMock(),
-    }.get(key)
+    repl.container.get.side_effect = {"runtime.working_memory": working}.get
     monkeypatch.setattr(
         "velune.cli.handlers.confirm.confirm_destructive", AsyncMock(return_value=True)
     )

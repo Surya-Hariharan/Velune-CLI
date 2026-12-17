@@ -176,7 +176,7 @@ class SQLiteConnectionPool:
             try:
                 yield self._write_conn
                 await self._write_conn.commit()
-            except Exception:
+            except (Exception, asyncio.CancelledError):
                 try:
                     await self._write_conn.rollback()
                 except Exception:

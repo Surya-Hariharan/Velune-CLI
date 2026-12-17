@@ -648,15 +648,6 @@ class ConfigLoader:
             _warn_config_skipped(self.config_path, _describe_config_failure(exc))
             return get_default_config()
 
-    def load_with_env_overrides(self) -> VeluneConfig:
-        """Load config from the TOML file (if present), with env var fallback.
-
-        Since ``VeluneConfig`` is now a ``BaseSettings``, environment variables
-        prefixed with ``VELUNE_`` are always consulted for any field not supplied
-        by the TOML file.
-        """
-        return self.load()
-
 
 @dataclass(slots=True)
 class ConfigService:
@@ -668,7 +659,7 @@ class ConfigService:
     def load(self) -> VeluneConfig:
         """Load configuration using workspace priorities."""
         resolved = self._resolve_config_path()
-        return ConfigLoader(resolved).load_with_env_overrides()
+        return ConfigLoader(resolved).load()
 
     def effective_config_path(self) -> Path | None:
         """The velune.toml these settings were actually read from, if any.

@@ -313,7 +313,7 @@ Memory has three tiers, stored per workspace:
 Separately, indexing builds a repository knowledge graph of files, symbols and imports. Retrieval combines BM25 keyword
 search, vector search and graph signals, then reranks with a heuristic reranker. Without the `rag` extra, vector search
 is disabled and keyword and graph retrieval keep working. A background watcher keeps the index current incrementally
-once you have built it. Inspect memory with `velune memory stats|inspect|clear|compact`, and
+once you have built it. Use `velune memory stats`, `velune memory inspect`, or `velune memory clear`, and
 trace a query with `velune pipeline trace "<query>"`. Each workspace has its own memory store, keyed by the folder's
 absolute path, so same-named folders in different locations are kept apart.
 
