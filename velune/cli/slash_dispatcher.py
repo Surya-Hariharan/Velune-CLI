@@ -64,6 +64,8 @@ _BUILTIN_CATEGORIES: dict[str, str] = {
     # Git
     "diff": "Git",
     "rewind": "Git",
+    "review": "Git",
+    "security-review": "Git",
     "push": "Git",
     "pr": "Git",
     "issue": "Git",
@@ -202,6 +204,18 @@ _BUILTIN_SUBCOMMANDS: dict[str, tuple[Subcommand, ...]] = {
         _S("on", "Use vi key bindings"),
         _S("off", "Back to the default bindings"),
         _S("status", "Show whether vim mode is on"),
+    ),
+    "review": (
+        _S("--bg", "Run the review as a background job"),
+        _S("<branch>", "Changes on this branch since another (e.g. main)", args_hint="<branch>"),
+        _S("<A..B>", "A commit range, e.g. HEAD~3..HEAD", args_hint="<range>"),
+        _S("<path>", "Uncommitted changes in a file or folder", args_hint="<path>"),
+    ),
+    "security-review": (
+        _S("--bg", "Run the review as a background job"),
+        _S("<branch>", "Changes on this branch since another (e.g. main)", args_hint="<branch>"),
+        _S("<A..B>", "A commit range, e.g. HEAD~3..HEAD", args_hint="<range>"),
+        _S("<path>", "Uncommitted changes in a file or folder", args_hint="<path>"),
     ),
     "init": (_S("--force", "Replace an existing VELUNE.md with a fresh draft"),),
     "skills": (_S("show", "Show one skill or permission profile", args_hint="<name>"),),
@@ -755,6 +769,40 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
             examples=("/diff",),
             search_terms=("changes", "uncommitted", "git diff", "edits", "what changed"),
             shortcut="/d",
+        )
+    )
+    registry.register(
+        SlashCommand(
+            name="review",
+            aliases=["code-review"],
+            description="Review your changes with the review council (read-only)",
+            usage="/review [--bg] [branch|A..B|path] [-- focus]",
+            handler=repl._cmd_review,
+            examples=(
+                "/review",
+                "/review main",
+                "/review HEAD~3..HEAD",
+                "/review src/ -- error handling",
+            ),
+            search_terms=(
+                "code review",
+                "bugs",
+                "audit",
+                "pull request",
+                "pr review",
+                "check my changes",
+            ),
+        )
+    )
+    registry.register(
+        SlashCommand(
+            name="security-review",
+            aliases=["secreview"],
+            description="Security-focused review of your changes (read-only)",
+            usage="/security-review [--bg] [branch|A..B|path] [-- focus]",
+            handler=repl._cmd_security_review,
+            examples=("/security-review", "/security-review main"),
+            search_terms=("security", "vulnerability", "injection", "secrets", "owasp", "audit"),
         )
     )
     registry.register(

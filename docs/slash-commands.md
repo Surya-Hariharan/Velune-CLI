@@ -1,7 +1,7 @@
 # Slash Commands
 
 *The full reference for everything you can type inside the Velune CLI REPL —
-47 commands across 12 categories.*
+49 commands across 12 categories.*
 
 For commands run in the terminal *before* the REPL starts (`velune run`,
 `velune doctor`, …), see the [command table in the reference](reference.md#commands)
@@ -258,6 +258,8 @@ Git and forge (GitHub/GitLab) integration, plus the execution sandbox.
 | Command | Aliases | Usage | Description |
 | --- | --- | --- | --- |
 | `diff` | `d` | `/diff` | Show the uncommitted changes in the working tree |
+| `review` | `code-review` | `/review [--bg] [branch\|A..B\|path] [-- focus]` | Review your changes with the review council (read-only) |
+| `security-review` | `secreview` | `/security-review [--bg] [branch\|A..B\|path] [-- focus]` | Security-focused review of your changes (read-only) |
 | `rewind` | *(none)* | `/rewind` | Undo the file changes the agent made in its last turn (skips files changed since) |
 | `push` | `gp` | `/push [--force]` | Push current branch to remote origin |
 | `pr` | `pull-request`, `mr` | `/pr <title> [--base <branch>] [--draft]` | Create a pull request / merge request on GitHub or GitLab |

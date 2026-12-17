@@ -10,6 +10,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **`/review` and `/security-review`.** Run the read-only review council on your uncommitted changes, a branch
+  (`/review main`), a range (`/review HEAD~3..HEAD`) or a path, with an optional `-- focus` note and `--bg` to
+  run as a background job. The security variant adds a security checklist. Not a git repository, nothing to
+  review, an unknown target or a very large diff (sent truncated, reviewers read the rest) each get a clear
+  message; the transcript keeps a one-line label instead of the whole diff.
 - **`!command` passthrough and `/vim`.** `!git status` or `!pytest -q` runs a command in the workspace through
   the same permission checks as the model's `execute_command` (typing it approves ordinary commands; high-risk
   ones still ask, blocked ones are refused), shows the output, and shares it with the model on the next

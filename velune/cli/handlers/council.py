@@ -302,7 +302,9 @@ async def cmd_dashboard(repl: VeluneREPL, args: str) -> None:
     repl.console.print(f"[{design.FAINT}]/dashboard again to refresh · /jobs for details[/]")
 
 
-async def _submit_background_job(repl: VeluneREPL, task: str) -> None:
+async def _submit_background_job(
+    repl: VeluneREPL, task: str, *, skill: str | None = None, name: str | None = None
+) -> None:
     """Submit *task* as a fire-and-forget background council job.
 
     A background job runs in PLAN mode: it never writes files or asks for
@@ -315,10 +317,13 @@ async def _submit_background_job(repl: VeluneREPL, task: str) -> None:
         repl.console.print("[red]Job registry unavailable — cannot run background jobs.[/red]")
         return
 
+    from rich.markup import escape
+
     from velune.core.task_registry import JobRecord, JobStatus, track
 
     job_id = repl._job_registry.new_id()
-    job = JobRecord(job_id=job_id, name=task[:60])
+    label = (name or task)[:60]
+    job = JobRecord(job_id=job_id, name=label)
     repl._job_registry.register(job)
 
     async def _run_in_bg() -> None:
@@ -332,6 +337,7 @@ async def _submit_background_job(repl: VeluneREPL, task: str) -> None:
                 repl.container,
                 task,
                 mode=ExecutionMode.PLAN,
+                skill=skill,
                 preferred=repl.active_model,
                 ui=JobSwarmUI(lambda **fields: repl._job_registry.update(job_id, **fields)),
             )
@@ -351,7 +357,7 @@ async def _submit_background_job(repl: VeluneREPL, task: str) -> None:
                     Event(
                         event_type="job.completed",
                         source="background_runner",
-                        data={"job_id": job_id, "name": task[:60]},
+                        data={"job_id": job_id, "name": label},
                     )
                 )
             except Exception:
@@ -387,7 +393,7 @@ async def _submit_background_job(repl: VeluneREPL, task: str) -> None:
     track(task_obj)
 
     repl.console.print(
-        f"[green]Job submitted:[/green] [cyan]{job_id}[/cyan]  [dim]{task[:60]}[/dim]"
+        f"[green]Job submitted:[/green] [cyan]{job_id}[/cyan]  [dim]{escape(label)}[/dim]"
     )
     repl.console.print(
         "[dim]Background jobs only read and answer; nothing is changed. Use [bold]/jobs[/bold] "
@@ -480,8 +486,15 @@ async def _repl_env(repl: VeluneREPL, model: Any, provider: Any) -> tuple[Any, A
 
 
 async def execute_council_task(
-    repl: VeluneREPL, task: str, *, skill: str | None = None, permission: str | None = None
+    repl: VeluneREPL,
+    task: str,
+    *,
+    skill: str | None = None,
+    permission: str | None = None,
+    label: str | None = None,
 ) -> None:
+    """Run *task* through the council. *label* replaces the task text in the transcript
+    (``/review`` sends a whole diff as the task; the conversation keeps only its label)."""
     from rich.panel import Panel
     from rich.text import Text
 
@@ -584,7 +597,7 @@ async def execute_council_task(
             padding=(1, 2),
         )
     )
-    repl._conversation.append({"role": "user", "content": f"/council {task}"})
+    repl._conversation.append({"role": "user", "content": label or f"/council {task}"})
     repl._conversation.append({"role": "assistant", "content": outcome.content})
     _print_left_behind(repl, outcome)
     if outcome.plan.output == "diff":

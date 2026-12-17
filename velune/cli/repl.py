@@ -2016,6 +2016,16 @@ class VeluneREPL:
 
         await cmd_memory(self, args)
 
+    async def _cmd_review(self, args: str) -> None:
+        from velune.cli.handlers.review import cmd_review
+
+        await cmd_review(self, args)
+
+    async def _cmd_security_review(self, args: str) -> None:
+        from velune.cli.handlers.review import cmd_security_review
+
+        await cmd_security_review(self, args)
+
     async def _cmd_vim(self, args: str) -> None:
         from velune.cli.handlers.shell import cmd_vim
 
