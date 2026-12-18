@@ -196,10 +196,80 @@ async def cmd_model_register(repl: VeluneREPL, args: str) -> None:
             await _import_flow(repl, await asyncio.to_thread(inspect_path, chosen), name)
     elif inspection.importable:
         await _import_flow(repl, inspection, name)
+    elif await _offer_nested_stores(repl, inspection):
+        return
     else:
         repl.console.print(
             f"[{design.FAINT}]Nothing was registered. {REGISTER_USAGE}[/{design.FAINT}]"
         )
+
+
+async def _offer_nested_stores(repl: VeluneREPL, inspection) -> bool:
+    """Search below a folder that holds no model itself for Ollama stores.
+
+    Only for the generic "no supported model here" folder (a drive, a parent
+    folder), never for a bad GGUF or a PyTorch folder. True when a store was
+    registered (or the user chose among several); False to fall through to the
+    usual "nothing registered" message, after saying what was searched.
+    """
+    from velune.cli.interactive import BACK, CANCEL, Option, run_with_status, single_select
+    from velune.providers.local_import import PathKind, inspect_path
+    from velune.providers.ollama_store import OllamaModelStore
+    from velune.providers.ollama_store_scan import discover_stores
+
+    if inspection.kind is not PathKind.UNSUPPORTED:
+        return False
+    if not inspection.summary.startswith("No supported model found"):
+        return False
+    try:
+        if not inspection.path.is_dir():
+            return False
+    except OSError:
+        return False
+
+    scan = await run_with_status(
+        discover_stores(inspection.path),
+        pending="Searching for Ollama model stores…",
+        ok=lambda s: f"Found {len(s.stores)} store(s)",
+        fail=lambda s: "No Ollama store found",
+        is_ok=lambda s: bool(s.stores),
+    )
+    if not scan.stores:
+        repl.console.print(f"[{design.FAINT}]{scan.describe()}[/{design.FAINT}]")
+        return False
+
+    repl.console.print(f"[{design.FAINT}]{scan.describe()}[/{design.FAINT}]")
+    if len(scan.stores) == 1:
+        chosen = [scan.stores[0]]
+    else:
+
+        def _count(path) -> str:
+            try:
+                return f"{len(OllamaModelStore(path).list_models())} model(s)"
+            except Exception:
+                return "models unreadable"
+
+        all_key = "\0all"
+        options = [Option(str(p), str(p), _count(p)) for p in scan.stores]
+        options.append(Option(all_key, "Register all of them", f"{len(scan.stores)} stores"))
+        picked = await single_select(
+            "Ollama stores found",
+            options,
+            filterable=True,
+            palette=True,
+            frame_title="Register model",
+        )
+        if picked in (BACK, CANCEL):
+            return True  # the user declined; do not also say "nothing registered"
+        chosen = (
+            list(scan.stores) if picked == all_key else [p for p in scan.stores if str(p) == picked]
+        )
+    for store in chosen:
+        found = await asyncio.to_thread(inspect_path, store)
+        repl.console.print(f"[{design.FAINT}]Detected:[/{design.FAINT}] {found.summary}")
+        if found.kind is PathKind.OLLAMA_STORE:
+            await _register_store(repl, found)
+    return True
 
 
 async def _choose_gguf(inspection):
