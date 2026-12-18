@@ -9,6 +9,7 @@ directory) ran far past it and kept running after the call was cancelled.
 from __future__ import annotations
 
 import asyncio
+import os
 import subprocess
 import sys
 import threading
@@ -154,14 +155,14 @@ async def test_cancelling_a_grep_stops_the_discovery_thread_not_just_the_corouti
 
 
 def test_an_unreadable_directory_does_not_abort_the_scan(tree, monkeypatch):
-    real_iterdir = Path.iterdir
+    real_scandir = os.scandir
 
-    def iterdir(self):
-        if self.name == "pkg3":
+    def scandir(path="."):
+        if Path(path).name == "pkg3":
             raise PermissionError("access denied")
-        return real_iterdir(self)
+        return real_scandir(path)
 
-    monkeypatch.setattr(Path, "iterdir", iterdir)
+    monkeypatch.setattr(os, "scandir", scandir)
     scanner = FilesystemScanner(tree)
 
     files = scanner.scan([".py"])

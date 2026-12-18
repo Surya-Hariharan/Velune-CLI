@@ -17,10 +17,13 @@ Both .gitignore (at workspace root) and .veluneignore are read.
 
 from __future__ import annotations
 
+import fnmatch
 import logging
 import os
+import sys
 import threading
 import time
+from collections.abc import Collection
 from pathlib import Path
 from typing import Any
 
@@ -148,6 +151,14 @@ def unsafe_index_root_reason(root: Path) -> str | None:
     return None
 
 
+def _entry_is_link(entry: os.DirEntry[str]) -> bool:
+    """True for a symlink or a Windows junction, from what the directory listing already holds."""
+    if entry.is_symlink():
+        return True
+    # is_symlink() is False for a junction. This stat is free on Windows, and only there.
+    return sys.platform == "win32" and is_link(entry.stat(follow_symlinks=False))
+
+
 class FilesystemScanner:
     """Discovers source files inside a workspace, respecting gitignore rules.
 
@@ -235,8 +246,12 @@ class FilesystemScanner:
         *,
         deadline: float | None = None,
         cancel: threading.Event | None = None,
+        name_pattern: str | None = None,
     ) -> list[Path]:
         """Scan the workspace recursively and return all valid files.
+
+        *name_pattern* also accepts files whose name matches this glob, whatever
+        their extension (``Dockerfile*``). It has no effect without *extensions*.
 
         With *deadline* (a ``time.monotonic()`` value) or *cancel*, the walk stops
         at the next entry once either trips and returns what it has found so far;
@@ -250,7 +265,11 @@ class FilesystemScanner:
         # cycle (or two links into the same real directory) can't recurse
         # forever or double-count files.
         visited_dirs: set[Path] = {self.root_path}
-        self._recursive_scan(self.root_path, extensions, files, visited_dirs)
+        wanted = None if extensions is None else frozenset(extensions)
+        if self._matcher is None:
+            self._scan_for_index(self.root_path, "", wanted, name_pattern, files, visited_dirs)
+        else:
+            self._recursive_scan(self.root_path, wanted, files, visited_dirs, name_pattern)
         return files
 
     def scan_code_files(self) -> list[Path]:
@@ -346,12 +365,85 @@ class FilesystemScanner:
             return True
         return False
 
+    @staticmethod
+    def _wanted(item: Path, extensions: Collection[str] | None, name_pattern: str | None) -> bool:
+        if extensions is None or item.suffix.lower() in extensions:
+            return True
+        return name_pattern is not None and fnmatch.fnmatch(item.name, name_pattern)
+
+    def _scan_for_index(
+        self,
+        current_dir: Path,
+        rel_prefix: str,
+        extensions: Collection[str] | None,
+        name_pattern: str | None,
+        accumulator: list[Path],
+        visited_dirs: set[Path],
+    ) -> None:
+        """The walk behind indexing: :meth:`_recursive_scan` without its per-entry system calls.
+
+        ``os.scandir`` already says what each entry is, and an entry that is not a link sits
+        where its parent does, so neither ``stat`` nor ``resolve`` is needed for it. Links keep
+        the slow route, which follows them to their real path.
+
+        *rel_prefix* is the real, workspace-relative path of *current_dir*: empty for the root,
+        otherwise ending in ``/``. Ignore rules are matched against it.
+        """
+        try:
+            with os.scandir(current_dir) as entries:
+                # Path order, for the same deterministic result as sorting Path objects.
+                items = sorted(
+                    ((current_dir / e.name, e) for e in entries), key=lambda pair: pair[0]
+                )
+            for item, entry in items:
+                if self._should_stop():
+                    return
+                if _entry_is_link(entry):
+                    if self.is_ignored(item):
+                        continue
+                    if item.is_dir():
+                        try:
+                            real_dir = item.resolve()
+                            rel = real_dir.relative_to(self.root_path).as_posix()
+                        except (OSError, ValueError):
+                            continue  # broken, or leads outside the workspace
+                        if real_dir not in visited_dirs:
+                            visited_dirs.add(real_dir)
+                            prefix = "" if rel == "." else rel + "/"
+                            self._scan_for_index(
+                                item, prefix, extensions, name_pattern, accumulator, visited_dirs
+                            )
+                    elif item.is_file() and self._wanted(item, extensions, name_pattern):
+                        accumulator.append(item)
+                    continue
+
+                rel = rel_prefix + entry.name
+                if entry.is_dir():
+                    if self._spec.match_file(rel + "/") or self._spec.match_file(rel):
+                        continue
+                    real_dir = self.root_path / rel
+                    if real_dir in visited_dirs:
+                        continue  # already reached through a link
+                    visited_dirs.add(real_dir)
+                    self._scan_for_index(
+                        item, rel + "/", extensions, name_pattern, accumulator, visited_dirs
+                    )
+                elif (
+                    self._wanted(item, extensions, name_pattern)
+                    and not self._spec.match_file(rel)
+                    and entry.is_file()
+                ):
+                    accumulator.append(item)
+        except PermissionError:
+            pass
+
     def _recursive_scan(
         self,
         current_dir: Path,
-        extensions: list[str] | None,
+        extensions: Collection[str] | None,
         accumulator: list[Path],
         visited_dirs: set[Path],
+        name_pattern: str | None = None,
     ) -> None:
         """Recurse through directories, skipping ignored items and symlink cycles."""
         try:
@@ -368,9 +460,9 @@ class FilesystemScanner:
                     if real_dir in visited_dirs:
                         continue  # symlink cycle, or already reached via another path
                     visited_dirs.add(real_dir)
-                    self._recursive_scan(item, extensions, accumulator, visited_dirs)
+                    self._recursive_scan(item, extensions, accumulator, visited_dirs, name_pattern)
                 elif item.is_file():
-                    if extensions is None or item.suffix.lower() in extensions:
+                    if self._wanted(item, extensions, name_pattern):
                         accumulator.append(item)
         except PermissionError:
             pass
