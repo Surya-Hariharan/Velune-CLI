@@ -18,6 +18,9 @@ class RepositoryGrapher:
 
         self.root_path = root_path.resolve()
         self.graph = nx.MultiDiGraph()
+        # _to_rel_path resolves absolute paths, which is a system call, and is asked about the
+        # same few files once per symbol. Lives as long as the graph it normalises keys for.
+        self._rel_paths: dict[str, str] = {}
 
     def add_file(self, file_path: str, language: str, size_bytes: int) -> None:
         """Adds a file node to the dependency graph."""
@@ -314,6 +317,12 @@ class RepositoryGrapher:
 
     def _to_rel_path(self, path_str: str) -> str:
         """Helper to ensure paths are represented as uniform, workspace-relative strings."""
+        rel = self._rel_paths.get(path_str)
+        if rel is None:
+            rel = self._rel_paths[path_str] = self._compute_rel_path(path_str)
+        return rel
+
+    def _compute_rel_path(self, path_str: str) -> str:
         if not path_str or not (
             path_str.startswith("/") or path_str.startswith("\\") or ":" in path_str
         ):
