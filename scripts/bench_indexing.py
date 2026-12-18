@@ -178,7 +178,8 @@ def build_stages(root: Path) -> dict[str, Callable[[], object]]:
         "END TO END refresh after one edit": one_edit,
         "(settle)": settle,
         "END TO END idle check, dirty tree": idle_check,
-        "END TO END snapshot for a prompt": lambda: asyncio.run(service.get_snapshot_fresh()),
+        "END TO END snapshot, first prompt": lambda: asyncio.run(service.get_snapshot_fresh()),
+        "END TO END snapshot, next prompts": lambda: asyncio.run(service.get_snapshot_fresh()),
     }
 
 

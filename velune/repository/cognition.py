@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -39,6 +40,12 @@ _VOLATILITY_TTL_SECONDS = 600.0
 _FRESHNESS_STALE_AFTER_SECONDS = 30.0
 
 
+def _file_signature(path: Path) -> tuple[int, int]:
+    """(mtime_ns, size), which changes whenever the file is rewritten."""
+    st = path.stat()
+    return (st.st_mtime_ns, st.st_size)
+
+
 class RepositoryCognitionService:
     """The unified cognitive entrypoint mapping a workspace's AST structure, Git details, and dependencies."""
 
@@ -59,6 +66,11 @@ class RepositoryCognitionService:
         self._pipeline_cache_path = self.root_path / ".velune" / _PIPELINE_CACHE_FILENAME
         self._volatility_cache: tuple[float, dict[str, int]] | None = None  # (cached_at, data)
         self._co_change_cache: tuple[float, list[tuple[str, str, int]]] | None = None
+        # The two cache files as last parsed, each with the signature it was read at, so a
+        # prompt pays for parsing them only after they change. Replaced whole, never edited
+        # in place: worker threads read them without a lock.
+        self._parsed_snapshot: tuple[tuple[int, int], RepositorySnapshot] | None = None
+        self._parsed_pipeline: tuple[tuple[int, int], dict, list[RepositoryEdge]] | None = None
         self.pipeline_cache_hits = 0
         self.pipeline_cache_misses = 0
         self.files_recomputed_last_run = 0
@@ -316,13 +328,33 @@ class RepositoryCognitionService:
     # ------------------------------------------------------------------
 
     def get_snapshot(self) -> RepositorySnapshot | None:
-        """Return the last-computed snapshot from the on-disk cache, or None."""
-        import json
+        """Return the last-computed snapshot from the on-disk cache, or None.
 
+        Each call returns its own snapshot object, so a caller may replace its edges or
+        add to its summary. The files and symbols inside are shared: treat them as read-only.
+        """
         cache_path = self.indexer.cache_path
-        if not cache_path.exists():
+        try:
+            # Taken before reading: a rewrite during the read then only costs a re-read.
+            signature = _file_signature(cache_path)
+        except OSError:
             return None
+        parsed = self._parsed_snapshot
+        if parsed is None or parsed[0] != signature:
+            snapshot = self._read_snapshot(cache_path)
+            if snapshot is None:
+                return None
+            parsed = self._parsed_snapshot = (signature, snapshot)
+        base = parsed[1]
+        return RepositorySnapshot(
+            root_path=base.root_path,
+            files=list(base.files),
+            symbols=list(base.symbols),
+            edges=[],
+            summary=dict(base.summary),
+        )
 
+    def _read_snapshot(self, cache_path: Path) -> RepositorySnapshot | None:
         try:
             with open(cache_path, encoding="utf-8") as f:
                 cache: dict = json.load(f)
@@ -415,7 +447,7 @@ class RepositoryCognitionService:
         from velune.repository.api_mapper import APIConnectionMap
 
         try:
-            snapshot.edges = [RepositoryEdge(**e) for e in cache.get("edges", [])]
+            snapshot.edges = self._edges_of(cache)
         except Exception as exc:
             logger.debug("Pipeline cache had malformed edges (ignored): %s", exc)
 
@@ -440,21 +472,49 @@ class RepositoryCognitionService:
             "cache_hit": True,
         }
 
+    def _edges_of(self, cache: dict) -> list[RepositoryEdge]:
+        parsed = self._parsed_pipeline
+        if parsed is not None and parsed[1] is cache:
+            return list(parsed[2])
+        return [RepositoryEdge(**e) for e in cache.get("edges", [])]
+
     def _load_pipeline_cache(self) -> dict | None:
+        """The persisted pipeline cache, or None. Shared between callers: read-only."""
         try:
             if not self._pipeline_cache_path.exists():
                 return None
+            signature = _file_signature(self._pipeline_cache_path)
+            parsed = self._parsed_pipeline
+            if parsed is not None and parsed[0] == signature:
+                return parsed[1]
             with open(self._pipeline_cache_path, encoding="utf-8") as f:
-                return json.load(f)
+                cache = json.load(f)
+            try:
+                edges = [RepositoryEdge(**e) for e in cache.get("edges", [])]
+            except Exception:
+                return cache  # malformed edges: the merge reports them and carries on
+            self._parsed_pipeline = (signature, cache, edges)
+            return cache
         except Exception as exc:
             logger.debug("Could not load pipeline cache: %s", exc)
             return None
 
     def _save_pipeline_cache(self, cache: dict) -> None:
         try:
-            self._pipeline_cache_path.parent.mkdir(parents=True, exist_ok=True)
-            with open(self._pipeline_cache_path, "w", encoding="utf-8") as f:
-                json.dump(cache, f)
+            from velune.repository.index_state import _replace_with_retry
+
+            path = self._pipeline_cache_path
+            path.parent.mkdir(parents=True, exist_ok=True)
+            # Write-then-rename: a prompt can read this while the engine rewrites it. The name
+            # is per writer, because a cold-start prompt and the engine can both be saving.
+            tmp = path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+            try:
+                with open(tmp, "w", encoding="utf-8") as f:
+                    f.write(json.dumps(cache))
+                _replace_with_retry(tmp, path)
+            except BaseException:
+                tmp.unlink(missing_ok=True)
+                raise
         except Exception as exc:
             logger.debug("Could not persist pipeline cache: %s", exc)
 
@@ -735,13 +795,14 @@ class RepositoryCognitionService:
         from velune.repository.scanner import FilesystemScanner
 
         try:
-            scanner = FilesystemScanner(self.root_path)
-            infra_files = scanner.scan([".yml", ".yaml", ".tf", ".tfvars"])
-            dockerfiles = [
-                p
-                for p in self.root_path.rglob("Dockerfile*")
-                if p.is_file() and not scanner.is_ignored(p)
-            ]
+            # One walk that prunes ignored directories: an rglob for Dockerfiles would
+            # also crawl .venv and node_modules only to discard what it finds there.
+            infra_exts = {".yml", ".yaml", ".tf", ".tfvars"}
+            found = FilesystemScanner(self.root_path).scan(
+                list(infra_exts), name_pattern="Dockerfile*"
+            )
+            infra_files = [p for p in found if p.suffix.lower() in infra_exts]
+            dockerfiles = [p for p in found if p.suffix.lower() not in infra_exts]
             extra_paths = [
                 str(p.relative_to(self.root_path)).replace("\\", "/")
                 for p in (*infra_files, *dockerfiles)
@@ -924,7 +985,7 @@ class RepositoryCognitionService:
             tmp_path = retrieval_path.with_suffix(".json.tmp")
             try:
                 with open(tmp_path, "w", encoding="utf-8") as fh:
-                    json.dump(docs, fh)
+                    fh.write(json.dumps(docs))
                 os.replace(tmp_path, retrieval_path)
             except BaseException:
                 tmp_path.unlink(missing_ok=True)  # keep the last valid file, drop the partial

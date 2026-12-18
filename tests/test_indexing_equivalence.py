@@ -1,0 +1,203 @@
+"""The fast paths of repository indexing must give exactly what the plain ones give.
+
+Each optimised step is compared with a straightforward implementation of the same rule, on input
+chosen to hit the places where a shortcut could diverge.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+from velune.repository.cognition import RepositoryCognitionService
+from velune.repository.grapher import RepositoryGrapher
+from velune.repository.incremental_indexer import IndexDelta
+from velune.repository.parser import RepositorySnapshotParser
+from velune.repository.scanner import CODE_EXTENSIONS, FilesystemScanner
+
+
+def _write(root: Path, rel: str, text: str = "x = 1\n") -> Path:
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def _link_dir(link: Path, target: Path) -> None:
+    """A directory link that needs no privileges: a junction on Windows, else a symlink."""
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
+# ── file scan ────────────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def tree(tmp_path: Path) -> Path:
+    root = tmp_path / "repo"
+    for rel in (
+        "b.py",
+        "A.py",
+        "a-b/z.py",
+        "a/z.py",
+        "a.b/z.py",
+        "pkg/UPPER.PY",
+        "pkg/notes.txt",
+        "pkg/.hidden.py",
+        "pkg/generated/out.py",
+        "pkg/generated/keep.py",
+        "node_modules/lib/index.js",
+        "src/vendor/x.py",
+        "src/app.min.js",
+        "Ünïcode/naïve.py",
+        "deploy/Dockerfile",
+        "deploy/Dockerfile.dev",
+        "deploy/stack.yml",
+        ".venv/Dockerfile",
+    ):
+        _write(root, rel)
+    _write(root, ".gitignore", "pkg/generated/*\n!pkg/generated/keep.py\n")
+    return root
+
+
+def _plain_scan(root: Path) -> list[Path]:
+    scanner = FilesystemScanner(root)
+    found: list[Path] = []
+    scanner._recursive_scan(scanner.root_path, CODE_EXTENSIONS, found, {scanner.root_path})
+    return found
+
+
+def test_index_scan_matches_the_plain_walk(tree: Path) -> None:
+    found = FilesystemScanner(tree).scan_code_files()
+    assert found == _plain_scan(tree)
+    names = {p.relative_to(tree.resolve()).as_posix() for p in found}
+    assert {"A.py", "pkg/UPPER.PY", "pkg/generated/keep.py"} <= names
+    assert not names & {"pkg/generated/out.py", "node_modules/lib/index.js", "src/vendor/x.py"}
+
+
+def test_index_scan_matches_the_plain_walk_through_links(tree: Path, tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    _write(outside, "secret.py")
+    _link_dir(tree / "a_link", tree / "pkg")  # sorts before its target
+    _link_dir(tree / "z_link", tree / "a")  # sorts after it
+    _link_dir(tree / "pkg" / "loop", tree)
+    _link_dir(tree / "escape", outside)
+    _link_dir(tree / "to_ignored", tree / "node_modules")
+
+    found = FilesystemScanner(tree).scan_code_files()
+
+    assert found == _plain_scan(tree)
+    assert not any("secret" in p.name or p.name == "index.js" for p in found)
+    real = [p.resolve() for p in found]
+    assert len(real) == len(set(real))
+
+
+def test_index_scan_never_opens_an_ignored_directory(tree: Path, monkeypatch) -> None:
+    opened: list[str] = []
+    real_scandir = os.scandir
+
+    def scandir(path):
+        opened.append(Path(path).name)
+        return real_scandir(path)
+
+    monkeypatch.setattr("velune.repository.scanner.os.scandir", scandir)
+    FilesystemScanner(tree).scan_code_files()
+
+    assert "pkg" in opened
+    assert not {"node_modules", ".venv", "vendor"} & set(opened)
+
+
+def test_layer_paths_add_infra_files_but_not_ignored_ones(tree: Path) -> None:
+    paths = RepositoryCognitionService(tree)._paths_for_layer_classification(["b.py"])
+    assert paths == ["b.py", "deploy/stack.yml", "deploy/Dockerfile", "deploy/Dockerfile.dev"]
+
+
+# ── import graph ─────────────────────────────────────────────────────────────
+
+
+def test_graph_normalises_every_spelling_of_a_path_to_one_node(tmp_path: Path) -> None:
+    path = _write(tmp_path, "pkg/mod.py", "import pkg.other\n\n\ndef run():\n    pass\n")
+    _write(tmp_path, "pkg/other.py")
+    symbols, _ = RepositorySnapshotParser().parse(path, path.read_text(encoding="utf-8"))
+
+    grapher = RepositoryGrapher(tmp_path)
+    for rel in ("pkg/mod.py", "pkg/other.py"):
+        grapher.add_file(rel, "python", 1)
+    for _ in range(2):  # the second pass is answered from the memo
+        for symbol in symbols:
+            grapher.add_symbol(symbol)  # symbols carry absolute paths
+    grapher.resolve_import_dependencies(["pkg/mod.py", "pkg/other.py"], symbols)
+
+    files = {n for n, d in grapher.graph.nodes(data=True) if d.get("type") == "file"}
+    assert files == {"pkg/mod.py", "pkg/other.py"}
+    assert grapher.get_dependencies(str(path)) == ["pkg/other.py"]
+
+
+# ── cached snapshots ─────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def service(tmp_path: Path) -> RepositoryCognitionService:
+    _write(tmp_path, "one.py", "import two\n\n\ndef first():\n    pass\n")
+    _write(tmp_path, "two.py", "def second():\n    pass\n")
+    svc = RepositoryCognitionService(tmp_path)
+    svc._seed_pipeline_cache_from_snapshot(svc.index(force=True))
+    return svc
+
+
+def test_a_caller_cannot_change_the_next_callers_snapshot(service) -> None:
+    first = asyncio.run(service.get_snapshot_fresh())
+    edges = len(first.edges)
+    assert edges and first.files
+    first.edges.clear()
+    first.files.clear()
+    first.symbols.clear()
+    first.summary.clear()
+
+    second = asyncio.run(service.get_snapshot_fresh())
+
+    assert len(second.edges) == edges
+    assert [f.path for f in second.files] == ["one.py", "two.py"]
+    assert second.summary["total_files"] == 2
+    assert service.get_snapshot().edges == []
+
+
+def test_an_unchanged_cache_is_parsed_once(service, monkeypatch) -> None:
+    asyncio.run(service.get_snapshot_fresh())
+    monkeypatch.setattr(json, "load", lambda *_: pytest.fail("parsed an unchanged cache again"))
+    assert len(asyncio.run(service.get_snapshot_fresh()).files) == 2
+
+
+def test_a_snapshot_after_an_edit_shows_the_edit(service) -> None:
+    asyncio.run(service.get_snapshot_fresh())
+    _write(service.root_path, "two.py", "def second():\n    pass\n\n\ndef third():\n    pass\n")
+    service._refresh_pipeline_cache_sync(IndexDelta(to_update=["two.py"]))
+
+    snapshot = asyncio.run(service.get_snapshot_fresh())
+
+    assert "third" in {s.name for s in snapshot.symbols}
+    third = next(s for s in snapshot.symbols if s.name == "third")
+    assert any(e.target == third.symbol_id for e in snapshot.edges)
+
+
+def test_a_failed_pipeline_save_keeps_the_last_good_file(service, monkeypatch) -> None:
+    path = service._pipeline_cache_path
+    before = path.read_bytes()
+
+    def refuse(*_args, **_kwargs):
+        raise PermissionError("held open")
+
+    monkeypatch.setattr("velune.repository.index_state._replace_with_retry", refuse)
+    service._save_pipeline_cache({"edges": []})
+
+    assert path.read_bytes() == before
+    assert not list(path.parent.glob("*.tmp"))

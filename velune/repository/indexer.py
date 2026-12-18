@@ -270,8 +270,9 @@ class RepositoryIndexer:
             # half-written cache and mistakes it for "no index".
             tmp_path = self.cache_path.with_suffix(".json.tmp")
             try:
+                # dumps, not dump: only dumps uses the C encoder, and nobody reads this by eye.
                 with open(tmp_path, "w", encoding="utf-8") as f:
-                    json.dump(new_cache, f, indent=2)
+                    f.write(json.dumps(new_cache))
                 os.replace(tmp_path, self.cache_path)
             except BaseException:
                 tmp_path.unlink(missing_ok=True)  # keep the last valid cache, drop the partial
