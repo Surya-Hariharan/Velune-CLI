@@ -8,6 +8,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Changed
+
+- **Indexing a repository is about four times faster**, with the same results. On Velune's own code (874
+  files), a first index went from 27 to 6 seconds, the background refresh after an edit from 2.5 to 0.7
+  seconds, and reading the repository summary for a prompt from about 260 to 15 milliseconds when nothing has
+  changed. The prompt-injection scan of indexed files makes exactly the same decisions as before.
+
 ### Removed
 
 - Code that nothing ran: unused type modules (`core/types/agent`, `task`, `memory`), the old orchestration

@@ -190,6 +190,12 @@ imported (providers use plain `httpx`), and they only added install surface. `ve
 Dependencies* check reads the installed package metadata (evaluated with `packaging`, which is a core
 dependency for that reason), so it always matches `pyproject.toml`.
 
+**Measuring indexing speed.** `python scripts/bench_indexing.py` times each indexing stage and the paths that
+repeat (a refresh after an edit, an idle check, a prompt). Add `--root .` to use a copy of a real repository
+and `--json FILE` to save the numbers. Run it before and after a change to `velune/repository/` or the firewall.
+It is not a CI gate, because shared runners are too variable. Speed-ups there must not change results:
+`tests/test_indexing_equivalence.py` and `tests/test_firewall_equivalence.py` compare them with the plain versions.
+
 **`velune doctor` contract.**
 - A bare `velune doctor` runs the diagnostics; `doctor check` is the same thing.
 - It shows an environment summary (version, interpreter, OS/arch, install, config and data locations).
