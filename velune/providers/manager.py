@@ -68,12 +68,6 @@ class ProviderManager:
 
             return ProviderHealth.OFFLINE
 
-    async def get_health(self, provider_id: str) -> ProviderHealth:
-        """Get the current health of a provider, initializing if necessary."""
-        if provider_id not in self._health_states:
-            return await self.initialize_provider(provider_id)
-        return self._health_states[provider_id]
-
     async def check_all_health(self) -> dict[str, ProviderHealth]:
         """Concurrently check the health of all registered and available providers."""
         available = self.registry.list_available_providers()

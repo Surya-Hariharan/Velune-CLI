@@ -340,10 +340,6 @@ class PluginManager:
             skills.extend(plugin.skills)
         return skills
 
-    def matching_skills(self, user_text: str) -> list[str]:
-        """Return context blocks for skills that match *user_text*."""
-        return [s.context_block for s in self.all_skills() if s.matches(user_text)]
-
     # ------------------------------------------------------------------
     # Hook wiring
     # ------------------------------------------------------------------

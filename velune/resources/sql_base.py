@@ -369,11 +369,6 @@ class SQLConnector(NamedConnections, ResourceConnector):
             )
         return None
 
-    @staticmethod
-    def _sanitize(text: str) -> str:
-        """Strip any ``password=...`` fragment a driver may echo in an error."""
-        return _PASSWORD_IN_TEXT.sub(r"\1=***", text)
-
     # ── Lifecycle ────────────────────────────────────────────────────────────
 
     def _session(self, profile: Profile) -> _Session:

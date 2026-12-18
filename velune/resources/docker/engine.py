@@ -108,7 +108,6 @@ def classify_endpoint(
     source: str,
     *,
     tls: TlsOptions | None,
-    tls_verify_env: bool = False,
 ) -> Endpoint:
     """Validate *base_url* and return an :class:`Endpoint`, or raise :class:`EngineError`."""
     text = (base_url or "").strip()
@@ -162,8 +161,7 @@ def candidate_endpoints(
 
     def explicit(url: str, source: str) -> list[Endpoint | EngineError]:
         try:
-            verify_env = bool(environ.get("DOCKER_TLS_VERIFY"))
-            return [classify_endpoint(url, source, tls=tls, tls_verify_env=verify_env)]
+            return [classify_endpoint(url, source, tls=tls)]
         except EngineError as exc:
             return [exc]
 

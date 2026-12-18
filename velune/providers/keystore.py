@@ -299,11 +299,10 @@ class CredentialManager:
             "It cannot recover keys that were encrypted with a key you no longer have."
         )
 
-    def _load_disk(self, retry: bool = True) -> dict[str, dict[str, Any]]:
+    def _load_disk(self) -> dict[str, dict[str, Any]]:
         """Load the store for reading. Unreadable → ``{}`` plus :attr:`load_error`.
 
-        ``retry`` is accepted for backward compatibility; the backup fallback
-        is now always attempted (read-only) by :meth:`_read_store`.
+        The backup fallback is always attempted (read-only) by :meth:`_read_store`.
         """
         try:
             data, _source = self._read_store()
