@@ -91,17 +91,6 @@ class ContextBudget:
         """Total tokens available for context (minus output and system)."""
         return self.total_tokens - self.system_allocation - self.output_reservation
 
-    @property
-    def unallocated_tokens(self) -> int:
-        """Tokens not explicitly allocated to retrieval or working memory."""
-        allocated = (
-            self.retrieval_allocation
-            + self.working_memory_allocation
-            + self.system_allocation
-            + self.output_reservation
-        )
-        return self.total_tokens - allocated
-
     def __str__(self) -> str:
         """Human-readable budget summary."""
         return (

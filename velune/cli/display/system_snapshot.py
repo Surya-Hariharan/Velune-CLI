@@ -63,10 +63,6 @@ class SystemSnapshot:
     integrations: IntegrationsLine
     health: list[tuple[str, str]] = field(default_factory=list)  # (state, message)
 
-    @property
-    def memory_total_rows(self) -> int:
-        return sum(t.rows for t in self.memory_tables)
-
 
 @dataclass
 class LiveSessionState:

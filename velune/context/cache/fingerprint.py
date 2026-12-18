@@ -20,12 +20,3 @@ class ContextFingerprinter:
         return hashlib.sha256(content.encode("utf-8", errors="replace")).hexdigest()[
             : cls._HEX_LENGTH
         ]
-
-    @classmethod
-    def fingerprint_segments(cls, segments: dict[str, str]) -> dict[str, str]:
-        """Fingerprint a named map of segments.
-
-        Returns {segment_name: hex_fingerprint}.
-        Useful for debug output — shows all segment fingerprints at once.
-        """
-        return {name: cls.fingerprint(content) for name, content in segments.items()}

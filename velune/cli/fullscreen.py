@@ -1121,14 +1121,12 @@ class FullscreenREPLUI:
         text: str = "",
         *,
         cycle: bool = True,
-        show_label: bool = True,
     ) -> None:
         """Open an assistant block: an animated thinking spinner, no header.
 
         ``text`` seeds the spinner verb (empty -> the shuffled verb pool);
         ``cycle=False`` pins the verb (only the spinner glyph animates) -- used
-        for the between-tool-batches "Continuing..." state. ``show_label`` is
-        kept for caller compatibility; responses no longer carry a name header.
+        for the between-tool-batches "Continuing..." state.
         """
         self._history_started = True
         self._append_gap()

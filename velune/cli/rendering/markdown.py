@@ -411,7 +411,3 @@ class StreamStats:
         if elapsed <= 0:
             return 0.0
         return (self._chars / 4) / elapsed
-
-    @property
-    def approx_tokens(self) -> int:
-        return self._chars // 4

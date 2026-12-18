@@ -37,11 +37,6 @@ class CacheMetrics:
         return self.hits / total if total else 0.0
 
     @property
-    def estimated_token_savings(self) -> int:
-        """Tokens saved by cache reads (i.e., tokens not re-processed as full input)."""
-        return self.cache_read_tokens
-
-    @property
     def estimated_cost_savings_usd(self) -> float:
         """Estimated USD saved by cache reads vs billing them at full input price.
 

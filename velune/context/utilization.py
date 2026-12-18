@@ -26,8 +26,3 @@ class ContextUtilizationTracker:
         if self.max_tokens <= 0:
             return 0.0
         return min((self.used_tokens / self.max_tokens) * 100.0, 100.0)
-
-    @property
-    def formatted_badge(self) -> str:
-        """Returns a string in the format [ctx:NN%]."""
-        return f"[ctx:{self.percentage:.0f}%]"

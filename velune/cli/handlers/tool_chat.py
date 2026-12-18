@@ -939,9 +939,7 @@ class _ToolActivityUI:
                 if first:
                     self._fullscreen_ui.begin_assistant()
                 else:
-                    self._fullscreen_ui.begin_assistant(
-                        "Continuing…", cycle=False, show_label=False
-                    )
+                    self._fullscreen_ui.begin_assistant("Continuing…", cycle=False)
             else:
                 label = "Thinking…" if first else "Continuing…"
                 self._start_status(f"[dim]{label}[/dim]")
