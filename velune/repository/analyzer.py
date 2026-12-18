@@ -12,6 +12,7 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from velune.core.ignorecase import fold
 from velune.repository.schemas import RepositorySymbolKind
 
 if TYPE_CHECKING:
@@ -217,6 +218,60 @@ _VELUNE_HIERARCHY: dict[str, int] = {
 _API_DECORATOR_PATTERN = re.compile(r"\.(get|post|put|delete|patch|route)$", re.IGNORECASE)
 _ORM_BASE_PATTERN = re.compile(r"(model|base)$", re.IGNORECASE)
 _DI_PARAM_SUFFIX_PATTERN = re.compile(r"(Service|Repository|Client|Manager|Gateway)$")
+
+
+# Framework signatures: (literal, pattern, label). The literal is lower-case text the pattern
+# cannot match without. Most files contain none of them, and then no pattern has to run.
+_FRAMEWORK_SIGNATURES: tuple[tuple[str, str, str], ...] = (
+    # Python backends
+    ("fastapi", r"(?:import|from)\s+fastapi", "FastAPI"),
+    ("flask", r"(?:import|from)\s+flask", "Flask"),
+    ("django", r"(?:import|from)\s+django", "Django"),
+    ("starlette", r"(?:import|from)\s+starlette", "Starlette"),
+    ("aiohttp", r"(?:import|from)\s+aiohttp", "aiohttp"),
+    ("tornado", r"(?:import|from)\s+tornado", "Tornado"),
+    ("litestar", r"(?:import|from)\s+litestar", "Litestar"),
+    # JS frameworks
+    ("next", r'(?:import|require).*?[\'"]next[\'"]', "Next.js"),
+    ("react", r'(?:import|require).*?[\'"]react[\'"]', "React"),
+    ("vue", r'(?:import|require).*?[\'"]vue[\'"]', "Vue"),
+    ("svelte", r'(?:import|require).*?[\'"]svelte[\'"]', "Svelte"),
+    ("@angular/core", r'(?:import|require).*?[\'"]@angular/core[\'"]', "Angular"),
+    ("express", r'(?:import|require).*?[\'"]express[\'"]', "Express"),
+    ("koa", r'(?:import|require).*?[\'"]koa[\'"]', "Koa"),
+    ("hono", r'(?:import|require).*?[\'"]hono[\'"]', "Hono"),
+    ("fastify", r'(?:import|require).*?[\'"]fastify[\'"]', "Fastify"),
+    # ORMs / DB
+    ("sqlalchemy", r"(?:import|from)\s+sqlalchemy", "SQLAlchemy"),
+    ("tortoise", r"(?:import|from)\s+tortoise", "Tortoise ORM"),
+    ("prisma", r'(?:import|require).*?[\'"]prisma[\'"]|from\s+[\'"]@prisma/client[\'"]', "Prisma"),
+    ("mongoose", r'(?:import|require).*?[\'"]mongoose[\'"]', "Mongoose"),
+    ("sequelize", r'(?:import|require).*?[\'"]sequelize[\'"]', "Sequelize"),
+    ("drizzle-orm", r'(?:import|require).*?[\'"]drizzle-orm[\'"]', "Drizzle ORM"),
+    ("typeorm", r'(?:import|require).*?[\'"]typeorm[\'"]', "TypeORM"),
+    ("tortoise", r"(?:import|from)\s+tortoise", "Tortoise ORM"),
+    # State management
+    ("zustand", r'(?:import|require).*?[\'"]zustand[\'"]', "Zustand"),
+    ("redux", r'(?:import|require).*?[\'"]redux[\'"]', "Redux"),
+    ("jotai", r'(?:import|require).*?[\'"]jotai[\'"]', "Jotai"),
+    ("recoil", r'(?:import|require).*?[\'"]recoil[\'"]', "Recoil"),
+    (
+        "react-query",
+        r'(?:import|require).*?[\'"]@tanstack/react-query[\'"]|[\'"]react-query[\'"]',
+        "TanStack Query",
+    ),
+    # Infrastructure
+    ("celery", r"(?:import|from)\s+celery", "Celery"),
+    ("redis", r"(?:import|from)\s+redis", "Redis"),
+    ("ioredis", r'(?:import|require).*?[\'"]ioredis[\'"]', "Redis"),
+    # Velune-specific (when running on this repo)
+    ("typer", r"import typer|from typer", "Typer (CLI)"),
+    ("qdrant_client", r"import qdrant_client|from qdrant_client", "Qdrant (Vector DB)"),
+    ("sqlite3", r"import sqlite3|from sqlite3", "SQLite"),
+    ("tree_sitter", r"import tree_sitter|from tree_sitter", "Tree-sitter (AST)"),
+    ("networkx", r"import networkx|from networkx", "NetworkX (Graph)"),
+    ("psutil", r"import psutil|from psutil", "psutil"),
+)
 
 
 class CodebaseAnalyzer:
@@ -446,58 +501,11 @@ class CodebaseAnalyzer:
         """Detects specific framework libraries and dependencies active in the codebase."""
         footprints: set[str] = set()
 
-        patterns: list[tuple[str, str]] = [
-            # Python backends
-            (r"(?:import|from)\s+fastapi", "FastAPI"),
-            (r"(?:import|from)\s+flask", "Flask"),
-            (r"(?:import|from)\s+django", "Django"),
-            (r"(?:import|from)\s+starlette", "Starlette"),
-            (r"(?:import|from)\s+aiohttp", "aiohttp"),
-            (r"(?:import|from)\s+tornado", "Tornado"),
-            (r"(?:import|from)\s+litestar", "Litestar"),
-            # JS frameworks
-            (r'(?:import|require).*?[\'"]next[\'"]', "Next.js"),
-            (r'(?:import|require).*?[\'"]react[\'"]', "React"),
-            (r'(?:import|require).*?[\'"]vue[\'"]', "Vue"),
-            (r'(?:import|require).*?[\'"]svelte[\'"]', "Svelte"),
-            (r'(?:import|require).*?[\'"]@angular/core[\'"]', "Angular"),
-            (r'(?:import|require).*?[\'"]express[\'"]', "Express"),
-            (r'(?:import|require).*?[\'"]koa[\'"]', "Koa"),
-            (r'(?:import|require).*?[\'"]hono[\'"]', "Hono"),
-            (r'(?:import|require).*?[\'"]fastify[\'"]', "Fastify"),
-            # ORMs / DB
-            (r"(?:import|from)\s+sqlalchemy", "SQLAlchemy"),
-            (r"(?:import|from)\s+tortoise", "Tortoise ORM"),
-            (r'(?:import|require).*?[\'"]prisma[\'"]|from\s+[\'"]@prisma/client[\'"]', "Prisma"),
-            (r'(?:import|require).*?[\'"]mongoose[\'"]', "Mongoose"),
-            (r'(?:import|require).*?[\'"]sequelize[\'"]', "Sequelize"),
-            (r'(?:import|require).*?[\'"]drizzle-orm[\'"]', "Drizzle ORM"),
-            (r'(?:import|require).*?[\'"]typeorm[\'"]', "TypeORM"),
-            (r"(?:import|from)\s+tortoise", "Tortoise ORM"),
-            # State management
-            (r'(?:import|require).*?[\'"]zustand[\'"]', "Zustand"),
-            (r'(?:import|require).*?[\'"]redux[\'"]', "Redux"),
-            (r'(?:import|require).*?[\'"]jotai[\'"]', "Jotai"),
-            (r'(?:import|require).*?[\'"]recoil[\'"]', "Recoil"),
-            (
-                r'(?:import|require).*?[\'"]@tanstack/react-query[\'"]|[\'"]react-query[\'"]',
-                "TanStack Query",
-            ),
-            # Infrastructure
-            (r"(?:import|from)\s+celery", "Celery"),
-            (r"(?:import|from)\s+redis", "Redis"),
-            (r'(?:import|require).*?[\'"]ioredis[\'"]', "Redis"),
-            # Velune-specific (when running on this repo)
-            (r"import typer|from typer", "Typer (CLI)"),
-            (r"import qdrant_client|from qdrant_client", "Qdrant (Vector DB)"),
-            (r"import sqlite3|from sqlite3", "SQLite"),
-            (r"import tree_sitter|from tree_sitter", "Tree-sitter (AST)"),
-            (r"import networkx|from networkx", "NetworkX (Graph)"),
-            (r"import psutil|from psutil", "psutil"),
-        ]
-
         for code in code_files.values():
-            for pattern, label in patterns:
+            folded = fold(code)
+            for literal, pattern, label in _FRAMEWORK_SIGNATURES:
+                if label in footprints or literal not in folded:
+                    continue
                 if re.search(pattern, code, re.IGNORECASE | re.MULTILINE):
                     footprints.add(label)
 

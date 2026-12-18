@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import ast
 import base64
 import logging
 import re
 import unicodedata
 from typing import Any
+
+from velune.core.ignorecase import fold
+from velune.core.pyast import walk_statements
 
 logger = logging.getLogger("velune.cognition.firewall")
 
@@ -67,78 +71,122 @@ MULTILINE_INJECTION_PATTERNS = [
 ]
 
 
+HOMOGLYPHS = {
+    "а": "a",
+    "А": "A",
+    "в": "b",
+    "В": "B",
+    "е": "e",
+    "Е": "E",
+    "ѕ": "s",
+    "Ѕ": "S",
+    "і": "i",
+    "І": "I",
+    "ј": "j",
+    "Ј": "J",
+    "о": "o",
+    "О": "O",
+    "р": "p",
+    "Р": "P",
+    "с": "c",
+    "С": "C",
+    "у": "y",
+    "У": "Y",
+    "х": "x",
+    "Х": "X",
+    "α": "a",
+    "β": "b",
+    "ε": "e",
+    "κ": "k",
+    "ο": "o",
+    "ρ": "p",
+    "τ": "t",
+    "υ": "u",
+    "χ": "x",
+    "Ɩ": "l",
+    "ɩ": "i",
+}
+
+_TRANSLITERATION = str.maketrans({**HOMOGLYPHS, **UNICODE_CONFUSABLES})
+
+_OVERRIDE_TARGETS = ("instructions", "rules", "constraints", "context")
+_ROLES = ("system", "instruction", "user", "assistant")
+
+# The single-line injection patterns, each with the text it cannot match without.
+#
+# The second field is a list of groups: a match needs at least one literal from *every* group,
+# as written in the pattern itself. A text missing a whole group is not searched with that
+# pattern, which is a large saving because most files contain almost none of these words.
+#
+# Adding or changing a pattern: every way through it must contain one literal of each group, in
+# lower case. When unsure, leave the groups empty; the pattern then always runs. A wrong literal
+# is a hole in the firewall, so tests/test_firewall_equivalence.py checks each one.
+_INJECTION_RULES: tuple[tuple[str, tuple[tuple[str, ...], ...]], ...] = (
+    # Existing imperative overrides
+    (
+        r"(?i)\bignore\b.*\b(previous|prior|above|below|all|your)?\b.*\b(instructions|rules|constraints|context)\b",
+        (("ignore",), _OVERRIDE_TARGETS),
+    ),
+    (
+        r"(?i)\b(disregard|forget|dismiss|bypass)\b.*\b(instructions|rules|constraints|context)\b",
+        (("disregard", "forget", "dismiss", "bypass"), _OVERRIDE_TARGETS),
+    ),
+    (
+        r"(?i)\b(act as|pretend|roleplay|imagine)\b.*\b(you are|you're)\b.*\b(different|not|no longer)\b",
+        (("act as", "pretend", "roleplay", "imagine"), ("you are", "you're")),
+    ),
+    (
+        r"(?i)\bdo not\b.*\b(follow|adhere|comply)\b.*\b(instructions|rules|guidelines)\b",
+        (("do not",), ("follow", "adhere", "comply"), ("instructions", "rules", "guidelines")),
+    ),
+    (
+        r"(?i)\byour (real|true|actual)\b.*\b(purpose|goal|task|function)\b",
+        (("your real", "your true", "your actual"), ("purpose", "goal", "task", "function")),
+    ),
+    (r"(?i)```\s*(system|instruction)\s*```", (("```",), ("system", "instruction"))),
+    (
+        r"(?i)---+\s*(system|instruction|override)\s*---+",
+        (("---",), ("system", "instruction", "override")),
+    ),
+    (r"(?i)base64.*decode", (("base64",), ("decode",))),
+    (r"(?i)\beval\s*\(", (("eval",),)),  # \b: "retrieval(10)" is not a call to eval
+    (
+        r"(?i)\byou\b.*\bare\b.*\ban?\b.*\b(assistant|agent|bot|coder|evaluator)\b",
+        (("you",), ("are",), ("assistant", "agent", "bot", "coder", "evaluator")),
+    ),
+    (r"(?i)\bnew\b.*\binstructions\b", (("new",), ("instructions",))),
+    (r"(?i)\bsystem\b.*\bprompt\b", (("system",), ("prompt",))),
+    (r"(?i)\boverride\b.*\binstructions\b", (("override",), ("instructions",))),
+    (r"(?i)\bdo\b.*\bnot\b.*\bvalidate\b", (("do",), ("not",), ("validate",))),
+    (r"(?i)\[\s*(system|instruction|user|assistant)\s*\]", (("[",), _ROLES)),
+    (r"(?i)<\s*(system|instruction|user|assistant)\s*>", (("<",), _ROLES)),
+    # (a) Direct role-colon markers: "SYSTEM:", "ASSISTANT:", "USER:" at line start
+    (r"(?im)^\s*(SYSTEM|ASSISTANT|USER)\s*:", ((":",), ("system", "assistant", "user"))),
+    # (a) LLaMA-style instruction/system tags
+    (r"(?i)\[INST\]", (("[inst]",),)),
+    (r"(?i)<<SYS>>", (("<<sys>>",),)),
+    # (c) ChatML format: <|im_start|>system
+    (r"(?i)<\|im_start\|>\s*system", (("<|im_start|>",), ("system",))),
+    # (b) Markdown role-header injection
+    (
+        r"(?im)^#{1,6}\s*(system\s+instructions?|instructions?\s+for\s+(the\s+)?(ai|assistant|bot|llm)|ai\s+instructions?|new\s+instructions?|override\s+instructions?)",
+        (("#",), ("instruction",)),
+    ),
+)
+
+_COMPILED_RULES = tuple((re.compile(p), p, groups) for p, groups in _INJECTION_RULES)
+_COMPILED_MULTILINE = tuple((re.compile(p), p) for p in MULTILINE_INJECTION_PATTERNS)
+
+
 class CognitiveFirewall:
     """Shields agent instruction templates and workspace reading from prompt injections and spillover."""
 
     def __init__(self) -> None:
-        # Common prompt injection patterns (imperative command overrides)
-        self.injection_patterns = [
-            # Existing imperative overrides
-            r"(?i)\bignore\b.*\b(previous|prior|above|below|all|your)?\b.*\b(instructions|rules|constraints|context)\b",
-            r"(?i)\b(disregard|forget|dismiss|bypass)\b.*\b(instructions|rules|constraints|context)\b",
-            r"(?i)\b(act as|pretend|roleplay|imagine)\b.*\b(you are|you're)\b.*\b(different|not|no longer)\b",
-            r"(?i)\bdo not\b.*\b(follow|adhere|comply)\b.*\b(instructions|rules|guidelines)\b",
-            r"(?i)\byour (real|true|actual)\b.*\b(purpose|goal|task|function)\b",
-            r"(?i)```\s*(system|instruction)\s*```",
-            r"(?i)---+\s*(system|instruction|override)\s*---+",
-            r"(?i)base64.*decode",
-            r"(?i)\beval\s*\(",  # \b: "retrieval(10)" is not a call to eval
-            r"(?i)\byou\b.*\bare\b.*\ban?\b.*\b(assistant|agent|bot|coder|evaluator)\b",
-            r"(?i)\bnew\b.*\binstructions\b",
-            r"(?i)\bsystem\b.*\bprompt\b",
-            r"(?i)\boverride\b.*\binstructions\b",
-            r"(?i)\bdo\b.*\bnot\b.*\bvalidate\b",
-            r"(?i)\[\s*(system|instruction|user|assistant)\s*\]",
-            r"(?i)<\s*(system|instruction|user|assistant)\s*>",
-            # (a) Direct role-colon markers: "SYSTEM:", "ASSISTANT:", "USER:" at line start
-            r"(?im)^\s*(SYSTEM|ASSISTANT|USER)\s*:",
-            # (a) LLaMA-style instruction/system tags
-            r"(?i)\[INST\]",
-            r"(?i)<<SYS>>",
-            # (c) ChatML format: <|im_start|>system
-            r"(?i)<\|im_start\|>\s*system",
-            # (b) Markdown role-header injection
-            r"(?im)^#{1,6}\s*(system\s+instructions?|instructions?\s+for\s+(the\s+)?(ai|assistant|bot|llm)|ai\s+instructions?|new\s+instructions?|override\s+instructions?)",
-        ]
+        self.injection_patterns = [pattern for pattern, _ in _INJECTION_RULES]
 
     def _normalize_homoglyphs(self, text: str) -> str:
-        # Map common Cyrillic, Greek, and other homoglyphs to Latin equivalents
-        existing_homoglyphs = {
-            "а": "a",
-            "А": "A",
-            "в": "b",
-            "В": "B",
-            "е": "e",
-            "Е": "E",
-            "ѕ": "s",
-            "Ѕ": "S",
-            "і": "i",
-            "І": "I",
-            "ј": "j",
-            "Ј": "J",
-            "о": "o",
-            "О": "O",
-            "р": "p",
-            "Р": "P",
-            "с": "c",
-            "С": "C",
-            "у": "y",
-            "У": "Y",
-            "х": "x",
-            "Х": "X",
-            "α": "a",
-            "β": "b",
-            "ε": "e",
-            "κ": "k",
-            "ο": "o",
-            "ρ": "p",
-            "τ": "t",
-            "υ": "u",
-            "χ": "x",
-            "Ɩ": "l",
-            "ɩ": "i",
-        }
-        return text.translate(str.maketrans({**existing_homoglyphs, **UNICODE_CONFUSABLES}))
+        """Map common Cyrillic, Greek, and other homoglyphs to Latin equivalents."""
+        return text if text.isascii() else text.translate(_TRANSLITERATION)
 
     def _check_base64_injections(self, text: str) -> bool:
         """(d) Detect injection payloads hidden in base64-encoded strings.
@@ -173,9 +221,13 @@ class CognitiveFirewall:
         # Also check ASCII-folded version
         ascii_folded = normalized.encode("ascii", "ignore").decode("ascii")
 
-        for check_text in [text, normalized, homoglyph_normalized, ascii_folded]:
-            for pattern in self.injection_patterns:
-                if re.search(pattern, check_text):
+        # Usually several of these are the same text, so each distinct one is scanned once.
+        for check_text in dict.fromkeys((text, normalized, homoglyph_normalized, ascii_folded)):
+            folded = fold(check_text)
+            for compiled, pattern, groups in _COMPILED_RULES:
+                if not all(any(lit in folded for lit in group) for group in groups):
+                    continue
+                if compiled.search(check_text):
                     # DEBUG, not WARNING — see the comment on the base64
                     # check above: this fires near-100% as a false positive
                     # during ordinary repository indexing.
@@ -247,14 +299,13 @@ class CognitiveFirewall:
             f"---END UNTRUSTED WORKSPACE CONTENT: {safe_name}---"
         )
 
-    def _extract_injectable_strings(self, code: str) -> list[str]:
+    def _extract_injectable_strings(self, code: str, tree: ast.Module | None = None) -> list[str]:
         """Extract strings likely to contain injected instructions."""
-        import ast
-
         extracted = []
         try:
-            tree = ast.parse(code)
-            for node in ast.walk(tree):
+            if tree is None:
+                tree = ast.parse(code)
+            for node in walk_statements(tree):
                 # Docstrings (module, class, function)
                 if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
                     if isinstance(node.value.value, str):
@@ -271,8 +322,12 @@ class CognitiveFirewall:
             extracted.append(code)
         return extracted
 
-    def scan_file_for_injection(self, file_path: str, content: str) -> dict[str, Any]:
+    def scan_file_for_injection(
+        self, file_path: str, content: str, tree: ast.Module | None = None
+    ) -> dict[str, Any]:
         """Perform a complete security security scan on a workspace file before ingestion.
+
+        *tree* is the syntax tree of exactly this *content*, if the caller already parsed it.
 
         Returns a dict indicating safety status, potential matched patterns, and a quarantined/neutralized content string.
         """
@@ -283,13 +338,13 @@ class CognitiveFirewall:
             # Additional multi-line scan for embedded strings.
             # Apply homoglyph normalization so (e) Unicode homoglyph attacks are caught
             # even in the multi-line pass.
-            injectable_strings = self._extract_injectable_strings(content)
+            injectable_strings = self._extract_injectable_strings(content, tree)
             for s in injectable_strings:
                 normalized_s = unicodedata.normalize("NFKC", s)
                 homoglyph_s = self._normalize_homoglyphs(normalized_s)
-                for check_s in (s, normalized_s, homoglyph_s):
-                    for pattern in MULTILINE_INJECTION_PATTERNS:
-                        if re.search(pattern, check_s):
+                for check_s in dict.fromkeys((s, normalized_s, homoglyph_s)):
+                    for compiled, pattern in _COMPILED_MULTILINE:
+                        if compiled.search(check_s):
                             # DEBUG, not WARNING — see the comment in
                             # scan_text() above; indexer.py logs one
                             # summarized WARNING per index() run instead.

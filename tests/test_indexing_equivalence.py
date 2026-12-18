@@ -201,3 +201,87 @@ def test_a_failed_pipeline_save_keeps_the_last_good_file(service, monkeypatch) -
 
     assert path.read_bytes() == before
     assert not list(path.parent.glob("*.tmp"))
+
+
+# ── symbols ──────────────────────────────────────────────────────────────────
+
+
+def test_symbols_match_a_walk_of_the_whole_tree(monkeypatch) -> None:
+    """The visitor skips expressions; visiting them as well must add nothing."""
+    import ast
+
+    from velune.repository import parser as parser_mod
+
+    sources = sorted(Path(parser_mod.__file__).parent.glob("*.py"))
+    parser = RepositorySnapshotParser()
+    texts = [(path, path.read_text(encoding="utf-8")) for path in sources]
+    fast = [parser._parse_python_ast(path, code) for path, code in texts]
+    shared = [parser._parse_python_ast(path, code, ast.parse(code)) for path, code in texts]
+
+    monkeypatch.setattr(parser_mod, "child_statements", ast.iter_child_nodes)
+    plain = [parser._parse_python_ast(path, code) for path, code in texts]
+
+    assert fast == plain == shared
+    assert sum(len(symbols) for symbols, _ in fast) > 200
+
+
+# ── API map ──────────────────────────────────────────────────────────────────
+
+_PY_API = """
+@router.get("/users/{id}")
+async def read_user(id): ...
+@app.route('/flask/<int:n>', methods=['GET', 'POST'])
+def flask_view(n): ...
+rows = session.query(User).all()
+db.session.add(x)
+q = select(Order)
+Post.objects.filter(a=1)
+Post .objects .bulk_create (xs)
+cur.execute("SELECT * FROM accounts")
+cur.execute('delete from logs')
+text = "select a colour"
+"""
+_JS_API = """
+export const Users = () => {
+  fetch('/api/users'); fetch(`/api/users/${id}`);
+  axios.post('/api/orders', body); axios.get(`/api/orders/${id}`)
+  useSWR('/api/me'); useQuery(['me', '/api/me'])
+  prisma.user.findMany({}); User.findByIdAndUpdate(1); Order.countDocuments()
+  Thing.insertMany([]); Thing.deleteOne({}); Thing.aggregate([]); Thing.updateOne({})
+}
+router.post('/orders', create); app.use('/x', y)
+"""
+
+
+def test_api_map_matches_searching_every_line_with_every_pattern(tmp_path, monkeypatch) -> None:
+    from velune.repository import api_mapper
+
+    rels = []
+    # Whole files, then one file per line, so that each pattern is also met on its own.
+    for stem, ext, text in (("api", ".py", _PY_API), ("view", ".ts", _JS_API)):
+        for i, chunk in enumerate([text, *text.strip().splitlines()]):
+            rels.append(f"{stem}{i}{ext}")
+            _write(tmp_path, rels[-1], chunk)
+    for rel, text in (
+        ("shop/urls.py", "urlpatterns = [path('orders/<int:pk>', v), url(r'^old$', v)]\n"),
+        ("web/app/api/users/[id]/route.ts", "export async function GET(r) {}\n"),
+        ("split.py", "session.\nquery(User)\n'\nSELECT x'\nAxObjects.y\n"),
+        ("quiet.py", "def nothing():\n    return 1\n"),
+    ):
+        _write(tmp_path, rel, text)
+        rels.append(rel)
+
+    fast = api_mapper.APIMapper(tmp_path).build_map(rels)
+    monkeypatch.setattr(api_mapper, "_occurs", lambda *_: True)
+    plain = api_mapper.APIMapper(tmp_path).build_map(rels)
+
+    assert fast == plain
+    assert {r.framework for r in fast.routes} == {"fastapi", "flask", "express", "django", "nextjs"}
+    assert {q.orm for q in fast.db_queries} == {
+        "prisma",
+        "sqlalchemy",
+        "django",
+        "mongoose",
+        "raw_sql",
+    }
+    assert len(fast.frontend_calls) >= 6

@@ -7,6 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from velune.cognition.firewall import CognitiveFirewall
+from velune.core.pyast import parse_or_none
 from velune.repository.file_scan import sha256_file as _sha256_file
 from velune.repository.parser import RepositorySnapshotParser
 from velune.repository.scanner import FilesystemScanner
@@ -211,8 +212,11 @@ class RepositoryIndexer:
 
                 # SECURITY: Scan for injection before any processing
                 file_metadata = {}
-                scan_result = self.firewall.scan_file_for_injection(str(file_path), code)
+                # Parsed once for both the firewall and the symbol parser.
+                tree = parse_or_none(code) if file_path.suffix.lower() == ".py" else None
+                scan_result = self.firewall.scan_file_for_injection(str(file_path), code, tree)
                 if not scan_result["is_safe"]:
+                    tree = None  # it describes the original text, not the sanitized one
                     # DEBUG per-file, not WARNING: scanning Velune's own
                     # source (e.g. the firewall's own pattern definitions)
                     # trips this near-100% of the time as a false positive.
@@ -235,7 +239,7 @@ class RepositoryIndexer:
                     file_metadata["opaque"] = True
                     file_metadata["opaque_reason"] = "detected generated-file marker"
                 else:
-                    symbols, edges = self.parser.parse(file_path, code)
+                    symbols, edges = self.parser.parse(file_path, code, tree)
 
                 file_rec = RepositoryFile(
                     path=rel_path,

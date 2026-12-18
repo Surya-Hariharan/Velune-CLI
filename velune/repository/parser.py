@@ -25,6 +25,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from velune.core.pyast import child_statements
 from velune.repository.schemas import (
     EXTENSION_LANGUAGE_MAP,
     RepositoryEdge,
@@ -177,10 +178,14 @@ class RepositorySnapshotParser:
         return bool(self.languages)
 
     def parse(
-        self, file_path: Path, code: str
+        self, file_path: Path, code: str, tree: ast.Module | None = None
     ) -> tuple[list[RepositorySymbol], list[RepositoryEdge]]:
-        """Parses source code from file_path, leveraging tree-sitter or fallbacks."""
+        """Parses source code from file_path, leveraging tree-sitter or fallbacks.
+
+        *tree* is the syntax tree of exactly this *code*, if the caller already has it.
+        """
         if file_path.suffix.lower() == ".ipynb":
+            tree = None
             code = self._extract_notebook_source(code)
             if not code:
                 return [], []
@@ -200,7 +205,7 @@ class RepositorySnapshotParser:
         if symbols is None or edges is None:
             # Fallbacks
             if lang == RepositoryLanguage.PYTHON:
-                symbols, edges = self._parse_python_ast(file_path, code)
+                symbols, edges = self._parse_python_ast(file_path, code, tree)
             else:
                 symbols, edges = self._parse_regex(file_path, code, lang)
 
@@ -607,13 +612,14 @@ class RepositorySnapshotParser:
         return symbols, edges
 
     def _parse_python_ast(
-        self, file_path: Path, code: str
+        self, file_path: Path, code: str, tree: ast.Module | None = None
     ) -> tuple[list[RepositorySymbol], list[RepositoryEdge]]:
         """Standard Python AST library fallback."""
-        try:
-            tree = ast.parse(code)
-        except SyntaxError:
-            return [], []
+        if tree is None:
+            try:
+                tree = ast.parse(code)
+            except SyntaxError:
+                return [], []
 
         symbols: list[RepositorySymbol] = []
         edges: list[RepositoryEdge] = []
@@ -622,6 +628,11 @@ class RepositorySnapshotParser:
         class PythonVisitor(ast.NodeVisitor):
             def __init__(self) -> None:
                 self.class_stack: list[str] = []
+
+            def generic_visit(self, node: ast.AST) -> None:
+                # Everything visited below is a statement, so expressions are skipped.
+                for child in child_statements(node):
+                    self.visit(child)
 
             def visit_ClassDef(self, node: ast.ClassDef) -> None:
                 doc = ast.get_docstring(node)

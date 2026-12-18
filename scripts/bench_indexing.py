@@ -117,6 +117,7 @@ def loop_delay_ms(work: Callable[[], object]) -> dict[str, float]:
 
 def build_stages(root: Path) -> dict[str, Callable[[], object]]:
     from velune.cognition.firewall import CognitiveFirewall
+    from velune.repository.analyzer import CodebaseAnalyzer
     from velune.repository.api_mapper import APIMapper
     from velune.repository.cognition import RepositoryCognitionService
     from velune.repository.file_scan import sha256_file
@@ -131,6 +132,10 @@ def build_stages(root: Path) -> dict[str, Callable[[], object]]:
     parser, firewall = RepositorySnapshotParser(), CognitiveFirewall()
     symbols = [s for f, code in texts for s in parser.parse(f, code)[0]]
     service = RepositoryCognitionService(root)
+    analyzer, code_by_path = (
+        CodebaseAnalyzer(root),
+        dict(zip(rel, (c for _, c in texts), strict=True)),
+    )
 
     def graph() -> None:
         grapher = RepositoryGrapher(root)
@@ -173,6 +178,7 @@ def build_stages(root: Path) -> dict[str, Callable[[], object]]:
         "firewall": lambda: [firewall.scan_file_for_injection(str(f), c) for f, c in texts],
         "parse": lambda: [parser.parse(f, c) for f, c in texts],
         "import graph": graph,
+        "framework detection": lambda: analyzer.detect_framework_footprint(code_by_path),
         "api map": lambda: APIMapper(root).build_map(rel),
         "END TO END cold index": cold,
         "END TO END refresh after one edit": one_edit,
