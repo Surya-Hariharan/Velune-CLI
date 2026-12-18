@@ -32,7 +32,6 @@ logger = logging.getLogger("velune.memory.embedding_pipeline")
 
 _TOKEN_LIMIT = 512
 _CODE_TOKEN_LIMIT = 200
-_BATCH_CONCURRENCY = 3  # max simultaneous Ollama embed calls
 _BACKOFF_BASE = 1.0
 _BACKOFF_MAX = 60.0
 _QUEUE_MAXSIZE = 1_000
@@ -118,12 +117,10 @@ class EmbeddingPipeline:
         provider: Any,  # OllamaProvider | None
         store: Any,  # LanceDBStore
         model_id: str = "nomic-embed-text",
-        concurrency: int = _BATCH_CONCURRENCY,
     ) -> None:
         self._provider = provider
         self._store = store
         self._model_id = model_id
-        self._concurrency = concurrency
         self._queue: asyncio.Queue[EmbedQueueItem] = asyncio.Queue(maxsize=_QUEUE_MAXSIZE)
         self._worker_task: asyncio.Task | None = None
         self._running = False
@@ -166,19 +163,6 @@ class EmbeddingPipeline:
             raise RuntimeError("No embedding provider configured")
         results = await self._provider.embed([text], self._model_id)
         return results[0]
-
-    async def embed_batch(self, texts: list[str]) -> list[list[float]]:
-        """Embed multiple strings with bounded concurrency."""
-        if not self._provider:
-            raise RuntimeError("No embedding provider configured")
-        sem = asyncio.Semaphore(self._concurrency)
-
-        async def _one(t: str) -> list[float]:
-            async with sem:
-                res = await self._provider.embed([t], self._model_id)
-                return res[0]
-
-        return list(await asyncio.gather(*[_one(t) for t in texts]))
 
     # ── Background-queue interface ─────────────────────────────────────────────
 

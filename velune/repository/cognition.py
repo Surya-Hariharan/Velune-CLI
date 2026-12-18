@@ -50,9 +50,6 @@ class RepositoryCognitionService:
         self.analyzer = CodebaseAnalyzer(self.root_path)
         self._state_path = self.root_path / ".velune" / _STATE_FILENAME
         self._bg_index_task: asyncio.Task | None = None
-        # Tracks the most recent file-level change set so the orchestrator can
-        # surface "what changed since last run" in the prompt without re-indexing.
-        self._last_delta: object | None = None  # IndexDelta | None
 
         # Pipeline cache: the persisted, delta-aware output of the grapher /
         # API mapper / architecture+tech detectors / git metrics (everything
@@ -65,11 +62,6 @@ class RepositoryCognitionService:
         self.pipeline_cache_hits = 0
         self.pipeline_cache_misses = 0
         self.files_recomputed_last_run = 0
-
-    @property
-    def last_delta(self) -> object | None:
-        """The IndexDelta from the most recent incremental index, or None."""
-        return self._last_delta
 
     # ------------------------------------------------------------------
     # Lifecycle protocol (called by LifecycleCoordinator)
@@ -124,7 +116,6 @@ class RepositoryCognitionService:
             "probe_for_changes: %d file(s) changed — triggering incremental re-index.",
             delta.total,
         )
-        self._last_delta = delta
         self._bg_index_task = asyncio.create_task(self._background_apply(inc, delta, delta.total))
         return True
 
@@ -203,13 +194,11 @@ class RepositoryCognitionService:
         inc = IncrementalIndexer(self.workspace_root, self._state_path)
         delta = await inc.compute_delta()
         if delta.is_empty:
-            self._last_delta = delta
             return delta
         if progress_callback is not None:
             inc.progress_callback = progress_callback
         await inc.apply_delta(delta)
         await self._refresh_derived_stores()
-        self._last_delta = delta
         return delta
 
     def _refresh_file_snapshot(self) -> RepositorySnapshot | None:

@@ -16,7 +16,6 @@ Algorithm
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import logging
 import subprocess
 import time
@@ -517,7 +516,3 @@ class IncrementalIndexer:
     def _hash_file(path: Path) -> str:
         """SHA-256 hex digest of a file's raw bytes."""
         return _native_sha256_file(path)
-
-    @staticmethod
-    def _hash_content(data: bytes) -> str:
-        return hashlib.sha256(data).hexdigest()

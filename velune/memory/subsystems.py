@@ -41,9 +41,7 @@ def _create_embedding_pipeline(env: RuntimeEnvironment):
     except Exception:
         provider = None
 
-    profile = env.container.get_optional("runtime.profile")
-    kwargs = {"concurrency": profile.background_concurrency} if profile else {}
-    return EmbeddingPipeline(provider, store, **kwargs)
+    return EmbeddingPipeline(provider, store)
 
 
 def _create_semantic_memory_lance(env: RuntimeEnvironment):
