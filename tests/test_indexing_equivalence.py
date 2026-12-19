@@ -352,3 +352,47 @@ def test_first_edit_after_a_restart_keeps_the_whole_import_graph(
     full = RepositoryCognitionService(tmp_path)
     full.index(force=True)
     assert set(restarted.grapher.graph.edges()) == set(full.grapher.graph.edges())
+
+
+def test_every_kind_of_edit_leaves_the_import_graph_a_full_build_would_give(
+    tmp_path: Path,
+) -> None:
+    """Including imports *of* the changed file, which belong to files that did not change."""
+    _write(tmp_path, "a.py")
+    _write(tmp_path, "b.py", "import a\nimport later\n")
+    _write(tmp_path, "c.py", "import a\nimport b\n")
+    _write(tmp_path, "plugins/one.py")
+    _write(tmp_path, "load.py", "import importlib\nimportlib.import_module(f'plugins.{name}')\n")
+    service = RepositoryCognitionService(tmp_path)
+    service.index(force=True)
+    asyncio.run(service.get_snapshot_fresh())
+
+    def check(delta: IndexDelta) -> list[tuple[str, str, str]]:
+        asyncio.run(service.refresh_pipeline_cache(delta))
+        cache = service._load_pipeline_cache()
+        assert cache is not None
+        full = RepositoryCognitionService(tmp_path)
+        full.index(force=True)
+        want = sorted(
+            (src, tgt, data["edge_type"]) for src, tgt, data in full.grapher.graph.edges(data=True)
+        )
+        got = sorted((e.source, e.target, e.edge_type) for e in service._edges_of(cache))
+        assert got == want
+        return [e for e in got if e[2].startswith("imports")]
+
+    _write(tmp_path, "a.py", "x = 2\n")
+    edges = check(IndexDelta(to_update=["a.py"]))
+    assert ("b.py", "a.py", "imports") in edges and ("c.py", "a.py", "imports") in edges
+    assert ("load.py", "plugins/one.py", "imports_dynamic") in edges
+
+    _write(tmp_path, "later.py")
+    _write(tmp_path, "plugins/two.py")
+    edges = check(IndexDelta(to_add=["later.py", "plugins/two.py"]))
+    assert ("b.py", "later.py", "imports") in edges
+    assert ("load.py", "plugins/two.py", "imports_dynamic") in edges
+
+    _write(tmp_path, "c.py", "import a\n")
+    assert ("c.py", "b.py", "imports") not in check(IndexDelta(to_update=["c.py"]))
+
+    (tmp_path / "a.py").unlink()
+    assert not [e for e in check(IndexDelta(to_remove=["a.py"])) if "a.py" in e]

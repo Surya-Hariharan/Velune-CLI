@@ -621,9 +621,7 @@ class RepositoryCognitionService:
                 self.grapher.add_file(f.path, f.language.value, f.size_bytes)
                 for sym in f.symbols:
                     self.grapher.add_symbol(sym)
-            self.grapher.resolve_import_dependencies(
-                all_paths, snapshot.symbols, source_scope=set(changed)
-            )
+            self.grapher.resolve_import_dependencies(all_paths, snapshot.symbols)
 
         edges = [
             RepositoryEdge(

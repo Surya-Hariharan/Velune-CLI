@@ -80,35 +80,21 @@ class RepositoryGrapher:
         self,
         files: list[str],
         symbols: list[RepositorySymbol],
-        source_scope: set[str] | None = None,
     ) -> None:
         """Resolves module imports to concrete files and draws file-to-file import edges.
 
-        *files* is always the full file list — the stem/module lookup maps need
-        every file to resolve targets correctly, and building them is pure
-        string manipulation (no I/O), so passing the full list every call is
-        cheap regardless of repo size.
-
-        *source_scope*, when given, restricts which files' own import symbols
-        get processed — pass ``delta.to_add + delta.to_update`` here to add
-        edges only for files that actually changed, leaving edges from
-        unchanged files (already in the persistent graph) untouched.
-
-        Drops each scoped file's existing outgoing ``imports`` edges first, so
-        re-running this on an updated file replaces its stale import edges
-        rather than accumulating duplicates alongside the new ones.
+        *files* and *symbols* always cover the whole repository, and every import edge already in
+        the graph is replaced. An edit can change the imports of files that were not edited:
+        adding, removing or re-adding a file changes what their imports point at. Matching is
+        pure string work, a few tens of milliseconds for thousands of imports.
         """
-        if source_scope is not None:
-            for src in source_scope:
-                rel_src = self._to_rel_path(src)
-                if rel_src not in self.graph:
-                    continue
-                stale = [
-                    (rel_src, tgt, key)
-                    for _, tgt, key, data in self.graph.out_edges(rel_src, keys=True, data=True)
-                    if data.get("edge_type") == "imports"
-                ]
-                self.graph.remove_edges_from(stale)
+        self.graph.remove_edges_from(
+            [
+                (src, tgt, key)
+                for src, tgt, key, data in self.graph.edges(keys=True, data=True)
+                if data.get("edge_type") in ("imports", "imports_dynamic")
+            ]
+        )
 
         _code_exts = {".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs"}
 
@@ -140,9 +126,6 @@ class RepositoryGrapher:
                 continue
 
             source_file = self._to_rel_path(sym.file_path)
-            if source_scope is not None and source_file not in source_scope:
-                continue
-
             import_name = sym.name
 
             if sym.metadata.get("dynamic"):
