@@ -36,6 +36,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **Wrong symbols in files with non-ASCII text, with the `[parsing]` extra.** One accented letter, arrow or emoji
   shifted the names of every class and function after it, and dropped imports from the dependency graph.
   Indexes built by earlier versions are rebuilt once, automatically.
+- **The prompt no longer freezes for 2 to 4 seconds while a repository is first indexed.**
+- **The saved import graph survives a restart.** The first edit in a new session used to replace it with the
+  edited files' own imports, so dependency and architecture information for the rest was lost.
 - Ending a session no longer writes every turn of the conversation to episodic memory a second time.
 - `velune memory inspect` and `velune memory clear` use the SQLite store that receives live turns and handle
   older episodic records in the same workspace database.
