@@ -319,3 +319,36 @@ def test_api_map_matches_searching_every_line_with_every_pattern(tmp_path, monke
         "raw_sql",
     }
     assert len(fast.frontend_calls) >= 6
+
+
+def _saved_imports(service: RepositoryCognitionService) -> list[tuple[str, str]]:
+    cache = service._load_pipeline_cache()
+    assert cache is not None
+    return sorted(
+        (e.source, e.target) for e in service._edges_of(cache) if e.edge_type == "imports"
+    )
+
+
+@pytest.mark.parametrize("edited", ["a.py", "b.py"])
+def test_first_edit_after_a_restart_keeps_the_whole_import_graph(
+    tmp_path: Path, edited: str
+) -> None:
+    _write(tmp_path, "a.py")
+    for name in ("b.py", "c.py", "d.py"):
+        _write(tmp_path, name, "import a\n")
+    first = RepositoryCognitionService(tmp_path)
+    first.index(force=True)
+    asyncio.run(first.get_snapshot_fresh())
+    before = _saved_imports(first)
+    assert before == [("b.py", "a.py"), ("c.py", "a.py"), ("d.py", "a.py")]
+
+    # A new process: the caches are on disk, the graph is not in memory.
+    restarted = RepositoryCognitionService(tmp_path)
+    _write(tmp_path, edited, (tmp_path / edited).read_text(encoding="utf-8") + "y = 2\n")
+    asyncio.run(restarted.refresh_pipeline_cache(IndexDelta(to_update=[edited])))
+    assert _saved_imports(restarted) == before
+
+    # And it is the same graph a full index of the edited tree would give.
+    full = RepositoryCognitionService(tmp_path)
+    full.index(force=True)
+    assert set(restarted.grapher.graph.edges()) == set(full.grapher.graph.edges())

@@ -607,18 +607,23 @@ class RepositoryCognitionService:
         all_paths = [f.path for f in snapshot.files]
 
         # --- Grapher: patch in place instead of rebuilding from scratch ---
-        for path in removed + changed:
-            self.grapher.remove_file(path)
-        for path in changed:
-            f = file_by_path.get(path)
-            if f is None:
-                continue
-            self.grapher.add_file(f.path, f.language.value, f.size_bytes)
-            for sym in f.symbols:
-                self.grapher.add_symbol(sym)
-        self.grapher.resolve_import_dependencies(
-            all_paths, snapshot.symbols, source_scope=set(changed)
-        )
+        if self.grapher.graph.number_of_nodes() == 0:
+            # The graph lives only in memory, so after a restart there is a cache on disk but
+            # nothing to patch. Patching would save a graph of just the changed files.
+            self.grapher = self._build_grapher(snapshot)
+        else:
+            for path in removed + changed:
+                self.grapher.remove_file(path)
+            for path in changed:
+                f = file_by_path.get(path)
+                if f is None:
+                    continue
+                self.grapher.add_file(f.path, f.language.value, f.size_bytes)
+                for sym in f.symbols:
+                    self.grapher.add_symbol(sym)
+            self.grapher.resolve_import_dependencies(
+                all_paths, snapshot.symbols, source_scope=set(changed)
+            )
 
         edges = [
             RepositoryEdge(
@@ -819,18 +824,21 @@ class RepositoryCognitionService:
             return code_paths
         return list(dict.fromkeys(code_paths + extra_paths))
 
+    def _build_grapher(self, snapshot: RepositorySnapshot) -> RepositoryGrapher:
+        """The whole file, symbol and import graph of *snapshot*, built from scratch."""
+        grapher = RepositoryGrapher(self.root_path)
+        for f in snapshot.files:
+            grapher.add_file(f.path, f.language.value, f.size_bytes)
+            for sym in f.symbols:
+                grapher.add_symbol(sym)
+        grapher.resolve_import_dependencies([f.path for f in snapshot.files], snapshot.symbols)
+        return grapher
+
     def _run_pipeline(self, snapshot: RepositorySnapshot) -> RepositorySnapshot:
         """Run grapher, git metrics, architecture analysis, and API mapping on *snapshot*."""
         # Reset grapher for this run (it is stateful and must be rebuilt each call)
-        self.grapher = RepositoryGrapher(self.root_path)
-
+        self.grapher = self._build_grapher(snapshot)
         file_paths = [f.path for f in snapshot.files]
-        for f in snapshot.files:
-            self.grapher.add_file(f.path, f.language.value, f.size_bytes)
-            for sym in f.symbols:
-                self.grapher.add_symbol(sym)
-
-        self.grapher.resolve_import_dependencies(file_paths, snapshot.symbols)
 
         edges: list[RepositoryEdge] = []
         for src, tgt, _key, data in self.grapher.graph.edges(keys=True, data=True):
