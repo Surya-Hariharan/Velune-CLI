@@ -12,6 +12,8 @@ import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from velune.repository.schemas import PARSER_VERSION
+
 logger = logging.getLogger("velune.repository.index_state")
 
 # ---------------------------------------------------------------------------
@@ -171,6 +173,7 @@ class IndexState:
             "workspace_root": self.workspace_root,
             "last_commit_sha": self.last_commit_sha,
             "last_indexed_at": self.last_indexed_at,
+            "parser_version": PARSER_VERSION,
             "file_index": {k: asdict(v) for k, v in self.file_index.items()},
         }
         # A distinct temp name per writer: two concurrent saves must not land on
@@ -203,9 +206,17 @@ class IndexState:
             with open(path, encoding="utf-8") as f:
                 data = json.load(f)
             file_index = {k: IndexedFile(**v) for k, v in data.get("file_index", {}).items()}
+            last_commit_sha = data.get("last_commit_sha")
+            if data.get("parser_version") != PARSER_VERSION:
+                # Written by an older parser. Keep the file list, but match nothing on disk, so
+                # the next delta reports every file as updated and all that derives from it is
+                # replaced, not just added to.
+                last_commit_sha = None
+                for entry in file_index.values():
+                    entry.content_hash, entry.mtime, entry.size = "", 0.0, 0
             return cls(
                 workspace_root=data["workspace_root"],
-                last_commit_sha=data.get("last_commit_sha"),
+                last_commit_sha=last_commit_sha,
                 last_indexed_at=float(data.get("last_indexed_at", 0.0)),
                 file_index=file_index,
             )

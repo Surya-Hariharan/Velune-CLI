@@ -195,6 +195,12 @@ class RepositorySymbol(BaseModel):
         return self
 
 
+# Saved with everything derived from parsed symbols. Raise it when the parser starts returning
+# something different for the same file: caches are otherwise keyed by content hash alone, so an
+# unchanged file would keep its old symbols forever.
+#   2: names and imports after a non-ASCII character were wrong with tree-sitter.
+PARSER_VERSION = 2
+
 # Files larger than this are recorded (path, size, language, content hash)
 # but never fully read for structural (AST/tree-sitter/regex) parsing. Without
 # this, one oversized vendored/generated file sitting in a directory name the

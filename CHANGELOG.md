@@ -10,10 +10,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
-- **Indexing a repository is about four times faster**, with the same results. On Velune's own code (874
-  files), a first index went from 27 to 6 seconds, the background refresh after an edit from 2.5 to 0.7
-  seconds, and reading the repository summary for a prompt from about 260 to 15 milliseconds when nothing has
-  changed. The prompt-injection scan of indexed files makes exactly the same decisions as before.
+- **Indexing a repository is three to four times faster.** On Velune's own code (868 files), a first index
+  went from 31 to 8 seconds (34 to 11 with the `[parsing]` extra), the background refresh after an edit from
+  about 4 to 1 second, and reading the repository summary for a prompt from about 400 to 10 milliseconds when
+  nothing has changed. The prompt-injection scan of indexed files makes exactly the same decisions as before.
 
 ### Removed
 
@@ -33,6 +33,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **Wrong symbols in files with non-ASCII text, with the `[parsing]` extra.** One accented letter, arrow or emoji
+  shifted the names of every class and function after it, and dropped imports from the dependency graph.
+  Indexes built by earlier versions are rebuilt once, automatically.
 - Ending a session no longer writes every turn of the conversation to episodic memory a second time.
 - `velune memory inspect` and `velune memory clear` use the SQLite store that receives live turns and handle
   older episodic records in the same workspace database.

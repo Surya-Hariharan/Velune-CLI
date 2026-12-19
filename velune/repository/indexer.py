@@ -13,6 +13,7 @@ from velune.repository.parser import RepositorySnapshotParser
 from velune.repository.scanner import FilesystemScanner
 from velune.repository.schemas import (
     MAX_STRUCTURAL_PARSE_BYTES,
+    PARSER_VERSION,
     RepositoryFile,
     RepositoryLanguage,
     RepositorySnapshot,
@@ -156,7 +157,11 @@ class RepositoryIndexer:
 
                 # Check cache match
                 cached_entry = cache.get(rel_path)
-                if cached_entry and cached_entry.get("sha256") == sha:
+                if (
+                    cached_entry
+                    and cached_entry.get("sha256") == sha
+                    and cached_entry.get("parser_version") == PARSER_VERSION
+                ):
                     # Restore from cache
                     symbols = [RepositorySymbol(**s) for s in cached_entry.get("symbols", [])]
                     language = RepositoryLanguage(cached_entry.get("language", "unknown"))
@@ -204,6 +209,7 @@ class RepositoryIndexer:
                         "size_bytes": size_bytes,
                         "symbols": [],
                         "metadata": file_metadata,
+                        "parser_version": PARSER_VERSION,
                     }
                     continue
 
@@ -259,6 +265,7 @@ class RepositoryIndexer:
                     "size_bytes": size_bytes,
                     "symbols": [s.model_dump() for s in symbols],
                     "metadata": file_metadata,
+                    "parser_version": PARSER_VERSION,
                 }
             except Exception:
                 # Gracefully ignore parsing failures of single files

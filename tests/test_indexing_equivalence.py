@@ -16,7 +16,7 @@ import pytest
 
 from velune.repository.cognition import RepositoryCognitionService
 from velune.repository.grapher import RepositoryGrapher
-from velune.repository.incremental_indexer import IndexDelta
+from velune.repository.incremental_indexer import IncrementalIndexer, IndexDelta
 from velune.repository.parser import RepositorySnapshotParser
 from velune.repository.scanner import CODE_EXTENSIONS, FilesystemScanner
 
@@ -187,6 +187,40 @@ def test_a_snapshot_after_an_edit_shows_the_edit(service) -> None:
     assert "third" in {s.name for s in snapshot.symbols}
     third = next(s for s in snapshot.symbols if s.name == "third")
     assert any(e.target == third.symbol_id for e in snapshot.edges)
+
+
+def _age(path: Path) -> None:
+    """Rewrite a cache as an older parser left it: no version, and a wrong name inside."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    for entry in data.values():
+        if isinstance(entry, dict) and entry.pop("parser_version", None):
+            for symbol in entry["symbols"]:
+                symbol["name"] = "wrong"
+    data.pop("parser_version", None)
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def test_caches_from_an_older_parser_are_rebuilt_without_an_edit(service) -> None:
+    folder = service.root_path / ".velune"
+    for name in ("index_cache.json", "pipeline_cache.json", "index_state.json"):
+        _age(folder / name)
+    later = RepositoryCognitionService(service.root_path)
+    assert later.get_snapshot() is None
+
+    # The background engine: every file counts as updated, so stale graph nodes get replaced.
+    indexer = IncrementalIndexer(service.root_path, service._state_path)
+    delta = asyncio.run(indexer.compute_delta())
+    assert (delta.to_add, sorted(delta.to_update)) == ([], ["one.py", "two.py"])
+    asyncio.run(indexer.apply_delta(delta))
+    assert asyncio.run(indexer.compute_delta()).is_empty
+
+    # A prompt: indexes again by itself, then is served from the cache.
+    for _ in range(2):
+        snapshot = asyncio.run(later.get_snapshot_fresh())
+        assert {"first", "second"} <= {s.name for s in snapshot.symbols}
+        assert "wrong" not in {s.name for s in snapshot.symbols}
+        assert [e.target for e in snapshot.edges if e.edge_type == "imports"] == ["two.py"]
+    assert (later.pipeline_cache_misses, later.pipeline_cache_hits) == (1, 1)
 
 
 def test_a_failed_pipeline_save_keeps_the_last_good_file(service, monkeypatch) -> None:

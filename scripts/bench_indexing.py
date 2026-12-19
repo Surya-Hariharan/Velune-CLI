@@ -131,7 +131,9 @@ def build_stages(root: Path) -> dict[str, Callable[[], object]]:
     texts = [(f, f.read_text(encoding="utf-8", errors="ignore")) for f in files]
     parser, firewall = RepositorySnapshotParser(), CognitiveFirewall()
     symbols = [s for f, code in texts for s in parser.parse(f, code)[0]]
-    service = RepositoryCognitionService(root)
+    # The service of a running session. "cold index" replaces it with the one that did the
+    # indexing: its import graph is in memory, and an edit has to update and save all of it.
+    session = {"service": RepositoryCognitionService(root)}
     analyzer, code_by_path = (
         CodebaseAnalyzer(root),
         dict(zip(rel, (c for _, c in texts), strict=True)),
@@ -149,24 +151,25 @@ def build_stages(root: Path) -> dict[str, Callable[[], object]]:
         shutil.rmtree(root / ".velune", ignore_errors=True)
         fresh = RepositoryCognitionService(root)
         fresh._seed_pipeline_cache_from_snapshot(fresh.index(force=True))
+        session["service"] = fresh
 
     edited = next(r for r in rel if r.endswith(".py"))
 
     def one_edit() -> None:
         with open(root / edited, "a", encoding="utf-8") as handle:
             handle.write("\n# edited\n")
-        service._refresh_pipeline_cache_sync(IndexDelta(to_update=[edited]))
+        session["service"]._refresh_pipeline_cache_sync(IndexDelta(to_update=[edited]))
 
     def idle_check() -> None:
         # What a poll costs when the tree is dirty but nothing changed since the last one.
-        indexer = IncrementalIndexer(root, service._state_path)
+        indexer = IncrementalIndexer(root, session["service"]._state_path)
         delta = asyncio.run(indexer.compute_delta())
         if not delta.is_empty:
             asyncio.run(indexer.apply_delta(delta))
             raise RuntimeError("idle check found changes; its timing would be wrong")
 
     def settle() -> None:
-        indexer = IncrementalIndexer(root, service._state_path)
+        indexer = IncrementalIndexer(root, session["service"]._state_path)
         asyncio.run(indexer.apply_delta(asyncio.run(indexer.compute_delta())))
 
     print(
@@ -184,8 +187,12 @@ def build_stages(root: Path) -> dict[str, Callable[[], object]]:
         "END TO END refresh after one edit": one_edit,
         "(settle)": settle,
         "END TO END idle check, dirty tree": idle_check,
-        "END TO END snapshot, first prompt": lambda: asyncio.run(service.get_snapshot_fresh()),
-        "END TO END snapshot, next prompts": lambda: asyncio.run(service.get_snapshot_fresh()),
+        "END TO END snapshot, first prompt": lambda: asyncio.run(
+            session["service"].get_snapshot_fresh()
+        ),
+        "END TO END snapshot, next prompts": lambda: asyncio.run(
+            session["service"].get_snapshot_fresh()
+        ),
     }
 
 

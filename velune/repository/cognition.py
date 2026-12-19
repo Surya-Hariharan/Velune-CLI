@@ -17,6 +17,7 @@ from velune.repository.architecture_detector import ArchitectureDetector
 from velune.repository.grapher import RepositoryGrapher
 from velune.repository.indexer import RepositoryIndexer
 from velune.repository.schemas import (
+    PARSER_VERSION,
     RepositoryEdge,
     RepositorySnapshot,
 )
@@ -330,6 +331,8 @@ class RepositoryCognitionService:
     def get_snapshot(self) -> RepositorySnapshot | None:
         """Return the last-computed snapshot from the on-disk cache, or None.
 
+        None as well for a cache an older parser wrote, so the caller indexes again.
+
         Each call returns its own snapshot object, so a caller may replace its edges or
         add to its summary. The files and symbols inside are shared: treat them as read-only.
         """
@@ -358,6 +361,8 @@ class RepositoryCognitionService:
         try:
             with open(cache_path, encoding="utf-8") as f:
                 cache: dict = json.load(f)
+            if any(e.get("parser_version") != PARSER_VERSION for e in cache.values()):
+                return None
         except Exception:
             return None
 
@@ -489,6 +494,8 @@ class RepositoryCognitionService:
                 return parsed[1]
             with open(self._pipeline_cache_path, encoding="utf-8") as f:
                 cache = json.load(f)
+            if cache.get("parser_version") != PARSER_VERSION:
+                return None  # its edges were resolved from an older parser's imports
             try:
                 edges = [RepositoryEdge(**e) for e in cache.get("edges", [])]
             except Exception:
@@ -510,7 +517,7 @@ class RepositoryCognitionService:
             tmp = path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
             try:
                 with open(tmp, "w", encoding="utf-8") as f:
-                    f.write(json.dumps(cache))
+                    f.write(json.dumps({**cache, "parser_version": PARSER_VERSION}))
                 _replace_with_retry(tmp, path)
             except BaseException:
                 tmp.unlink(missing_ok=True)
