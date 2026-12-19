@@ -306,6 +306,44 @@ class TestKnowledgeGraphPatcher:
         assert r.files_patched == 0
         assert r.errors == 0
 
+    def test_patch_parses_one_file_at_a_time_off_the_event_loop(self, tmp_path, monkeypatch):
+        """Many parsing threads starved the event loop and froze the prompt for seconds."""
+        import threading
+        import time
+
+        ws, _ = self._make_workspace(tmp_path)
+        g = _make_graph(tmp_path)
+        names = [f"m{i}.py" for i in range(12)]
+        for name in names:
+            (ws / name).write_text("def f(): pass\n", encoding="utf-8")
+        patcher = KnowledgeGraphPatcher(g, ws)
+        parse = patcher._parse_file
+        lock = threading.Lock()
+        running = peak = 0
+        threads = set()
+
+        def tracked(rel_path, renamed_from=None):
+            nonlocal running, peak
+            with lock:
+                running += 1
+                peak = max(peak, running)
+                threads.add(threading.get_ident())
+            try:
+                time.sleep(0.01)
+                if rel_path == "m3.py":
+                    raise RuntimeError("unparseable")
+                return parse(rel_path, renamed_from)
+            finally:
+                with lock:
+                    running -= 1
+
+        monkeypatch.setattr(patcher, "_parse_file", tracked)
+        result = _run(patcher.patch(IndexDelta(to_add=names)))
+
+        assert peak == 1
+        assert threading.get_ident() not in threads
+        assert (result.files_patched, result.errors) == (len(names) - 1, 1)
+
 
 # ---------------------------------------------------------------------------
 # RepositoryIntelligenceEngine — lifecycle tests with mocked dependencies

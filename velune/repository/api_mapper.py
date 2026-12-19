@@ -269,6 +269,28 @@ _RAW_SQL = re.compile(
     re.IGNORECASE,
 )
 
+# A SQL verb between quotes on one line; _RAW_SQL then picks out the table.
+_SQL_IN_STRING = re.compile(
+    r"""['"`].*(?:SELECT|INSERT|UPDATE|DELETE).*['"`]""",
+    re.IGNORECASE,
+)
+
+# The tail of _DJANGO_ORM and _MONGOOSE_CALL. Both start with ``\w+``, which is slow to rule out
+# over a whole file because it is tried at every letter; these start at the dot instead.
+_DJANGO_TAIL = re.compile(r"\.\s*objects\s*\.")
+_MONGOOSE_TAIL = re.compile(r"\.\s*(?:find|create|insert|update|delete|count|aggregate)\w*\s*\(")
+
+
+def _occurs(pattern: re.Pattern[str], content: str) -> bool:
+    """Can *pattern* match any line of *content*? If not, its per-line searches can be skipped.
+
+    Only for patterns without anchors or lookarounds. A match inside one line is then also a
+    match inside the whole text, so "no match here" rules out every line. The reverse does not
+    hold (``\\s*`` can cross a line break), which only costs a needless search.
+    """
+    return pattern.search(content) is not None
+
+
 # URL path normalisation
 _PATH_PARAM_COLON = re.compile(r":(\w+)")  # Express :param → {param}
 _PATH_PARAM_ANGLE = re.compile(r"<(?:\w+:)?(\w+)>")  # Flask <type:name> → {name}
@@ -421,20 +443,27 @@ class APIMapper:
         ext = Path(file_path).suffix.lower()
 
         if ext == ".py":
-            routes.extend(self._extract_python_routes(file_path, lines))
+            routes.extend(self._extract_python_routes(file_path, content, lines))
         elif ext in {".ts", ".tsx", ".js", ".jsx"}:
-            routes.extend(self._extract_js_routes(file_path, lines))
+            routes.extend(self._extract_js_routes(file_path, content, lines))
 
         return routes
 
-    def _extract_python_routes(self, file_path: str, lines: list[str]) -> list[RouteEndpoint]:
+    def _extract_python_routes(
+        self, file_path: str, content: str, lines: list[str]
+    ) -> list[RouteEndpoint]:
         routes: list[RouteEndpoint] = []
+        fastapi = _occurs(_FASTAPI_ROUTE, content)
+        flask = _occurs(_FLASK_ROUTE, content)
+        django = "urls" in file_path.lower() and _occurs(_DJANGO_PATH, content)
+        if not (fastapi or flask or django):
+            return routes
 
         for i, line in enumerate(lines, 1):
             stripped = line.strip()
 
             # FastAPI / Starlette
-            m = _FASTAPI_ROUTE.search(stripped)
+            m = _FASTAPI_ROUTE.search(stripped) if fastapi else None
             if m:
                 method_m = _FASTAPI_METHOD.search(stripped)
                 method = method_m.group("method").upper() if method_m else "GET"
@@ -453,7 +482,7 @@ class APIMapper:
                 continue
 
             # Flask
-            m = _FLASK_ROUTE.search(stripped)
+            m = _FLASK_ROUTE.search(stripped) if flask else None
             if m:
                 path = _normalise_path(m.group(1))
                 methods_raw = m.group(2) or ""
@@ -486,7 +515,7 @@ class APIMapper:
                 continue
 
             # Django urls.py
-            if "urls" in file_path.lower() and _DJANGO_PATH.search(stripped):
+            if django and _DJANGO_PATH.search(stripped):
                 m2 = _DJANGO_PATH.search(stripped)
                 if m2:
                     path = _normalise_path(m2.group(1))
@@ -503,7 +532,9 @@ class APIMapper:
 
         return routes
 
-    def _extract_js_routes(self, file_path: str, lines: list[str]) -> list[RouteEndpoint]:
+    def _extract_js_routes(
+        self, file_path: str, content: str, lines: list[str]
+    ) -> list[RouteEndpoint]:
         routes: list[RouteEndpoint] = []
         norm = file_path.replace("\\", "/")
 
@@ -548,6 +579,8 @@ class APIMapper:
             return routes
 
         # Express / Koa / generic
+        if not _occurs(_EXPRESS_ROUTE, content):
+            return routes
         for i, line in enumerate(lines, 1):
             m = _EXPRESS_ROUTE.search(line)
             if m:
@@ -598,6 +631,14 @@ class APIMapper:
         self, file_path: str, content: str, lines: list[str]
     ) -> list[FrontendCall]:
         calls: list[FrontendCall] = []
+        fetch = _occurs(_FETCH_CALL, content)
+        fetch_template = _occurs(_FETCH_TEMPLATE, content)
+        axios = _occurs(_AXIOS_CALL, content)
+        axios_template = _occurs(_AXIOS_TEMPLATE, content)
+        swr = _occurs(_SWR_CALL, content)
+        rquery = _occurs(_RQUERY_CALL, content)
+        if not (fetch or fetch_template or axios or axios_template or swr or rquery):
+            return calls
         current_component = ""
 
         for i, line in enumerate(lines, 1):
@@ -607,7 +648,7 @@ class APIMapper:
                 current_component = comp_m.group(1) or comp_m.group(2) or current_component
 
             # fetch()
-            for m in _FETCH_CALL.finditer(line):
+            for m in _FETCH_CALL.finditer(line) if fetch else ():
                 url = m.group("url")
                 if url.startswith("/") or url.startswith("http"):
                     calls.append(
@@ -620,7 +661,7 @@ class APIMapper:
                         )
                     )
 
-            for m in _FETCH_TEMPLATE.finditer(line):
+            for m in _FETCH_TEMPLATE.finditer(line) if fetch_template else ():
                 url = m.group("url")
                 if "/" in url:
                     calls.append(
@@ -634,7 +675,7 @@ class APIMapper:
                     )
 
             # axios.method()
-            for m in _AXIOS_CALL.finditer(line):
+            for m in _AXIOS_CALL.finditer(line) if axios else ():
                 url = m.group("url")
                 if url.startswith("/") or url.startswith("http"):
                     calls.append(
@@ -647,7 +688,7 @@ class APIMapper:
                         )
                     )
 
-            for m in _AXIOS_TEMPLATE.finditer(line):
+            for m in _AXIOS_TEMPLATE.finditer(line) if axios_template else ():
                 url = m.group("url")
                 if "/" in url:
                     calls.append(
@@ -661,7 +702,7 @@ class APIMapper:
                     )
 
             # useSWR
-            for m in _SWR_CALL.finditer(line):
+            for m in _SWR_CALL.finditer(line) if swr else ():
                 url = m.group("url")
                 if url.startswith("/") or url.startswith("http"):
                     calls.append(
@@ -675,7 +716,7 @@ class APIMapper:
                     )
 
             # useQuery(['key', '/api/...'])
-            for m in _RQUERY_CALL.finditer(line):
+            for m in _RQUERY_CALL.finditer(line) if rquery else ():
                 inner = m.group(1)
                 url_m = re.search(r"['\"`]([/][^'\"` ]+)['\"`]", inner)
                 if url_m:
@@ -697,10 +738,18 @@ class APIMapper:
 
     def _extract_db_queries(self, file_path: str, content: str, lines: list[str]) -> list[DBQuery]:
         queries: list[DBQuery] = []
+        prisma = _occurs(_PRISMA_CALL, content)
+        select = _occurs(_SQLALCHEMY_SELECT, content)
+        sqlalchemy = _occurs(_SQLALCHEMY_CALL, content)
+        django = _occurs(_DJANGO_TAIL, content)
+        mongoose = _occurs(_MONGOOSE_TAIL, content)
+        raw_sql = _occurs(_SQL_IN_STRING, content)
+        if not (prisma or select or sqlalchemy or django or mongoose or raw_sql):
+            return queries
 
         for i, line in enumerate(lines, 1):
             # Prisma
-            m = _PRISMA_CALL.search(line)
+            m = _PRISMA_CALL.search(line) if prisma else None
             if m:
                 op = m.group("op").upper()
                 model = m.group("model")
@@ -716,7 +765,7 @@ class APIMapper:
                 continue
 
             # SQLAlchemy
-            m = _SQLALCHEMY_SELECT.search(line)
+            m = _SQLALCHEMY_SELECT.search(line) if select else None
             if m:
                 queries.append(
                     DBQuery(
@@ -728,7 +777,7 @@ class APIMapper:
                     )
                 )
                 continue
-            m = _SQLALCHEMY_CALL.search(line)
+            m = _SQLALCHEMY_CALL.search(line) if sqlalchemy else None
             if m:
                 model = m.group("model") or ""
                 op = m.group("op") or "QUERY"
@@ -744,7 +793,7 @@ class APIMapper:
                 continue
 
             # Django ORM
-            m = _DJANGO_ORM.search(line)
+            m = _DJANGO_ORM.search(line) if django else None
             if m:
                 queries.append(
                     DBQuery(
@@ -758,7 +807,7 @@ class APIMapper:
                 continue
 
             # Mongoose (only match on likely model names — PascalCase)
-            m = _MONGOOSE_CALL.search(line)
+            m = _MONGOOSE_CALL.search(line) if mongoose else None
             if m and m.group("model")[0].isupper():
                 queries.append(
                     DBQuery(
@@ -772,7 +821,7 @@ class APIMapper:
                 continue
 
             # Raw SQL (only inside string literals to reduce noise)
-            if re.search(r"""['"`].*(?:SELECT|INSERT|UPDATE|DELETE).*['"`]""", line, re.IGNORECASE):
+            if raw_sql and _SQL_IN_STRING.search(line):
                 m = _RAW_SQL.search(line)
                 if m:
                     queries.append(

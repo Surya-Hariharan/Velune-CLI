@@ -7,11 +7,13 @@ from collections.abc import Callable
 from pathlib import Path
 
 from velune.cognition.firewall import CognitiveFirewall
+from velune.core.pyast import parse_or_none
 from velune.repository.file_scan import sha256_file as _sha256_file
 from velune.repository.parser import RepositorySnapshotParser
 from velune.repository.scanner import FilesystemScanner
 from velune.repository.schemas import (
     MAX_STRUCTURAL_PARSE_BYTES,
+    PARSER_VERSION,
     RepositoryFile,
     RepositoryLanguage,
     RepositorySnapshot,
@@ -155,7 +157,11 @@ class RepositoryIndexer:
 
                 # Check cache match
                 cached_entry = cache.get(rel_path)
-                if cached_entry and cached_entry.get("sha256") == sha:
+                if (
+                    cached_entry
+                    and cached_entry.get("sha256") == sha
+                    and cached_entry.get("parser_version") == PARSER_VERSION
+                ):
                     # Restore from cache
                     symbols = [RepositorySymbol(**s) for s in cached_entry.get("symbols", [])]
                     language = RepositoryLanguage(cached_entry.get("language", "unknown"))
@@ -203,6 +209,7 @@ class RepositoryIndexer:
                         "size_bytes": size_bytes,
                         "symbols": [],
                         "metadata": file_metadata,
+                        "parser_version": PARSER_VERSION,
                     }
                     continue
 
@@ -211,8 +218,11 @@ class RepositoryIndexer:
 
                 # SECURITY: Scan for injection before any processing
                 file_metadata = {}
-                scan_result = self.firewall.scan_file_for_injection(str(file_path), code)
+                # Parsed once for both the firewall and the symbol parser.
+                tree = parse_or_none(code) if file_path.suffix.lower() == ".py" else None
+                scan_result = self.firewall.scan_file_for_injection(str(file_path), code, tree)
                 if not scan_result["is_safe"]:
+                    tree = None  # it describes the original text, not the sanitized one
                     # DEBUG per-file, not WARNING: scanning Velune's own
                     # source (e.g. the firewall's own pattern definitions)
                     # trips this near-100% of the time as a false positive.
@@ -235,7 +245,7 @@ class RepositoryIndexer:
                     file_metadata["opaque"] = True
                     file_metadata["opaque_reason"] = "detected generated-file marker"
                 else:
-                    symbols, edges = self.parser.parse(file_path, code)
+                    symbols, edges = self.parser.parse(file_path, code, tree)
 
                 file_rec = RepositoryFile(
                     path=rel_path,
@@ -255,6 +265,7 @@ class RepositoryIndexer:
                     "size_bytes": size_bytes,
                     "symbols": [s.model_dump() for s in symbols],
                     "metadata": file_metadata,
+                    "parser_version": PARSER_VERSION,
                 }
             except Exception:
                 # Gracefully ignore parsing failures of single files
@@ -270,8 +281,9 @@ class RepositoryIndexer:
             # half-written cache and mistakes it for "no index".
             tmp_path = self.cache_path.with_suffix(".json.tmp")
             try:
+                # dumps, not dump: only dumps uses the C encoder, and nobody reads this by eye.
                 with open(tmp_path, "w", encoding="utf-8") as f:
-                    json.dump(new_cache, f, indent=2)
+                    f.write(json.dumps(new_cache))
                 os.replace(tmp_path, self.cache_path)
             except BaseException:
                 tmp_path.unlink(missing_ok=True)  # keep the last valid cache, drop the partial

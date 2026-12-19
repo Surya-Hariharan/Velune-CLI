@@ -25,6 +25,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from velune.core.pyast import child_statements
 from velune.repository.schemas import (
     EXTENSION_LANGUAGE_MAP,
     RepositoryEdge,
@@ -36,7 +37,7 @@ from velune.repository.schemas import (
 logger = logging.getLogger("velune.repository.parser")
 
 
-def _leading_decorator_texts(code: str, def_line_idx: int) -> list[str]:
+def _leading_decorator_texts(lines: list[str], def_line_idx: int) -> list[str]:
     """Collect consecutive ``@decorator`` lines immediately above a def/class line.
 
     Text-based rather than tree-node-based: tree-sitter's Python grammar
@@ -44,9 +45,10 @@ def _leading_decorator_texts(code: str, def_line_idx: int) -> list[str]:
     node, and depending on its exact sibling structure here isn't worth it
     when this module already falls back to raw-text regex extraction
     elsewhere inside the tree-sitter walk (e.g. import-statement handling).
-    ``def_line_idx`` is 0-indexed (tree-sitter's ``node.start_point[0]``).
+    ``def_line_idx`` is 0-indexed (tree-sitter's ``node.start_point[0]``), so *lines*
+    must be split on ``"\\n"`` alone, as tree-sitter counts them: ``str.splitlines``
+    also splits on form feeds and other separators.
     """
-    lines = code.splitlines()
     decorators: list[str] = []
     i = def_line_idx - 1
     while i >= 0:
@@ -177,10 +179,14 @@ class RepositorySnapshotParser:
         return bool(self.languages)
 
     def parse(
-        self, file_path: Path, code: str
+        self, file_path: Path, code: str, tree: ast.Module | None = None
     ) -> tuple[list[RepositorySymbol], list[RepositoryEdge]]:
-        """Parses source code from file_path, leveraging tree-sitter or fallbacks."""
+        """Parses source code from file_path, leveraging tree-sitter or fallbacks.
+
+        *tree* is the syntax tree of exactly this *code*, if the caller already has it.
+        """
         if file_path.suffix.lower() == ".ipynb":
+            tree = None
             code = self._extract_notebook_source(code)
             if not code:
                 return [], []
@@ -200,7 +206,7 @@ class RepositorySnapshotParser:
         if symbols is None or edges is None:
             # Fallbacks
             if lang == RepositoryLanguage.PYTHON:
-                symbols, edges = self._parse_python_ast(file_path, code)
+                symbols, edges = self._parse_python_ast(file_path, code, tree)
             else:
                 symbols, edges = self._parse_regex(file_path, code, lang)
 
@@ -410,7 +416,13 @@ class RepositorySnapshotParser:
         if lang.value not in self._parsers:
             self._parsers[lang.value] = _TS_PARSER_CLS(self.languages[lang.value])
         parser = self._parsers[lang.value]
-        tree = parser.parse(bytes(code, "utf8"))
+        # Node offsets count bytes, so names are cut from the bytes, never from *code*.
+        source = code.encode("utf-8")
+        lines = code.split("\n")
+        tree = parser.parse(source)
+
+        def text_of(node: Any) -> str:
+            return source[node.start_byte : node.end_byte].decode("utf-8", errors="replace")
 
         symbols: list[RepositorySymbol] = []
         edges: list[RepositoryEdge] = []
@@ -428,14 +440,12 @@ class RepositorySnapshotParser:
                 if node_type == "class_definition":
                     name_node = node.child_by_field_name("name")
                     if name_node:
-                        name = code[name_node.start_byte : name_node.end_byte]
+                        name = text_of(name_node)
                         kind = RepositorySymbolKind.CLASS
                         current_class = name
                         superclasses_node = node.child_by_field_name("superclasses")
                         if superclasses_node is not None:
-                            bases_text = code[
-                                superclasses_node.start_byte : superclasses_node.end_byte
-                            ]
+                            bases_text = text_of(superclasses_node)
                             bases = [
                                 b.strip() for b in bases_text.strip("()").split(",") if b.strip()
                             ]
@@ -444,25 +454,25 @@ class RepositorySnapshotParser:
                 elif node_type == "function_definition":
                     name_node = node.child_by_field_name("name")
                     if name_node:
-                        name = code[name_node.start_byte : name_node.end_byte]
+                        name = text_of(name_node)
                         kind = (
                             RepositorySymbolKind.METHOD
                             if parent_class
                             else RepositorySymbolKind.FUNCTION
                         )
-                        decorators = _leading_decorator_texts(code, node.start_point[0])
+                        decorators = _leading_decorator_texts(lines, node.start_point[0])
                         if decorators:
                             metadata["decorators"] = decorators
                         if name == "__init__":
                             params_node = node.child_by_field_name("parameters")
                             if params_node is not None:
-                                params_text = code[params_node.start_byte : params_node.end_byte]
+                                params_text = text_of(params_node)
                                 param_types = re.findall(r":\s*([\w.]+)", params_text)
                                 param_types = [t for t in param_types if t != "self"]
                                 if param_types:
                                     metadata["param_types"] = param_types
                 elif node_type in ("import_statement", "import_from_statement"):
-                    text = code[node.start_byte : node.end_byte]
+                    text = text_of(node)
                     for match in re.finditer(r"(?:import|from)\s+([\w.]+)", text):
                         target = match.group(1)
                         symbols.append(
@@ -483,20 +493,20 @@ class RepositorySnapshotParser:
                 if node_type == "class_declaration":
                     name_node = node.child_by_field_name("name")
                     if name_node:
-                        name = code[name_node.start_byte : name_node.end_byte]
+                        name = text_of(name_node)
                         kind = RepositorySymbolKind.CLASS
                         current_class = name
                 elif node_type in ("function_declaration", "method_definition"):
                     name_node = node.child_by_field_name("name")
                     if name_node:
-                        name = code[name_node.start_byte : name_node.end_byte]
+                        name = text_of(name_node)
                         kind = (
                             RepositorySymbolKind.METHOD
                             if parent_class
                             else RepositorySymbolKind.FUNCTION
                         )
                 elif node_type == "import_statement":
-                    text = code[node.start_byte : node.end_byte]
+                    text = text_of(node)
                     match = re.search(r"from\s+['\"]([^'\"]+)['\"]", text)
                     if match:
                         target = match.group(1)
@@ -516,7 +526,7 @@ class RepositorySnapshotParser:
             # Go types
             elif lang == RepositoryLanguage.GO:
                 if node_type == "type_declaration":
-                    text = code[node.start_byte : node.end_byte]
+                    text = text_of(node)
                     match = re.search(r"type\s+(\w+)\s+(?:struct|interface)", text)
                     if match:
                         name = match.group(1)
@@ -525,15 +535,15 @@ class RepositorySnapshotParser:
                 elif node_type == "function_declaration":
                     name_node = node.child_by_field_name("name")
                     if name_node:
-                        name = code[name_node.start_byte : name_node.end_byte]
+                        name = text_of(name_node)
                         kind = RepositorySymbolKind.FUNCTION
                 elif node_type == "method_declaration":
                     name_node = node.child_by_field_name("name")
                     if name_node:
-                        name = code[name_node.start_byte : name_node.end_byte]
+                        name = text_of(name_node)
                         kind = RepositorySymbolKind.METHOD
                 elif node_type == "import_spec":
-                    text = code[node.start_byte : node.end_byte]
+                    text = text_of(node)
                     match = re.search(r"['\"]([^'\"]+)['\"]", text)
                     if match:
                         target = match.group(1)
@@ -555,20 +565,20 @@ class RepositorySnapshotParser:
                 if node_type in ("struct_item", "impl_item"):
                     name_node = node.child_by_field_name("name")
                     if name_node:
-                        name = code[name_node.start_byte : name_node.end_byte]
+                        name = text_of(name_node)
                         kind = RepositorySymbolKind.CLASS
                         current_class = name
                 elif node_type == "function_item":
                     name_node = node.child_by_field_name("name")
                     if name_node:
-                        name = code[name_node.start_byte : name_node.end_byte]
+                        name = text_of(name_node)
                         kind = (
                             RepositorySymbolKind.METHOD
                             if parent_class
                             else RepositorySymbolKind.FUNCTION
                         )
                 elif node_type == "use_declaration":
-                    text = code[node.start_byte : node.end_byte]
+                    text = text_of(node)
                     match = re.search(r"use\s+([^;]+);", text)
                     if match:
                         target = match.group(1).strip()
@@ -607,13 +617,14 @@ class RepositorySnapshotParser:
         return symbols, edges
 
     def _parse_python_ast(
-        self, file_path: Path, code: str
+        self, file_path: Path, code: str, tree: ast.Module | None = None
     ) -> tuple[list[RepositorySymbol], list[RepositoryEdge]]:
         """Standard Python AST library fallback."""
-        try:
-            tree = ast.parse(code)
-        except SyntaxError:
-            return [], []
+        if tree is None:
+            try:
+                tree = ast.parse(code)
+            except SyntaxError:
+                return [], []
 
         symbols: list[RepositorySymbol] = []
         edges: list[RepositoryEdge] = []
@@ -622,6 +633,11 @@ class RepositorySnapshotParser:
         class PythonVisitor(ast.NodeVisitor):
             def __init__(self) -> None:
                 self.class_stack: list[str] = []
+
+            def generic_visit(self, node: ast.AST) -> None:
+                # Everything visited below is a statement, so expressions are skipped.
+                for child in child_statements(node):
+                    self.visit(child)
 
             def visit_ClassDef(self, node: ast.ClassDef) -> None:
                 doc = ast.get_docstring(node)

@@ -76,10 +76,7 @@ class KnowledgeGraphPatcher:
     def _get_volatility_cached(self) -> dict[str, int]:
         """TTL-cached ``GitTracker.get_all_file_volatility`` — reflects commit
         history, not local edits, so recomputing it on every patch (every
-        few seconds while the tree is dirty) would be pure waste. Not
-        locked against concurrent access from parallel ``_parse_file``
-        threads; a stale-cache race just means an occasional redundant
-        git-log call, not an incorrect one.
+        few seconds while the tree is dirty) would be pure waste.
         """
         now = time.time()
         if self._volatility_cache is not None:
@@ -130,19 +127,16 @@ class KnowledgeGraphPatcher:
 
         to_process = delta.to_add + delta.to_update
         if to_process:
-            # Parse files concurrently (bounded by to_thread)
-            parse_tasks = [
-                asyncio.create_task(
-                    asyncio.to_thread(self._parse_file, rel_path, rename_source_of.get(rel_path)),
-                    name=f"kg-patch-{rel_path}",
-                )
-                for rel_path in to_process
-            ]
-            parse_results = await asyncio.gather(*parse_tasks, return_exceptions=True)
-
-            for rel_path, parsed in zip(to_process, parse_results, strict=False):
-                if isinstance(parsed, Exception):
-                    logger.debug("Patcher: parse failed for %s: %s", rel_path, parsed)
+            # One worker thread at a time. Parsing holds the GIL, so running files side by side
+            # finishes no sooner and leaves the event loop, and so the prompt, waiting its turn
+            # behind every thread. Awaiting each file also lets a cancelled patch stop promptly.
+            for rel_path in to_process:
+                try:
+                    parsed = await asyncio.to_thread(
+                        self._parse_file, rel_path, rename_source_of.get(rel_path)
+                    )
+                except Exception as exc:
+                    logger.debug("Patcher: parse failed for %s: %s", rel_path, exc)
                     result.errors += 1
                     continue
                 if parsed is None:
