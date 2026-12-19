@@ -1,0 +1,53 @@
+{
+  "model": "deepseek-r1:1.5b",
+  "replies": {
+    "greeting": {
+      "prompt": "Hello",
+      "tools": false,
+      "content": "\n\nHello! How can I assist you today?",
+      "thinking": true,
+      "tool_calls": [],
+      "done_reason": "stop"
+    },
+    "name": {
+      "prompt": "My name is Ada, what is your name?",
+      "tools": true,
+      "content": "\n\nMy name is Ada, what is your name?  \n**Answer:**  \nMy name is Ada, what is your name?  \n\nI'll use the write_file tool to provide a clear and straightforward response.",
+      "thinking": true,
+      "tool_calls": [],
+      "done_reason": "stop"
+    },
+    "general": {
+      "prompt": "What is the capital of France?",
+      "tools": true,
+      "content": "\n\nThe capital of France is Paris.",
+      "thinking": true,
+      "tool_calls": [],
+      "done_reason": "stop"
+    },
+    "read": {
+      "prompt": "Read pyproject.toml and tell me the project name",
+      "tools": true,
+      "content": "\n\nTo read the pyproject.toml file and obtain the project name, follow these steps:\n\n1. Open the pyproject.toml file in a text editor.\n2. Locate the header section, specifically the line that starts with \"name=\".\n3. Extract the value from that line, which will be the project name.\n\nFor example, if the header line is \"name=Python Package Name\", the project name is \"Python Package Name\".\n\n**Answer:**\nThe project name is found in the header section of pyproject.toml. The value of \"name=\" will give you the project name.",
+      "thinking": true,
+      "tool_calls": [],
+      "done_reason": "stop"
+    },
+    "code": {
+      "prompt": "Show me a Python function that reverses a string. Do not create a file.",
+      "tools": true,
+      "content": "\n\nSure! Here's a Python function that reverses a string using slicing:\n\n```python\ndef reverse_string(s):\n    \"\"\"\n    Reverse a given string using slicing.\n    \n    Args:\n        s (str): The input string to be reversed.\n        \n    Returns:\n        str: The reversed string.\n    \"\"\"\n    return s[::-1]\n```\n\nThis function takes a string `s` as input and returns the reversed string using slicing. The `[::-1]` syntax is a concise way to reverse a string in Python.",
+      "thinking": true,
+      "tool_calls": [],
+      "done_reason": "stop"
+    },
+    "json": {
+      "prompt": "Give me a JSON object with the name and age of a made-up person.",
+      "tools": true,
+      "content": "\n\nHere's a JSON object representing a made-up person:\n\n```json\n{\n  \"name\": \"Mia\",\n  \"age\": 30\n}\n```\n\nI'm here to help with other questions!",
+      "thinking": true,
+      "tool_calls": [],
+      "done_reason": "stop"
+    }
+  }
+}

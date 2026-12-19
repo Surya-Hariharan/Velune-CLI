@@ -7,12 +7,14 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
 from rich.console import Console
 
 from velune.cli.handlers.tool_chat import (
     TurnProviderError,
     _make_approver,
     _ToolActivityUI,
+    is_small_talk,
     run_tool_chat,
     tool_loop_available,
 )
@@ -417,3 +419,47 @@ async def test_outside_workspace_is_confirmed_even_in_auto(tmp_path):
     gate = _gate(repl, ExecutionMode.AUTO)
     outside = str(tmp_path / "elsewhere" / "x.txt")
     assert not await _check(gate, _write_tool(ws), {"file_path": outside, "content": ""})
+
+
+# ── Small talk with a local model ───────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "text", ["Hello", "hi there!", "Hey Velune", "good morning", "Thanks a lot!", "hi, thanks :)"]
+)
+def test_small_talk_is_recognised(text):
+    assert is_small_talk(text)
+
+
+@pytest.mark.parametrize(
+    "text", ["", "Hi, fix main.py", "hello world in rust", "thanks, now run the tests", "history"]
+)
+def test_requests_are_not_small_talk(text):
+    assert not is_small_talk(text)
+
+
+@pytest.mark.parametrize(
+    ("local", "prompt", "offered"),
+    [(True, "Hello", False), (True, "Hi, fix main.py", True), (False, "Hello", True)],
+)
+async def test_a_local_model_is_offered_no_tools_for_a_greeting(tmp_path, local, prompt, offered):
+    repl = _fake_repl(tmp_path, registry=_reg())
+    provider = ScriptedProvider([_text("Hello!")])
+    model = _model().model_copy(update={"is_local": local})
+    request = InferenceRequest(
+        model_id="test-model", messages=[{"role": "user", "content": prompt}]
+    )
+    result = await run_tool_chat(repl, model, provider, request)
+    assert result.content == "Hello!"
+    assert bool(provider.requests[0].tools) is offered
+
+
+async def test_a_failed_greeting_does_not_mark_the_model_as_tool_less(tmp_path):
+    repl = _fake_repl(tmp_path, registry=_reg())
+    model = _model().model_copy(update={"is_local": True})
+    request = InferenceRequest(
+        model_id="test-model", messages=[{"role": "user", "content": "Hello"}]
+    )
+    provider = ScriptedProvider([InferenceError("bad gateway")])
+    assert await run_tool_chat(repl, model, provider, request) is None
+    assert repl._tools_unsupported_models == set()

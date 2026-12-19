@@ -33,6 +33,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **Ollama models no longer answer in raw JSON, tags or `<think>` text.** Velune now recognises every tool-call
+  format found in the Ollama library (Qwen, Hermes, Mistral, Llama, Granite, Phi, Command R, DeepSeek and more),
+  whatever the model is called, and runs the call instead of printing it. Answers wrapped in a made-up tool
+  (`{"name": "answer", ...}`) are unwrapped, and thinking and stray end tokens are hidden.
+- **Local models answer simple questions instead of calling a tool.** They are told to reply in plain text unless
+  the request needs the workspace, and a bare greeting offers no tools. Models without tool support are told so,
+  rather than inventing file contents.
+- **Ollama models are no longer limited to 4,096 tokens of context.** Velune picks the largest window, from 8,192
+  to 32,768 tokens, that keeps the model on the GPU, and asks Ollama for it; before, Ollama silently dropped the
+  start of longer conversations. On an 8 GB card `qwen2.5-coder:7b` gets 24,576 and `mistral:7b` 12,288. `num_ctx`
+  in a Modelfile or `OLLAMA_CONTEXT_LENGTH` overrides it. The prompt budget now also counts the tool definitions.
+- A blank reply caused by Ollama discarding a call to an unknown tool is asked once more without tools.
+- Code blocks and JSON answers from Ollama models appear as they are written, not only when the reply ends.
 - **Wrong symbols in files with non-ASCII text, with the `[parsing]` extra.** One accented letter, arrow or emoji
   shifted the names of every class and function after it, and dropped imports from the dependency graph.
   Indexes built by earlier versions are rebuilt once, automatically.

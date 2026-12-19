@@ -1,0 +1,61 @@
+{
+  "model": "qwen3:4b",
+  "replies": {
+    "greeting": {
+      "prompt": "Hello",
+      "tools": false,
+      "content": "Hello! How can I assist you today?",
+      "thinking": true,
+      "tool_calls": [],
+      "done_reason": "stop"
+    },
+    "name": {
+      "prompt": "My name is Ada, what is your name?",
+      "tools": true,
+      "content": "My name is Qwen3.",
+      "thinking": true,
+      "tool_calls": [],
+      "done_reason": "stop"
+    },
+    "general": {
+      "prompt": "What is the capital of France?",
+      "tools": true,
+      "content": "The capital of France is Paris.",
+      "thinking": true,
+      "tool_calls": [],
+      "done_reason": "stop"
+    },
+    "read": {
+      "prompt": "Read pyproject.toml and tell me the project name",
+      "tools": true,
+      "content": "",
+      "thinking": true,
+      "tool_calls": [
+        {
+          "index": 0,
+          "name": "read_file",
+          "arguments": {
+            "file_path": "pyproject.toml"
+          }
+        }
+      ],
+      "done_reason": "stop"
+    },
+    "code": {
+      "prompt": "Show me a Python function that reverses a string. Do not create a file.",
+      "tools": true,
+      "content": "Here's a Python function that reverses a string:\n\n```python\ndef reverse_string(s):\n    return s[::-1]\n```\n\nThis function uses Python slicing to reverse the input string efficiently. For example:\n```python\nprint(reverse_string(\"hello\"))  # Output: \"olleh\"\n```",
+      "thinking": true,
+      "tool_calls": [],
+      "done_reason": "stop"
+    },
+    "json": {
+      "prompt": "Give me a JSON object with the name and age of a made-up person.",
+      "tools": true,
+      "content": "",
+      "thinking": true,
+      "tool_calls": [],
+      "done_reason": "length"
+    }
+  }
+}

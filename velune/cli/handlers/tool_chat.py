@@ -242,6 +242,20 @@ def _summarize_result(
     return [(_RESULT_STYLE, "Done")]
 
 
+# The whole message must be one of these: "hi, fix main.py" is a request.
+_SMALL_TALK = re.compile(
+    r"(?:(?:hi+|hello+|hey+|hiya|yo|greetings|good (?:morning|afternoon|evening|night)"
+    r"|thanks|thank you|thx|bye|goodbye|see you)(?: (?:there|again|velune|all|everyone"
+    r"|so much|very much|a lot))?[\s,.!?:)]*)+",
+    re.IGNORECASE,
+)
+
+
+def is_small_talk(text: str) -> bool:
+    """True when *text* is only a greeting, thanks or goodbye."""
+    return bool(_SMALL_TALK.fullmatch(" ".join(text.split())))
+
+
 def tool_loop_available(repl: VeluneREPL, model: ModelDescriptor, provider: Any) -> bool:
     """Cheap gate: should this chat turn attempt the native tool loop?"""
     config = getattr(repl.runtime, "config", None)
@@ -284,6 +298,55 @@ def tool_loop_available(repl: VeluneREPL, model: ModelDescriptor, provider: Any)
         return repl.container.get("runtime.tool_registry") is not None
     except Exception:
         return False
+
+
+async def sync_context_window(repl: VeluneREPL, model: ModelDescriptor, provider: Any) -> None:
+    """Update *model* to the window its provider will really run it with.
+
+    Saved model records can be older than the current window (a smaller default,
+    a changed Modelfile, another GPU), and everything downstream budgets from
+    ``model.context_length``. Only Ollama reports one; never raises.
+    """
+    if not model.is_local or not hasattr(provider, "context_window"):
+        return
+    try:
+        window = await provider.context_window(model.model_id)
+    except Exception as exc:
+        _log.debug("Context window unknown for %s: %s", model.model_id, exc)
+        return
+    if isinstance(window, int) and window > 0 and window != model.context_length:
+        model.context_length = window
+        tracker = getattr(repl, "_context_tracker", None)
+        if tracker is not None and repl.active_model is model:
+            tracker.max_tokens = window
+
+
+def tool_definition_tokens(repl: VeluneREPL, model: ModelDescriptor, provider: Any) -> int:
+    """Roughly how many tokens the tool definitions add to each request of a turn."""
+    try:
+        if not tool_loop_available(repl, model, provider):
+            return 0
+        from velune.orchestration.tool_loop import ToolLoopRunner
+
+        runner = ToolLoopRunner(
+            provider,
+            repl.container.get("runtime.tool_registry"),
+            mcp_registry=getattr(repl, "_mcp_registry", None),
+        )
+        return len(json.dumps(runner.build_tool_definitions())) // 4
+    except Exception as exc:
+        _log.debug("Could not measure the tool definitions: %s", exc)
+        return 0
+
+
+def _max_result_chars(model: ModelDescriptor) -> int:
+    """Longest tool result to send back: one file must not fill a small window.
+
+    At about 4 characters per token this is an eighth of a local model's window.
+    """
+    if not model.is_local:
+        return 16_000
+    return min(16_000, max(4_000, int(model.context_length or 0) // 2))
 
 
 def reset_integration_tools(repl: VeluneREPL) -> None:
@@ -405,6 +468,12 @@ async def run_tool_chat(
     if not tool_loop_available(repl, model, provider):
         return None
 
+    # Small local models answer "Hello" with a tool call when tools are offered.
+    # Offer none for a bare greeting; an empty list runs a single plain turn.
+    small_talk = bool(model.is_local) and is_small_talk(_last_user_text(request.messages))
+    if small_talk:
+        request = request.model_copy(update={"tools": []})
+
     registry = repl.container.get("runtime.tool_registry")
     workspace = repl.container.get("runtime.workspace")
     config = getattr(repl.runtime, "config", None)
@@ -443,6 +512,7 @@ async def run_tool_chat(
         approver=_make_approver(repl, ui, intent_confidence=intent_confidence),
         ctx=ctx,
         max_turns=max_turns,
+        max_result_chars=_max_result_chars(model),
         on_event=ui.on_event,
         dynamic_tools=_integration_source(repl, request, Path(workspace) if workspace else None),
     )
@@ -516,6 +586,8 @@ async def run_tool_chat(
         if ui.any_tool_ran:
             # Tools already had side effects; do not silently replay the turn.
             raise
+        if small_talk:
+            return None  # no tools were sent, so this says nothing about tool support
         repl._tools_unsupported_models.add(model.model_id)
         _log.info(
             "Provider rejected tool payload for %s; falling back to plain chat: %s",
