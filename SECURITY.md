@@ -266,6 +266,15 @@ isolation is available only through the optional Docker sandbox described below.
   be on the allowlist. Setting one, for a single command or in the repository's config, is
   high-risk and is confirmed in every mode, as is any `git config --global`/`--system`
   write. `git grep --no-index`/`--untracked` asks too, because it reads ignored files.
+- **Commands that act beyond the project ask first.** Cloud, Kubernetes, infrastructure and
+  hosting tools (`aws`, `gcloud`, `az`, `kubectl`, `helm`, `terraform`, `pulumi`, `cdk`, `vercel`
+  …) are high-risk in every mode unless the command is a known read such as `kubectl get` or
+  `terraform plan`. So are publishing to or changing a package registry (`npm unpublish`,
+  `cargo yank`), stopping services or the computer, and bulk deletion with `find -delete`,
+  `rsync --delete` or `robocopy /MIR`. This also applies through `npx`, `npm exec`, `uv run`,
+  `env` and similar starters. A script that calls such a tool (`npm run deploy`,
+  `make deploy`) is not detected. The cloud tools are not on the default executable
+  allowlist, so these rules matter once you add them.
 - **Commits that would add a credentials file ask first.** The `git_commit` tool stages
   every change by default; if that includes a file `read_file` treats as a secret (`.env`,
   a private key, `.npmrc`, `.git-credentials` …) the commit is confirmed in every mode and

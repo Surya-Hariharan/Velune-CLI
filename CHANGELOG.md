@@ -8,6 +8,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Security
+
+- **Auto mode now asks before commands that change things outside the project.** `find -delete`,
+  `npm unpublish`, `cargo yank` and, if you added them to `allowed_executables`, tools such as `terraform`,
+  `kubectl` and `aws` were treated like an ordinary edit and ran without asking. Read-only uses such as
+  `terraform plan` and `kubectl get` are unchanged.
+
 ### Changed
 
 - **Indexing a repository is three to four times faster.** On Velune's own code (868 files), a first index

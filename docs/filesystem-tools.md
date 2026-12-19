@@ -140,6 +140,8 @@ a folder swapped for a link after approval is still caught.
 High-risk changes include:
 - recursive folder deletion and deleting the workspace root;
 - secret files (`.env`, keys, `~/.ssh`), which also need approval to read;
+- commands that change cloud or Kubernetes resources, deploy, publish packages or delete in bulk
+  (see [SECURITY.md](../SECURITY.md));
 - the **protected paths** below.
 
 High-risk approvals are never covered by a session-wide "always allow".
