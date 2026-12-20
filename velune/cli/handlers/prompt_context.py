@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -44,6 +45,8 @@ _WARM_GATED_KEYS = ("runtime.retrieval", "runtime.three_brain_coordinator")
 _WARMUP_WAIT_S = 3.0
 _REPO_SNAPSHOT_BASE_TOKENS = 2500
 _REPO_SNAPSHOT_BIASED_TOKENS = 4000
+# More changed lines than this and the summary is sent afresh instead.
+_MAX_SUMMARY_CHANGES = 40
 
 # Intents whose turn benefits most from deep retrieval, so they use the
 # session mode's full retrieval_depth rather than a half-depth default.
@@ -403,10 +406,23 @@ async def _repository_snapshot_chunks(
     # full repository index, and the first prompt in an unindexed repo must not
     # wait for the whole tree. The background auto-index warms the cache anyway,
     # so a timeout costs this turn some context, not the feature.
-    from velune.swarm.setup import repository_texts
+    from velune.swarm.setup import repository_texts, wrap_untrusted
 
     wrapped, wrapped_drift = await repository_texts(repl.container, max_snapshot_tokens)
+    wrapped, changes = _keep_summary(repl, wrapped)
     chunks: list[ContextChunk] = []
+    if changes:
+        changes = wrap_untrusted(repl.container, "repository_changes", changes)
+        chunks.append(
+            ContextChunk(
+                section=ContextSection.REPOSITORY_CHANGES,
+                content=changes,
+                token_count=estimate_tokens(changes),
+                source="repository_cognition",
+                trust_score=0.9,
+                priority=0.6,
+            )
+        )
     if wrapped:
         chunks.append(
             ContextChunk(
@@ -430,6 +446,50 @@ async def _repository_snapshot_chunks(
             )
         )
     return chunks
+
+
+@dataclass
+class _SentSummary:
+    """The repository summary this conversation started with."""
+
+    workspace: str
+    text: str
+    history_length: int
+
+
+def _keep_summary(repl: Any, current: str) -> tuple[str, str]:
+    """The summary to send, and the lines that changed since it was first sent.
+
+    The summary sits in front of the conversation, so a new version of it (one more
+    uncommitted file is enough) would make a local engine read the whole conversation
+    again. The first version is kept, and changes are sent after the history. It is
+    replaced when that costs nothing (the history was cleared or compacted, or the
+    workspace changed) or when too much of it is out of date.
+    """
+    workspace = str(repl.container.get("runtime.workspace") or "")
+    length = len(repl._conversation)
+    sent = getattr(repl, "_sent_summary", None)
+    if (
+        isinstance(sent, _SentSummary)
+        and sent.workspace == workspace
+        and length >= sent.history_length
+    ):
+        if not current:  # it could not be read in time this turn
+            return sent.text, ""
+        old, new = sent.text.splitlines(), current.splitlines()
+        known, present = set(old), set(new)
+        added = [line for line in new if line not in known]
+        gone = [line for line in old if line not in present]
+        if len(added) + len(gone) <= min(_MAX_SUMMARY_CHANGES, len(old) // 2):
+            sent.history_length = length
+            parts = []
+            if added:
+                parts.append("Now in the repository summary:\n" + "\n".join(added))
+            if gone:
+                parts.append("No longer in it:\n" + "\n".join(gone))
+            return sent.text, "\n".join(parts)
+    repl._sent_summary = _SentSummary(workspace, current, length) if current else None
+    return current, ""
 
 
 def _execution_mode_instructions(repl: Any, workspace: Path) -> str:

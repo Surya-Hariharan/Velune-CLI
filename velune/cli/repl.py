@@ -100,6 +100,8 @@ class VeluneREPL:
         self._project_profile = self._load_project_profile()
         self._registry = self._build_registry()
         self._episodic_session_id: str | None = None
+        # The repository summary this conversation started with (prompt_context._keep_summary).
+        self._sent_summary: Any = None
         self._cached_branch: str | None = None
         self._branch_last_checked: float = 0.0
         from velune.context.utilization import ContextUtilizationTracker

@@ -11,18 +11,21 @@ from enum import IntEnum
 
 
 class ContextSection(IntEnum):
-    """Canonical sections in the context window, ordered by priority.
+    """Canonical sections in the context window, in the order they are sent.
 
-    Lower numbers = higher priority in the final assembled context.
+    The most stable text comes first. A local engine or a provider cache reuses a
+    prompt only up to the first difference from the last one, so whatever changes
+    every turn belongs after the conversation history, not before it.
     Never trimmed: SYSTEM_PROMPT (always first), ARCHITECTURAL_DRIFT (urgent),
     CURRENT_PROMPT (always last).
     """
 
     SYSTEM_PROMPT = 1  # System instructions and role definition
-    ARCHITECTURAL_DRIFT = 3  # URGENT: Current violations, breaking changes
-    REPOSITORY_SNAPSHOT = 4  # File structure, detected architecture, codebase state
-    RETRIEVED_CONTEXT = 5  # Results from RetrievalPipeline (most droppable)
-    WORKING_MEMORY = 6  # Current session turns, conversation history
+    REPOSITORY_SNAPSHOT = 2  # File structure, architecture: kept as first sent
+    WORKING_MEMORY = 3  # Conversation history: only ever grows at its end
+    REPOSITORY_CHANGES = 4  # What differs from REPOSITORY_SNAPSHOT by now
+    ARCHITECTURAL_DRIFT = 5  # URGENT: Current violations, breaking changes
+    RETRIEVED_CONTEXT = 6  # Results from RetrievalPipeline (most droppable)
     CURRENT_PROMPT = 7  # The immediate user request (always last)
 
 

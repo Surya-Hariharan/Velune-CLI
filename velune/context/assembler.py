@@ -30,7 +30,7 @@ class ContextAssembler:
     1. Group chunks by section
     2. Sort groups by ContextSection (canonical order 1-7)
     3. For RETRIEVED_CONTEXT: trim to fit retrieval_allocation (drop low trust_score)
-    4. For WORKING_MEMORY: trim oldest turns to fit working_memory_allocation
+    4. For WORKING_MEMORY: drop the oldest turns, in blocks, to fit working_memory_allocation
     5. For REPOSITORY_SNAPSHOT: reduce to architecture summary if > 2000 tokens
     6. NEVER trim: SYSTEM_PROMPT, ARCHITECTURAL_DRIFT, CURRENT_PROMPT
     7. Join with clear section separators
@@ -222,11 +222,23 @@ class ContextAssembler:
     ) -> tuple[list[ContextChunk], int]:
         """Trim WORKING_MEMORY to fit allocation.
 
-        Removes oldest turns (first chunks) first to preserve recent context.
+        Removes oldest turns (first chunks) first to preserve recent context, and
+        removes them a block at a time: dropping just enough each turn would move
+        the start of the history every turn, and nothing after it could be reused.
         """
-        if sum(c.token_count for c in chunks) <= allocation:
+        total = sum(c.token_count for c in chunks)
+        if total <= allocation:
             return chunks, 0
 
+        block = max(1, allocation // 3)
+        to_drop = -(-(total - allocation) // block) * block
+        dropped = 0
+        for start, chunk in enumerate(chunks):
+            if dropped >= to_drop:
+                return chunks[start:], dropped
+            dropped += chunk.token_count
+
+        # The newest turns alone are over the allocation: keep whatever still fits.
         # Keep chunks from the end (most recent turns) first
         kept_chunks = []
         tokens_used = 0
@@ -235,10 +247,7 @@ class ContextAssembler:
                 kept_chunks.insert(0, chunk)
                 tokens_used += chunk.token_count
 
-        tokens_trimmed = sum(c.token_count for c in chunks) - sum(
-            c.token_count for c in kept_chunks
-        )
-        return kept_chunks, tokens_trimmed
+        return kept_chunks, total - tokens_used
 
     def _trim_repository_snapshot(self, chunks: list[ContextChunk]) -> list[ContextChunk]:
         """Reduce REPOSITORY_SNAPSHOT to fit within a 2000-token budget.

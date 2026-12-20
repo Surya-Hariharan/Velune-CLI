@@ -26,6 +26,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **Long tool results keep every field.** A long result used to be cut at a fixed length, so a noisy `stdout` could
   hide `stderr`. Structured results now keep all their fields and only the long ones are shortened.
 
+- **Prompts keep their stable text first.** Instructions, the repository summary and the conversation now come before
+  anything that changes each turn, and changes to the summary are sent as a short list after the conversation. This lets
+  local servers and provider caches reuse more of the last prompt. In a six-turn test on a local model, later turns had
+  11% fewer tokens to read again, but the total wait did not improve.
+
 ### Removed
 
 - Code that nothing ran: unused type modules (`core/types/agent`, `task`, `memory`), the old orchestration
