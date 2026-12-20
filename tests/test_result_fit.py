@@ -80,3 +80,19 @@ def test_any_structure_fits_and_stays_valid_json():
                 assert {"a", "b"} <= json.loads(fitted).keys()
                 checked += 1
     assert checked > 20
+
+
+def test_many_fields_are_shortened_before_any_is_dropped():
+    result = {f"k{i}": "x" * 100 for i in range(60)}
+    data = json.loads(fit_result(json.dumps(result), 4_000))
+    assert list(data) == list(result)
+
+
+def test_deeply_nested_objects_stay_objects():
+    result = {"message": "x" * 6_000}
+    for _ in range(8):
+        result = {"data": result}
+    data = json.loads(fit_result(json.dumps(result), 4_000))
+    for _ in range(8):
+        data = data["data"]
+    assert "characters cut" in data["message"]

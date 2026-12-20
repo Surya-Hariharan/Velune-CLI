@@ -13,8 +13,8 @@ from typing import Any
 #: Command output puts the error last, so the end of a long field gets more room than the start.
 _HEAD_SHARE = 0.4
 #: A field is never given less than this, or only the "cut" note would be left of it.
-_MIN_FIELD = 80
-_MAX_DEPTH = 6
+_MIN_FIELD = 48
+_MAX_DEPTH = 20
 
 
 def fit_result(text: str, limit: int) -> str:
