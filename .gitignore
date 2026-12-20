@@ -50,6 +50,10 @@ pip-log.txt
 /wheels/
 /installer/
 
+# Rust engine: build output and local caches
+/engine/**/target/
+/engine/**/.seismic-cache/
+
 # Tests, linters and profilers
 .pytest_cache/
 .ruff_cache/

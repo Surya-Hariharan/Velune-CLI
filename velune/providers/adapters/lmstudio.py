@@ -49,6 +49,9 @@ class LMStudioProvider(ModelProvider):
     # metadata["tool_calls"] chunk, which the tool loop requires for streaming.
     SUPPORTS_STREAMING_TOOL_CALLS = True
 
+    #: Server name shown in error messages.
+    LABEL = "LM Studio"
+
     #: The first request may load many GB from disk before any token. Giving up sooner cancels
     #: the load, and a retry would start it again from zero.
     FIRST_CHUNK_TIMEOUT_S = 300.0
@@ -106,7 +109,7 @@ class LMStudioProvider(ModelProvider):
                 )
             return descriptors
         except httpx.HTTPError as e:
-            raise ProviderConnectionError(f"LM Studio connection error: {e}")
+            raise ProviderConnectionError(f"{self.LABEL} connection error: {e}")
 
     async def infer(self, request: InferenceRequest) -> InferenceResponse:
         """Standard chat inference."""
@@ -144,7 +147,7 @@ class LMStudioProvider(ModelProvider):
                 tool_calls=tool_calls,
             )
         except httpx.HTTPError as e:
-            raise InferenceError(f"LM Studio completion failed: {e}")
+            raise InferenceError(f"{self.LABEL} completion failed: {e}")
 
     async def stream(self, request: InferenceRequest) -> AsyncIterator[StreamChunk]:
         """Streaming chat completions."""
@@ -195,7 +198,7 @@ class LMStudioProvider(ModelProvider):
                     # "successful" finish that would publish half-built tool calls.
                     if error_event or data.get("error"):
                         raise StreamInterruptedError(
-                            f"LM Studio stream error: {_stream_error_text(data)}"
+                            f"{self.LABEL} stream error: {_stream_error_text(data)}"
                         )
                     try:
                         choice = data["choices"][0]
@@ -205,7 +208,7 @@ class LMStudioProvider(ModelProvider):
                     reason = choice.get("finish_reason")
                     if reason == "error":
                         raise StreamInterruptedError(
-                            "LM Studio stream error: the server ended the reply"
+                            f"{self.LABEL} stream error: the server ended the reply"
                         )
                     if reason:
                         finish_reason = reason
@@ -217,19 +220,19 @@ class LMStudioProvider(ModelProvider):
             # be turned into a "finished" reply or published tool calls.
             if not (done or finish_reason):
                 raise StreamInterruptedError(
-                    "LM Studio stream ended before the reply was complete "
+                    f"{self.LABEL} stream ended before the reply was complete "
                     "(no finish_reason and no [DONE])"
                 )
             tool_calls = accumulator.finalize()
             if tool_calls:
                 if corrupt:
                     raise StreamInterruptedError(
-                        "LM Studio stream contained an unreadable frame while building tool "
+                        f"{self.LABEL} stream contained an unreadable frame while building tool "
                         "calls; refusing to run a possibly incomplete call"
                     )
                 if finish_reason not in (None, *_COMPLETE_FINISH_REASONS):
                     raise StreamInterruptedError(
-                        f"LM Studio stream stopped early ({finish_reason!r}) while building "
+                        f"{self.LABEL} stream stopped early ({finish_reason!r}) while building "
                         "tool calls; refusing to run an incomplete call"
                     )
                 yield StreamChunk(
@@ -240,13 +243,13 @@ class LMStudioProvider(ModelProvider):
         except httpx.HTTPStatusError as e:
             # The server answered and refused: a verdict on the request (e.g. a tool payload it
             # rejects), which callers may legitimately act on.
-            raise InferenceError(f"LM Studio stream failed: {e}")
+            raise InferenceError(f"{self.LABEL} stream failed: {e}")
         except httpx.TransportError as e:
             # The connection failed, dropped or timed out: this reply is lost, but nothing
             # was said about the request itself.
-            raise StreamInterruptedError(f"LM Studio stream failed: {e}")
+            raise StreamInterruptedError(f"{self.LABEL} stream failed: {e}")
         except httpx.HTTPError as e:
-            raise InferenceError(f"LM Studio stream failed: {e}")
+            raise InferenceError(f"{self.LABEL} stream failed: {e}")
 
     async def embed(self, texts: list[str], model_id: str) -> list[list[float]]:
         """Generate batch embeddings."""
@@ -261,7 +264,7 @@ class LMStudioProvider(ModelProvider):
             sorted_data = sorted(data["data"], key=lambda x: x["index"])
             return [item["embedding"] for item in sorted_data]
         except httpx.HTTPError as e:
-            raise InferenceError(f"LM Studio embedding failed: {e}")
+            raise InferenceError(f"{self.LABEL} embedding failed: {e}")
 
     async def health_check(self) -> ProviderHealth:
         return await models_health(self)

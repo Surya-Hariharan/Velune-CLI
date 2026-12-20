@@ -14,6 +14,7 @@ it.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from prompt_toolkit.formatted_text import StyleAndTextTuples
@@ -38,7 +39,8 @@ TICK_SECONDS = 0.08
 class StatusWidget(Widget):
     """Renders ``pending`` beside a spinner, then a final ✓/✗ line."""
 
-    pending: str
+    #: Text beside the spinner; a callable is asked again for each frame (progress).
+    pending: str | Callable[[], str]
 
     _tick: int = field(default=0, init=False)
     # None while running; True/False once the outcome is known.
@@ -58,7 +60,10 @@ class StatusWidget(Widget):
             frame = SPINNER_FRAMES[self._tick % len(SPINNER_FRAMES)]
             return [
                 (f"fg:{design.ACCENT}", f"\n  {frame} "),
-                (f"fg:{design.MUTED}", f"{self.pending}\n"),
+                (
+                    f"fg:{design.MUTED}",
+                    f"{self.pending() if callable(self.pending) else self.pending}\n",
+                ),
             ]
 
         if self._ok:

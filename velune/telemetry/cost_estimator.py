@@ -12,7 +12,7 @@ from velune.telemetry.token_tracker import PROVIDER_COSTS
 
 logger = logging.getLogger("velune.telemetry.cost_estimator")
 
-_LOCAL_PROVIDERS = frozenset({"ollama", "lmstudio", "llamacpp"})
+_LOCAL_PROVIDERS = frozenset({"ollama", "lmstudio", "llamacpp", "velune-engine"})
 _OPENAI_FAMILY = frozenset({"openai", "together", "fireworks", "openrouter"})
 
 

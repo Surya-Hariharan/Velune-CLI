@@ -138,7 +138,7 @@ async def run_standalone(
 async def run_with_status(
     coro: Awaitable[T],
     *,
-    pending: str,
+    pending: str | Callable[[], str],
     ok: str | Callable[[T], str],
     fail: str | Callable[[T], str],
     is_ok: Callable[[T], bool] | None = None,

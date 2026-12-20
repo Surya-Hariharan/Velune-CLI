@@ -4,3 +4,5 @@
 # (pre-commit's `language: script`, CI `run:` steps), so this isn't just a
 # style preference.
 *.sh text eol=lf
+# The engine's fixtures, patches and generated tables are compared byte by byte.
+engine/** -text

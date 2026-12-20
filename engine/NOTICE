@@ -1,0 +1,14 @@
+Velune engine
+Based on the Magnitude inference engine, Copyright 2026 Magnitude AI Inc.
+Modifications Copyright 2026 Surya HA
+
+This directory is licensed under the Apache License, Version 2.0 (see LICENSE). Velune is not affiliated with or
+endorsed by Magnitude AI Inc.
+
+The source files have been changed from the original: packages, folders, the program and its environment
+variables were renamed, branding was replaced, and parts the Velune server does not use were removed.
+
+Third-party material keeps its own notices:
+- core/templates/native: code derived from llama.cpp (LICENSE.llama.cpp) and nlohmann/json
+- seismic/backends/cuda/THIRD_PARTY.md
+- seismic-std/THIRD_PARTY.md

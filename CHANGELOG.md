@@ -8,6 +8,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- **Velune engine (experimental, Windows x64, no download yet).** `/connect velune-engine` runs mixture-of-experts models
+  larger than the GPU by streaming them from RAM and SSD. It is based on the Magnitude inference engine (Apache-2.0,
+  Magnitude AI Inc.); the source is in `engine/` and has to be built with `scripts/build_engine.py`. Velune starts it on
+  loopback with a random token and stops it on exit. Only `inkling-2-mini` has been tested end to end.
+
 ### Security
 
 - **Pressing Esc on a high-risk or outside-the-project request now refuses it.** It was treated as "allow once",
