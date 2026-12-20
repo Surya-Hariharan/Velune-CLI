@@ -26,9 +26,13 @@ class ModelPref:
 
     provider_id: str
     model_id: str
+    #: The server, where one provider id covers several (see velune.models.identity).
+    endpoint: str | None = None
 
 
-def save_active_model(provider_id: str, model_id: str, path: Path | None = None) -> None:
+def save_active_model(
+    provider_id: str, model_id: str, path: Path | None = None, *, endpoint: str | None = None
+) -> None:
     """Persist *provider_id*/*model_id* as the default model (atomic write)."""
     target = path or DEFAULT_PREFS_PATH
     try:
@@ -41,6 +45,10 @@ def save_active_model(provider_id: str, model_id: str, path: Path | None = None)
                 pass
         data["provider_id"] = provider_id
         data["model_id"] = model_id
+        if endpoint:
+            data["endpoint"] = endpoint
+        else:
+            data.pop("endpoint", None)  # never keep the previous model's server
 
         # Add to recents automatically
         recents = data.setdefault("recents", [])
@@ -68,7 +76,11 @@ def load_active_model(path: Path | None = None) -> ModelPref | None:
         if provider_id and model_id:
             from velune.providers.catalog import canonical_provider_id
 
-            return ModelPref(provider_id=canonical_provider_id(provider_id), model_id=model_id)
+            return ModelPref(
+                provider_id=canonical_provider_id(provider_id),
+                model_id=model_id,
+                endpoint=data.get("endpoint") or None,
+            )
     except Exception as exc:
         _log.warning("Could not load active model preference: %s", exc)
     return None

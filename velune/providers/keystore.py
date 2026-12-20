@@ -54,6 +54,7 @@ from velune.providers.crypto import (
     decrypt_credentials,
     encrypt_credentials,
     keyring_answered,
+    keyring_missing,
 )
 
 logger = logging.getLogger("velune.providers.keystore")
@@ -281,6 +282,18 @@ class CredentialManager:
         # keyring answered and its key still does not open the file, or the
         # decrypted content is not a credential table) means the store itself
         # cannot be used with the keys we have.
+        if isinstance(primary_error, DecryptionError) and keyring_missing():
+            # Not "locked": with no keyring on this system there is nothing to unlock, and
+            # saying so left the user unable to save, read or repair anything.
+            raise CredentialStoreError(
+                "Stored credentials could not be read: the key that protects them is not "
+                "available, and this system has no OS keyring. If they were saved with a "
+                "passphrase, set the same VELUNE_MASTER_PASSPHRASE. If they were saved where a "
+                "keyring exists (a desktop session, say), use Velune there. Otherwise that key "
+                "no longer exists: run `velune provider repair`, which moves the file aside "
+                "(not deleted), and add your keys again. Nothing was changed. "
+                f"File: {self._credentials_file}"
+            )
         if isinstance(primary_error, DecryptionError) and not keyring_answered():
             raise CredentialKeyUnavailable(
                 "Your saved keys are intact but locked: the OS keyring is not "
@@ -868,6 +881,10 @@ def is_ollama_live(timeout: float = 0.05) -> bool:
     if cached is not None and cached[2] == address and (now - cached[1]) < _OLLAMA_LIVE_TTL:
         return cached[0]
 
+    if cached is not None and cached[0] and cached[2] == address:
+        # It was up a moment ago: a slow answer on a busy computer is not a stopped server.
+        timeout = max(timeout, 0.5)
+
     import socket
 
     try:
@@ -1016,19 +1033,6 @@ def export_provider_secrets() -> dict[str, Any]:
                 }
 
     return snap
-
-
-def export_providers_json(include_keys: bool = True) -> dict[str, Any]:
-    """Produce a serialisable snapshot of all configured providers.
-
-    Kept for backward compatibility with existing callers (e.g. ``velune
-    provider backup``). New code should call :func:`export_provider_metadata`
-    or :func:`export_provider_secrets` directly instead of branching on a
-    boolean here — that keeps the secret-reading and secret-free code paths
-    statically distinguishable, which is what lets static analysis prove a
-    given call site can never observe real key material.
-    """
-    return export_provider_secrets() if include_keys else export_provider_metadata()
 
 
 def import_providers_json(

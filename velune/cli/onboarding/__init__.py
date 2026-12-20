@@ -2,8 +2,8 @@
 
 ``stages.py`` holds the async wizard driver; ``logic.py`` holds non-UI state
 (progress persistence, model scoring, health checks). This module is the
-stable import path both CLI entry points (``commands/onboard.py``,
-``commands/setup.py``, ``app.py``) use, so the wizard internals can keep
+stable import path both CLI entry points (``commands/setup.py``,
+``app.py``) use, so the wizard internals can keep
 moving without breaking those call sites.
 """
 

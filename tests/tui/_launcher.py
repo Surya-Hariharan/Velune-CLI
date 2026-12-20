@@ -99,8 +99,39 @@ def _isolate() -> None:
         httpx.HTTPTransport.handle_request = _sync  # type: ignore[method-assign]
 
 
+def _leave_something_running(kind: str) -> None:
+    """Give the session work that ignores cancellation, for the exit tests.
+
+    ``lookup``: a blocking call on asyncio's executor, as a DNS lookup on a dead network is.
+    ``thread``: a non-daemon thread, as a misbehaving dependency could leave behind.
+    ``index``: a long job that stops when asked.
+    """
+    import asyncio
+    import threading
+    import time
+
+    from velune.cli.handlers import updates
+
+    def _index() -> None:
+        from velune.core.background import raise_if_stopping
+
+        while True:
+            raise_if_stopping()
+            time.sleep(0.02)
+
+    async def background_check(_repl) -> None:
+        if kind == "thread":
+            threading.Thread(target=time.sleep, args=(90,), name="stuck-dependency").start()
+        else:
+            await asyncio.to_thread(_index if kind == "index" else lambda: time.sleep(90))
+
+    updates.background_check = background_check
+
+
 if __name__ == "__main__":
     _isolate()
+    if os.environ.get("VELUNE_TUI_LEAVE_RUNNING"):
+        _leave_something_running(os.environ["VELUNE_TUI_LEAVE_RUNNING"])
     from velune.main import main
 
     sys.argv[0] = "velune"

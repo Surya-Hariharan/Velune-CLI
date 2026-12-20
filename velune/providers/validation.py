@@ -623,6 +623,55 @@ async def _validate_lmstudio(_api_key: str = "") -> ValidationResult:
         )
 
 
+async def _validate_openai_compat(_api_key: str = "") -> ValidationResult:
+    """Any self-hosted server with OpenAI's API: look where Velune looks for models."""
+    from velune.providers.discovery.openai_compat import OpenAICompatDiscovery
+
+    found = await OpenAICompatDiscovery().discover()
+    if found:
+        return ValidationResult(
+            "openai-compat",
+            ValidationStatus.OK,
+            f"Server reachable at {found[0].location}",
+            models=[model.model_id for model in found],
+        )
+    return ValidationResult(
+        "openai-compat",
+        ValidationStatus.NETWORK_ERROR,
+        "No OpenAI-compatible server answered on the usual local ports. Start it, or put its "
+        "address in VELUNE_EXTRA_ENDPOINTS (for example http://localhost:8000/v1).",
+    )
+
+
+async def _validate_llamacpp(_api_key: str = "") -> ValidationResult:
+    from velune.models.local_models import llama_cpp_installed
+
+    if llama_cpp_installed():
+        return ValidationResult("llamacpp", ValidationStatus.OK, "llama-cpp-python is installed")
+    return ValidationResult(
+        "llamacpp",
+        ValidationStatus.UNCONFIRMED,
+        "llama-cpp-python is not installed. Start llama.cpp's own server (llama-server) and "
+        "choose 'OpenAI-compatible server' instead.",
+    )
+
+
+async def _validate_engine(_api_key: str = "") -> ValidationResult:
+    """The engine starts when a model needs it, so being installed is what counts."""
+    from velune.providers import engine_manager
+
+    if engine_manager.is_installed():
+        return ValidationResult(
+            "velune-engine",
+            ValidationStatus.OK,
+            "The Velune engine is installed",
+            models=[item["id"] for item in engine_manager.saved_model_list()],
+        )
+    return ValidationResult(
+        "velune-engine", ValidationStatus.UNCONFIRMED, engine_manager.HOW_TO_GET
+    )
+
+
 # ---------------------------------------------------------------------------
 # Dispatch table
 # ---------------------------------------------------------------------------
@@ -644,7 +693,13 @@ _VALIDATORS: dict[str, object] = {
     "huggingface": _validate_huggingface,
     "ollama": _validate_ollama,
     "lmstudio": _validate_lmstudio,
+    "openai-compat": _validate_openai_compat,
+    "llamacpp": _validate_llamacpp,
+    "velune-engine": _validate_engine,
 }
+
+#: Servers on the user's side, which have no key to check.
+_KEYLESS = frozenset({"ollama", "lmstudio", "openai-compat", "llamacpp", "velune-engine"})
 
 #: Overall budget per provider. NVIDIA's check includes a completion that may
 #: wait on a cold start.
@@ -669,7 +724,7 @@ async def validate_provider(provider_id: str, api_key: str = "") -> ValidationRe
                 "configure its endpoint and Velune will use it directly."
             ),
         )
-    if provider_id not in ("ollama", "lmstudio"):
+    if provider_id not in _KEYLESS:
         issue = _structural_issue(provider_id, api_key)
         if issue is not None:
             return ValidationResult(

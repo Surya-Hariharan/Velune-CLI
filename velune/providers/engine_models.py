@@ -5,12 +5,16 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
 from velune.core.errors.provider import InferenceError, ProviderConnectionError
 from velune.providers import engine_manager
+
+if TYPE_CHECKING:
+    from velune.core.types.model import ModelDescriptor
 
 #: Sizing up the catalog runs short GPU tests the first time.
 _ASSESS_TIMEOUT_S = 180.0
@@ -70,7 +74,10 @@ class EngineModels:
         return data
 
     async def fitting(self) -> list[EngineModel]:
-        """Every catalog model this computer can run, in the engine's own order."""
+        """The catalog's mixture-of-experts models this computer can run, in the engine's order.
+
+        Ordinary models run in Ollama.
+        """
         verdicts = await self._verdicts()
         installed = {
             model["modelId"]
@@ -80,7 +87,7 @@ class EngineModels:
         found = []
         for item in (await self._call("GET", "/explore"))["models"]:
             fit = verdicts.get(item["id"])
-            if fit is None:
+            if fit is None or not _is_moe(item):
                 continue
             residency = fit["residency"]
             samples = residency["performance"].get("samples") or [{}]
@@ -99,13 +106,53 @@ class EngineModels:
             )
         return found
 
-    async def _verdicts(self) -> dict[str, dict[str, Any]]:
-        """The fitting assessment of each model, once the engine has judged them all."""
+    async def moe_ids(self) -> set[str]:
+        """IDs of every mixture-of-experts model the engine knows: its catalog and local files."""
+        from velune.providers.engine_select import is_moe_file
+
+        found = {m["id"] for m in (await self._call("GET", "/explore"))["models"] if _is_moe(m)}
+        for model in (await self._call("GET", "/local-models"))["models"]:
+            files = [file["path"] for file in model.get("files", [])]
+            if files and await asyncio.to_thread(is_moe_file, files[0]):
+                found.add(model["modelId"])
+        return found
+
+    async def model_for_file(self, path: Path) -> tuple[ModelDescriptor | None, str]:
+        """The engine's model for a file on this computer, or None and the reason."""
+        from velune.providers.adapters.velune_engine import descriptor
+
+        config = await self._call("GET", "/local-models/configuration")
+        wanted = engine_manager.with_ollama_roots(config)
+        if wanted["roots"] != config["roots"]:  # a folder was added since the engine started
+            await self._call("PUT", "/local-models/configuration", wanted)
+        listed = await self._call("POST", "/local-models/refresh")
+        model = next(
+            (m for m in listed["models"] if any(_same(f["path"], path) for f in m["files"])), None
+        )
+        if model is None:
+            return None, "the engine cannot read this model's file"
+        fit = (await self._verdicts(model["modelId"])).get(model["modelId"])
+        if fit is None:
+            return None, "the engine does not support this model or it does not fit this computer"
+        return descriptor(
+            {
+                "id": model["modelId"],
+                "name": model["displayName"],
+                "context_length": fit["served"]["contextLength"],
+            }
+        ), ""
+
+    async def _verdicts(self, only: str | None = None) -> dict[str, dict[str, Any]]:
+        """The fitting assessment of each model, once the engine has judged them (or *only* one)."""
         loop = asyncio.get_running_loop()
         deadline = loop.time() + _ASSESS_TIMEOUT_S
         while True:
             models = (await self._call("GET", "/model-assessments"))["models"]
-            entries = models.get("entries", [])
+            entries = [
+                entry
+                for entry in models.get("entries", [])
+                if only is None or entry["subject"]["modelId"] == only
+            ]
             waiting = not entries or any(e["state"]["_tag"] == "Assessing" for e in entries)
             if not waiting or loop.time() >= deadline:
                 break
@@ -153,3 +200,14 @@ class EngineModels:
         config["added"].append(model.source)
         await self._call("PUT", "/local-models/configuration", config)
         engine_manager.write_json(engine_manager.models_config_path(), config)
+
+
+def _is_moe(item: dict[str, Any]) -> bool:
+    return item["parameterization"]["architecture"] == "mixtureOfExperts"
+
+
+def _same(left: str, right: Path) -> bool:
+    try:
+        return Path(left).samefile(right)
+    except OSError:
+        return False

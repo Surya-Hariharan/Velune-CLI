@@ -14,6 +14,8 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from rich.markup import escape
+
 if TYPE_CHECKING:
     from velune.cli.repl import VeluneREPL
 
@@ -62,7 +64,7 @@ async def cmd_council(repl: VeluneREPL, args: str) -> None:
         return
     task, options, error = parse_council_args(args)
     if error:
-        repl.console.print(f"[yellow]{error}.[/yellow] [dim]{_USAGE}[/dim]")
+        repl.console.print(f"[yellow]{error}.[/yellow] [dim]{escape(_USAGE)}[/dim]")
         return
     await execute_council_task(repl, task, **options)
 
@@ -77,7 +79,6 @@ def _is_models_command(words: list[str]) -> bool:
 
 def manage_role_models(repl: VeluneREPL, words: list[str]) -> None:
     """``/council models``: list, set or clear the model used for each role."""
-    from rich.markup import escape
 
     from velune.swarm.setup import find_model
 
@@ -129,11 +130,11 @@ def _council_roles(repl: VeluneREPL) -> list[str]:
 
     manager = getattr(repl, "_plugin_manager", None)
     library = load_library(repl.container, manager.all_skills() if manager is not None else [])
-    return ["lead", *sorted({role for skill in library.skills.values() for role in skill.team})]
+    roles = {role for skill in library.skills.values() for role in skill.team}
+    return ["lead", *sorted(roles - {"lead"})]
 
 
 def _show_role_models(repl: VeluneREPL, current: dict[str, str]) -> None:
-    from rich.markup import escape
     from rich.table import Table
 
     from velune.swarm.setup import find_model
@@ -316,8 +317,6 @@ async def _submit_background_job(
     if repl._job_registry is None:
         repl.console.print("[red]Job registry unavailable — cannot run background jobs.[/red]")
         return
-
-    from rich.markup import escape
 
     from velune.core.task_registry import JobRecord, JobStatus, track
 
@@ -508,7 +507,7 @@ async def execute_council_task(
     from velune.tools.filesystem.mutation import TurnJournal
 
     if not task.strip():
-        repl.console.print(f"[yellow]{_USAGE}[/yellow]")
+        repl.console.print(f"[yellow]{escape(_USAGE)}[/yellow]")
         return
 
     # A Council run is the newest turn from the moment it starts: whatever happens, /rewind
@@ -606,7 +605,6 @@ async def execute_council_task(
 
 def _print_left_behind(repl: VeluneREPL, outcome: Any) -> None:
     """Changed files, the saved diagram and warnings, then how to undo."""
-    from rich.markup import escape
 
     from velune.cli.display.swarm_view import outcome_lines
 

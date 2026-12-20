@@ -45,6 +45,7 @@ from velune.cli.rendering.markdown import (
 )
 from velune.cli.rendering.segments_to_pt import render_to_fragments
 from velune.cli.statusbar import render_status_bar
+from velune.core.redaction import redact_secrets
 
 _log = logging.getLogger("velune.cli.fullscreen")
 
@@ -714,7 +715,9 @@ class FullscreenREPLUI:
             text = buffer.text
             if text.strip():
                 self.submit(text)
-                buffer.reset(Document(""))
+                # Saved here: prompt_toolkit only does it after this handler, when the box
+                # is already empty. A message holding a key or token is never written to disk.
+                buffer.reset(Document(""), append_to_history=redact_secrets(text) == text)
             return True
 
         # While an InlineFlow step owns the prompt box, its text is a palette
@@ -1069,6 +1072,12 @@ class FullscreenREPLUI:
         app = self._app or get_app_or_none()
         if app is not None:
             app.invalidate()
+
+    def repaint(self) -> None:
+        """Draw the whole screen again, after something else has drawn on it."""
+        if self._app is not None and self._running:
+            self._app.renderer.clear()
+            self._app.invalidate()
 
     def append_user(self, text: str) -> None:
         self._history_started = True

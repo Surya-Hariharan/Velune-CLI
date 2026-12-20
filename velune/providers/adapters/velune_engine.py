@@ -14,7 +14,7 @@ PROVIDER_ID = "velune-engine"
 
 
 class VeluneEngineProvider(LMStudioProvider):
-    """Chat with models the Velune engine spreads over GPU memory, RAM and disk.
+    """Chat with mixture-of-experts models spread over GPU memory, RAM and disk.
 
     The engine serves the same chat format as LM Studio, with tool calls checked against their
     schema as they are written. It loads a model on that model's first request.
@@ -60,15 +60,20 @@ class VeluneEngineProvider(LMStudioProvider):
         await self.initialize()
 
     async def list_models(self) -> list[ModelDescriptor]:
-        """Downloaded models that fit this computer, with the context each is served at."""
+        """Mixture-of-experts models on this computer that fit it, with the context of each."""
+        from velune.providers.engine_models import EngineModels
+
         await self.initialize()
-        assert self.client is not None
+        assert self.client is not None and self._connection is not None
+        async with EngineModels(self._connection) as engine:
+            moe = await engine.moe_ids()
         try:
             response = await self.client.get("/models")
             response.raise_for_status()
             items = response.json().get("data", [])
         except (httpx.HTTPError, ValueError) as exc:
             raise ProviderConnectionError(f"Velune engine connection error: {exc}") from exc
+        items = [item for item in items if item["id"] in moe]
         engine_manager.save_model_list(items)
         return [descriptor(item) for item in items]
 

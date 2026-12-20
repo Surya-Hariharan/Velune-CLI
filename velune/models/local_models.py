@@ -135,8 +135,11 @@ class LocalModelRecord:
     origin: str = "active"
 
     @property
-    def key(self) -> tuple[str, str]:
-        return self.provider_id, self.model_id
+    def key(self) -> tuple[str, str, str]:
+        """Provider, model id and, where one provider id covers many servers, the server."""
+        from velune.models.identity import model_key
+
+        return model_key(self)
 
     @property
     def available(self) -> bool:
@@ -144,8 +147,12 @@ class LocalModelRecord:
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> LocalModelRecord:
+        from velune.providers.catalog import canonical_provider_id
+
         known = set(cls.__dataclass_fields__)
-        return cls(**{k: v for k, v in raw.items() if k in known})
+        record = cls(**{k: v for k, v in raw.items() if k in known})
+        record.provider_id = canonical_provider_id(record.provider_id)
+        return record
 
     def next_action(self) -> str:
         try:
@@ -167,7 +174,7 @@ class LocalModelRegistry:
 
     # -- persistence ----------------------------------------------------
 
-    def _read(self) -> dict[tuple[str, str], LocalModelRecord]:
+    def _read(self) -> dict[tuple[str, str, str], LocalModelRecord]:
         """Parse the file; raises :class:`LocalModelStoreError` if it is unreadable."""
         if not self._path.exists():
             return {}
@@ -192,7 +199,7 @@ class LocalModelRegistry:
             logger.warning("%s", exc)
             return []
 
-    def _write(self, records: dict[tuple[str, str], LocalModelRecord]) -> None:
+    def _write(self, records: dict[tuple[str, str, str], LocalModelRecord]) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         payload = {
             "version": _SCHEMA_VERSION,
@@ -214,18 +221,25 @@ class LocalModelRegistry:
 
     # -- queries ---------------------------------------------------------
 
-    def get(self, provider_id: str, model_id: str) -> LocalModelRecord | None:
-        for record in self.load():
-            if record.key == (provider_id, model_id):
-                return record
-        return None
+    @staticmethod
+    def _wanted(provider_id: str, model_id: str, endpoint: str | None):
+        """Does a key name this model? Any server counts when *endpoint* is None."""
+        return lambda key: (
+            key[:2] == (provider_id, model_id) and (endpoint is None or key[2] == endpoint)
+        )
+
+    def get(
+        self, provider_id: str, model_id: str, endpoint: str | None = None
+    ) -> LocalModelRecord | None:
+        wanted = self._wanted(provider_id, model_id, endpoint)
+        return next((record for record in self.load() if wanted(record.key)), None)
 
     # -- mutation --------------------------------------------------------
 
     def upsert(self, record: LocalModelRecord) -> None:
         """Insert or replace *record*, keeping the original registration time and origin."""
 
-        def _apply(records: dict[tuple[str, str], LocalModelRecord]) -> None:
+        def _apply(records: dict[tuple[str, str, str], LocalModelRecord]) -> None:
             existing = records.get(record.key)
             if existing is not None:
                 record.registered_at = existing.registered_at
@@ -235,12 +249,13 @@ class LocalModelRegistry:
 
         self._mutate(_apply)
 
-    def remove(self, provider_id: str, model_id: str) -> bool:
+    def remove(self, provider_id: str, model_id: str, endpoint: str | None = None) -> bool:
         removed = []
+        wanted = self._wanted(provider_id, model_id, endpoint)
 
-        def _apply(records: dict[tuple[str, str], LocalModelRecord]) -> None:
-            if records.pop((provider_id, model_id), None) is not None:
-                removed.append(True)
+        def _apply(records: dict[tuple[str, str, str], LocalModelRecord]) -> None:
+            for key in [k for k in records if wanted(k)]:
+                removed.append(records.pop(key))
 
         self._mutate(_apply)
         return bool(removed)
@@ -249,19 +264,21 @@ class LocalModelRegistry:
         self,
         provider_id: str,
         model_id: str,
+        endpoint: str | None = None,
         *,
         available: bool,
         kind: FailureKind | None = None,
         reason: str | None = None,
         metadata: dict[str, Any] | None = None,
-        endpoint: str | None = None,
+        new_endpoint: str | None = None,
         source_path: str | None = None,
         source_kind: str | None = None,
     ) -> None:
         """Record a check result. Never deletes the registration or its saved config."""
+        wanted = self._wanted(provider_id, model_id, endpoint)
 
-        def _apply(records: dict[tuple[str, str], LocalModelRecord]) -> None:
-            record = records.get((provider_id, model_id))
+        def _apply(records: dict[tuple[str, str, str], LocalModelRecord]) -> None:
+            record = next((r for key, r in records.items() if wanted(key)), None)
             if record is None:
                 return
             record.last_checked = _now()
@@ -272,8 +289,8 @@ class LocalModelRegistry:
                 record.last_error_kind = None
                 if metadata:
                     record.metadata.update(metadata)
-                if endpoint:
-                    record.endpoint = endpoint
+                if new_endpoint:
+                    record.endpoint = new_endpoint
                 if source_path:
                     record.source_path = source_path
                 if source_kind:
@@ -315,6 +332,10 @@ def record_from_descriptor(model, *, origin: str = "active") -> LocalModelRecord
     if model.provider_id == "ollama":
         location = getattr(model, "location", None) or ""
         endpoint = location if location.startswith(("http://", "https://")) else ollama_base_url()
+    else:
+        from velune.models.identity import model_endpoint
+
+        endpoint = model_endpoint(model) or None
     available = meta.get("availability", Availability.AVAILABLE) == Availability.AVAILABLE
     return LocalModelRecord(
         provider_id=model.provider_id,
@@ -432,6 +453,38 @@ def gguf_unserved_reason(provider_id: str, path: str | None) -> str | None:
     return None
 
 
+async def _check_openai_server(
+    record: LocalModelRecord, endpoint: str, timeout: float
+) -> CheckResult:
+    """Does the OpenAI-compatible server at *endpoint* list the model?"""
+    import httpx
+
+    from velune.providers.endpoints import is_loopback_url
+
+    try:
+        async with httpx.AsyncClient(
+            timeout=timeout, trust_env=not is_loopback_url(endpoint)
+        ) as client:
+            response = await client.get(f"{endpoint}/models")
+        response.raise_for_status()
+        data = response.json()
+        listed = data.get("data") if isinstance(data, dict) else None
+        names = {item.get("id") for item in listed or [] if isinstance(item, dict)}
+    except httpx.TimeoutException:
+        return CheckResult(False, FailureKind.TIMEOUT, f"{endpoint} did not answer in time.")
+    except (httpx.HTTPError, ValueError):
+        return CheckResult(
+            False, FailureKind.ENDPOINT_UNREACHABLE, f"No server is responding at {endpoint}."
+        )
+    if record.model_id in names:
+        return CheckResult(True, endpoint=endpoint)
+    return CheckResult(
+        False,
+        FailureKind.MODEL_MISSING,
+        f"The server at {endpoint} is running but does not list {record.model_id}.",
+    )
+
+
 async def check_registration(record: LocalModelRecord, *, timeout: float = 3.0) -> CheckResult:
     """Classify whether *record*'s model can be used right now.
 
@@ -440,6 +493,8 @@ async def check_registration(record: LocalModelRecord, *, timeout: float = 3.0) 
     server when both hold. No directory walks beyond the registered store's
     manifests, no downloads, no model loading.
     """
+    if endpoint := record.key[2]:
+        return await _check_openai_server(record, endpoint, timeout)
     if record.provider_id != "ollama":
         # Registrations for runtimes Velune cannot probe: only the file/path.
         if record.source_path and not path_accessible(record.source_path):
@@ -494,9 +549,9 @@ class RecheckThrottle:
 
     def __init__(self, interval: float = 10.0) -> None:
         self._interval = interval
-        self._last: dict[tuple[str, str], float] = {}
+        self._last: dict[tuple[str, ...], float] = {}
 
-    def allow(self, key: tuple[str, str], *, force: bool = False) -> bool:
+    def allow(self, key: tuple[str, ...], *, force: bool = False) -> bool:
         now = time.monotonic()
         if not force and now - self._last.get(key, -1e9) < self._interval:
             return False

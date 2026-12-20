@@ -34,8 +34,9 @@ _LOCAL_PROVIDER_PREFIXES = (
     "lmstudio",
     "gguf",
     "llamacpp",
-    "docker",
     "openai-compat",
+    # Ids written by older versions (see catalog._LEGACY_PROVIDER_IDS).
+    "docker",
     "vllm",
     "tgi",
     "localai",

@@ -13,6 +13,7 @@ state, but it cannot prove the shell scrollback is clean after exit (see README)
 
 from __future__ import annotations
 
+import codecs
 import io
 import os
 import re
@@ -197,6 +198,7 @@ class TermSession:
     # ── I/O ──────────────────────────────────────────────────────────────
     def _pump(self) -> None:
         end, detail = "empty-read", ""
+        decoder = codecs.getincrementaldecoder("utf-8")("replace")  # a read can split a character
         try:
             while True:
                 try:
@@ -207,7 +209,7 @@ class TermSession:
                 if not data:
                     break
                 if isinstance(data, bytes):
-                    data = data.decode("utf-8", "replace")
+                    data = decoder.decode(data)
                 now = time.monotonic() - self._t0
                 with self._lock:
                     self.raw += data
@@ -230,7 +232,7 @@ class TermSession:
             pass
 
     def send(self, text: str) -> None:
-        self._p.write(text)
+        self._p.write(text if IS_WINDOWS else text.encode("utf-8"))
 
     def key(self, name: str) -> None:
         self.send(KEYS[name])

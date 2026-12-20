@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from rich.table import Table
 
 from velune.cli import design
+from velune.models.identity import model_endpoint, model_key, same_model
+from velune.providers.registry import provider_for
 
 if TYPE_CHECKING:
     from velune.cli.repl import VeluneREPL
@@ -111,7 +114,9 @@ async def cmd_model(repl: VeluneREPL, args: str) -> None:
     # silently swallowed or misreported as "model not found".
     leftover = args.strip()
     if leftover:
-        model = model_registry.get(leftover)
+        model, several = _lookup(repl, model_registry, leftover)
+        if several:
+            return
         if model:
             # Route through activate_model like /model use does.
             # Setting repl.active_model directly skipped persistence, the recents
@@ -443,7 +448,7 @@ async def _show_model_picker(
 
             m = item["model"]
             is_sel = i == highlighted_flat_index
-            is_cur = repl.active_model is not None and m.model_id == repl.active_model.model_id
+            is_cur = same_model(m, repl.active_model)
 
             # Determine if installed/connected
             is_installed = False
@@ -455,7 +460,13 @@ async def _show_model_picker(
             else:
                 is_installed = m.provider_id in connected_providers
 
-            status = "active" if is_cur else ("installed" if is_installed else "downloadable")
+            status = (
+                "active"
+                if is_cur
+                else (
+                    "installed" if is_installed else "downloadable" if m.is_local else "needs a key"
+                )
+            )
 
             # Row styles — design tokens throughout, with the selected row
             # carrying a surface background instead of an inverted ANSI block.
@@ -619,7 +630,9 @@ async def _show_model_picker(
         mouse_support=True,
     )
 
-    await app.run_async()
+    from velune.cli.interactive import host
+
+    await host.run_over(app)
     return result[0]
 
 
@@ -655,11 +668,11 @@ async def cmd_models(repl: VeluneREPL, args: str) -> None:
                 if isinstance(level, int) and level >= CapabilityLevel.ADVANCED:
                     top_skill = attr
                     break
-        is_active = repl.active_model is not None and m.model_id == repl.active_model.model_id
+        is_active = same_model(m, repl.active_model)
         name_col = f"[bold]{m.model_id}[/bold] [green](active)[/green]" if is_active else m.model_id
         table.add_row(
             name_col,
-            m.provider_id,
+            model_endpoint(m) or m.provider_id,
             "local" if m.is_local else "cloud",
             m.speed_tier,
             f"{m.context_length // 1000}k",
@@ -690,7 +703,11 @@ def _activation_blocker(model: ModelDescriptor) -> str | None:
     from velune.providers import catalog
 
     meta = catalog.get(model.provider_id)
-    if meta is None or not meta.requires_key:
+    if meta is None:
+        from velune.models.registry import no_adapter_reason
+
+        return no_adapter_reason(model)
+    if not meta.requires_key:
         return None  # local/keyless provider — nothing to validate here
 
     from velune.providers.keystore import KeyState, verification_state
@@ -709,6 +726,55 @@ def _activation_blocker(model: ModelDescriptor) -> str | None:
     return None
 
 
+async def _pick_server(repl: VeluneREPL, model: ModelDescriptor) -> ModelDescriptor:
+    """*model*, or the engine's version of it when it is an Ollama mixture-of-experts model."""
+    from velune.cli.interactive import run_with_status
+    from velune.providers.engine_select import engine_choice, moe_file
+
+    config = getattr(getattr(repl, "runtime", None), "config", None)
+    providers = getattr(config, "providers", None)
+    if model.provider_id != "ollama" or not getattr(providers, "moe_engine", True):
+        return model
+    try:
+        path = await asyncio.to_thread(moe_file, model)
+        if path is None:
+            return model
+        choice = await run_with_status(
+            engine_choice(model, path),
+            pending="Mixture-of-experts model: checking the Velune engine…",
+            ok=lambda found: (
+                "Running on the Velune engine" if found.model is not None else "Running in Ollama"
+            ),
+            fail="Running in Ollama",
+            is_ok=lambda _found: True,
+        )
+    except Exception as exc:  # choosing a server must never stop a model switch
+        _log.debug("Engine choice failed for %s: %s", model.model_id, exc)
+        return model
+    if choice.model is None:
+        repl.console.print(f"[dim]Ollama runs {model.model_id}: {choice.reason}.[/dim]")
+        return model
+    registry = repl.container.get_optional("runtime.model_registry")
+    if registry is not None:
+        registry.register(choice.model)
+    return choice.model
+
+
+async def _free_memory(repl: VeluneREPL, previous: Any, model: ModelDescriptor) -> None:
+    """Only one server holds a model: stop the engine, or unload Ollama's previous model."""
+    from velune.providers import engine_manager
+
+    try:
+        if model.provider_id != "velune-engine":
+            if engine_manager.is_running():
+                await asyncio.to_thread(engine_manager.stop)
+        elif previous is not None and previous.provider_id == "ollama":
+            provider = repl.container.get("runtime.provider_registry").get("ollama")
+            await getattr(provider, "_inner", provider).unload(previous.model_id)
+    except Exception as exc:
+        _log.debug("Could not free the previous model's memory: %s", exc)
+
+
 async def activate_model(repl: VeluneREPL, model: ModelDescriptor) -> None:
     """Set *model* as active and persist it as the default for next launch.
 
@@ -724,6 +790,8 @@ async def activate_model(repl: VeluneREPL, model: ModelDescriptor) -> None:
             f"[{design.DANGER}]Cannot activate {model.model_id}:[/{design.DANGER}] {blocker}"
         )
         return
+
+    model = await _pick_server(repl, model)
 
     registry = None
     try:
@@ -749,7 +817,8 @@ async def activate_model(repl: VeluneREPL, model: ModelDescriptor) -> None:
                     repl.console.print(f"[dim]Still using {repl.active_model.model_id}.[/dim]")
                 return
 
-    repl.active_model = model
+    previous, repl.active_model = repl.active_model, model
+    await _free_memory(repl, previous, model)
     if model.is_local and registry is not None and hasattr(registry, "remember_local"):
         # Remember the endpoint/path/metadata so this model survives the drive
         # or server being unavailable at a later start (see local_models.py).
@@ -766,13 +835,14 @@ async def activate_model(repl: VeluneREPL, model: ModelDescriptor) -> None:
 
     from velune.cli.model_prefs import add_recent, save_active_model
 
-    save_active_model(model.provider_id, model.model_id)
+    endpoint = model_endpoint(model)
+    save_active_model(model.provider_id, model.model_id, endpoint=endpoint or None)
     add_recent(model.model_id)
     _persist_default_provider(repl, model.provider_id)
     repl.console.print(
         f"[green]Active model:[/green] [cyan]{model.model_id}[/cyan] "
         f"[dim]{model.provider_id} · ctx {model.context_length:,} · "
-        f"{'local' if model.is_local else 'cloud'}[/dim]"
+        f"{endpoint or ('local' if model.is_local else 'cloud')}[/dim]"
     )
 
 
@@ -809,7 +879,9 @@ def restore_active_model(repl: VeluneREPL) -> None:
         return
     try:
         registry = repl.container.get("runtime.model_registry")
-        model = registry.get(pref.model_id, pref.provider_id) or registry.get(pref.model_id)
+        # Only the model that was chosen. The same id elsewhere is another model: falling back to
+        # it could quietly move a local conversation to a cloud provider.
+        model = registry.get(pref.model_id, pref.provider_id, pref.endpoint)
     except Exception:
         model = None
     if model is not None:
@@ -819,6 +891,21 @@ def restore_active_model(repl: VeluneREPL) -> None:
         repl.active_model = model
 
 
+def _lookup(repl: VeluneREPL, registry: Any, name: str) -> tuple[ModelDescriptor | None, bool]:
+    """``(model, False)`` for a typed name, or ``(None, True)`` after listing what it could be."""
+    from velune.models.registry import select_model
+
+    found = select_model(registry, name)
+    if found.ambiguous:
+        repl.console.print(
+            f"[{design.WARN}]Several models are called {name}.[/{design.WARN}] "
+            "Choose one by its full name:"
+        )
+        for ref in found.refs:
+            repl.console.print(f"  /model use {ref}", markup=False)
+    return found.model, found.ambiguous
+
+
 async def _model_use(repl: VeluneREPL, name: str) -> None:
     if not name:
         repl.console.print("[yellow]Usage: /model use <model-id>[/yellow]")
@@ -826,14 +913,18 @@ async def _model_use(repl: VeluneREPL, name: str) -> None:
     registry = repl._require("runtime.model_registry", "model registry")
     if registry is None:
         return
-    model = registry.get(name)
+    model, several = _lookup(repl, registry, name)
+    if several:
+        return
     if model is None:
         # Not catalogued yet (fresh launch, server just started): look once more.
         try:
             await registry.refresh()
         except Exception as exc:
             _log.debug("discovery during /model use failed: %s", exc)
-        model = registry.get(name)
+        model, several = _lookup(repl, registry, name)
+        if several:
+            return
     if model is None:
         from velune.cli.rendering.error_panel import render_error
         from velune.core.errors.catalog import ModelNotFoundError
@@ -869,7 +960,7 @@ async def _model_status(repl: VeluneREPL) -> None:
         m = await registry.recheck(m)
         repl.active_model = m
         reachable = "[green]available[/green]" if is_available(m) else "[red]unavailable[/red]"
-        record = registry.registration(m.provider_id, m.model_id)
+        record = registry.registration(*model_key(m))
         if record is not None:
             if record.endpoint:
                 extra_lines.append(f"endpoint   {record.endpoint}")
@@ -879,7 +970,7 @@ async def _model_status(repl: VeluneREPL) -> None:
     else:
         try:
             provider_registry = repl.container.get("runtime.provider_registry")
-            provider = provider_registry.get(m.provider_id)
+            provider = provider_for(provider_registry, m)
             if provider is not None and hasattr(provider, "health_check"):
                 ok = await provider.health_check()
                 reachable = "[green]reachable[/green]" if ok else "[red]unreachable[/red]"
@@ -914,13 +1005,18 @@ async def _model_remove(repl: VeluneREPL, name: str) -> None:
     registry = repl._require("runtime.model_registry", "model registry")
     if registry is None:
         return
-    removed = registry.remove(name) if hasattr(registry, "remove") else False
+    model, several = _lookup(repl, registry, name)
+    if several:
+        return
+    removed = model is not None and registry.remove(
+        model.model_id, model.provider_id, model_endpoint(model) or None
+    )
     from velune.cli.model_prefs import clear_active_model, load_active_model
 
     pref = load_active_model()
-    if pref and pref.model_id == name:
+    if pref and (same_model(pref, model) if model else pref.model_id == name):
         clear_active_model()
-        if repl.active_model and repl.active_model.model_id == name:
+        if repl.active_model and same_model(repl.active_model, pref):
             repl.active_model = None
     if removed:
         repl.console.print(

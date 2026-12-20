@@ -172,3 +172,30 @@ def test_no_hint_when_a_velune_command_is_on_path(monkeypatch, tmp_path):
     monkeypatch.setenv("PATH", str(shims))
     monkeypatch.setattr(sp, "diagnose", lambda **_kw: pytest.fail("should not be needed"))
     assert sp.missing_command_hint() is None
+
+
+def test_a_uv_install_is_never_told_to_use_python_m(monkeypatch, tmp_path):
+    report = sp.ScriptsPathReport(tmp_path, True, False, "advice")
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.setattr(sp, "diagnose", lambda **_kw: report)
+    monkeypatch.setattr(sp, "is_uv_tool_environment", lambda: True)
+    for text in (sp.missing_command_hint("win32"), sp.path_fix_advice(tmp_path, "win32")):
+        assert "uv tool update-shell" in text and "python -m" not in text
+
+
+@pytest.mark.parametrize(
+    ("hint", "uv", "added"), [(None, True, 0), (None, False, 0), ("x", True, 0), ("x", False, 1)]
+)
+def test_doctor_fix_changes_path_only_when_it_helps(monkeypatch, tmp_path, hint, uv, added):
+    from velune.cli.commands import doctor
+    from velune.lifecycle import hints
+
+    calls: list[Path] = []
+    report = sp.ScriptsPathReport(tmp_path, True, False, "advice")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sp, "diagnose", lambda **_kw: report)
+    monkeypatch.setattr(sp, "missing_command_hint", lambda: hint)
+    monkeypatch.setattr(hints, "is_uv_tool_environment", lambda: uv)
+    monkeypatch.setattr(sp, "add_to_user_path", lambda d: (calls.append(d) or True, "added"))
+    doctor._apply_fixes()
+    assert len(calls) == added

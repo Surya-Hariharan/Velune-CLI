@@ -39,7 +39,12 @@ def get_default_provider(start: Path | None = None) -> str | None:
     try:
         import toml
 
-        return toml.load(path).get("providers", {}).get("default_provider")
+        value = toml.load(path).get("providers", {}).get("default_provider")
+        if not isinstance(value, str):
+            return None
+        from velune.providers.catalog import canonical_provider_id
+
+        return canonical_provider_id(value)
     except Exception:
         return None
 
@@ -59,8 +64,15 @@ def set_default_provider(
     ``velune.toml`` under *start*/cwd if none exists yet.
 
     Returns the path written to, or None on failure (never raises — this is
-    a best-effort convenience write, not a correctness-critical one).
+    a best-effort convenience write, not a correctness-critical one). An id that
+    is not a known provider is refused: nothing could ever serve it.
     """
+    from velune.providers import catalog
+
+    if catalog.get(provider_id) is None:
+        _log.warning("Not saved as the default provider: '%s' is not a provider.", provider_id)
+        return None
+    provider_id = catalog.canonical_provider_id(provider_id)
     try:
         import toml
 

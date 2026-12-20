@@ -140,6 +140,15 @@ def _reset_published_endpoints():
 
 
 @pytest.fixture(autouse=True)
+def _reset_background_stop_flag():
+    yield
+    from velune.core import background
+
+    background.clear_stop()
+    background._owns_process = False
+
+
+@pytest.fixture(autouse=True)
 def _isolated_docker_ledger_key(monkeypatch):
     """Never create or read the Docker ledger's HMAC key in the developer's real keystore."""
     monkeypatch.setattr("velune.resources.docker.ownership.default_ledger_key", lambda: b"\x07" * 32)

@@ -1,9 +1,7 @@
-"""velune setup — configure providers and models interactively.
+"""``velune setup``: the setup wizard.
 
-Thin redirect into the same 8-stage onboarding wizard used by `velune onboard`,
-jumped straight to the Providers stage (index 2). Kept as a separate command
-name for discoverability ("setup" reads as "(re)configure providers"), but
-there is only one wizard implementation now — see `velune/cli/onboarding/`.
+The first run goes through every stage, or continues where it stopped. Once setup is complete it
+opens at the providers, which is what people come back to change.
 """
 
 from __future__ import annotations
@@ -12,11 +10,28 @@ import typer
 
 from velune.cli.context import CLIContext
 from velune.cli.interactive.tty import is_interactive_tty
-from velune.cli.onboarding import run_onboarding
+from velune.cli.onboarding import _STAGE_NAMES, load_stage_progress, run_onboarding
+
+_PROVIDERS_STAGE = _STAGE_NAMES.index("configure_providers")
 
 
-def setup_command(ctx: typer.Context) -> None:
-    """Configure AI provider API keys."""
+def _start_stage(restart: bool, stage: int) -> int:
+    if stage:
+        return stage - 1
+    if restart:
+        return 0
+    done = load_stage_progress()
+    return next((i for i, name in enumerate(_STAGE_NAMES) if name not in done), _PROVIDERS_STAGE)
+
+
+def setup_command(
+    ctx: typer.Context,
+    restart: bool = typer.Option(False, "--restart", help="Go through every stage again."),
+    stage: int = typer.Option(
+        0, "--stage", "-s", min=0, max=len(_STAGE_NAMES), help="Open at this stage (1–8)."
+    ),
+) -> None:
+    """Run the setup wizard: providers, models and this project."""
     cli_ctx: CLIContext = ctx.obj
     if not isinstance(cli_ctx, CLIContext):
         raise typer.BadParameter("CLI context was not properly initialized")
@@ -28,4 +43,5 @@ def setup_command(ctx: typer.Context) -> None:
         )
         raise typer.Exit(1)
 
-    run_onboarding(cli_ctx.runtime, start_stage=2)
+    run_onboarding(cli_ctx.runtime, start_stage=_start_stage(restart, stage))
+    typer.echo("Run `velune` in your project to start.")

@@ -100,9 +100,12 @@ Run `/connect` to find or add models: pick Ollama or LM Studio to find what is a
 (including models on an external drive), or pick a cloud provider and paste its key (also
 `velune provider add <id>` from the terminal). `/connect ollama <path>` goes straight to a folder.
 Keys are stored encrypted (AES-GCM) in your user config directory. The encryption key lives
-in your OS keyring, or is derived from `VELUNE_MASTER_PASSPHRASE` on headless machines. Keys
+in your OS keyring, or is derived from `VELUNE_MASTER_PASSPHRASE` on headless machines. With
+neither, it is a random key in a private file next to the store, which is weaker protection. Keys
 are never written to `velune.toml`. Then `/model use <id>` (or the `/model` palette, or
-Alt+Up/Down) switches the active model.
+Alt+Up/Down) switches the active model. If several providers have a model with that id, Velune
+lists the full names to choose from, such as `ollama/<id>`, or `openai-compat/<id>@<address>` when
+two of your own servers have it.
 
 **When something is not reachable.** Velune tells apart "the key was rejected" from
 everything else (offline, timed out, rate-limited, provider down, key not allowed to list
@@ -149,8 +152,9 @@ In a test with Velune's tools on small models, `qwen2.5-coder:7b`, `qwen3:4b`, `
 `phi4-mini` read a file when asked. `mistral:7b` described the tool instead of using it, and `hermes3:3b` called it
 incorrectly. Chat-only models cannot read your files; they ask you to paste the content.
 
-**Context size.** For Ollama models, Velune picks the largest context window that still fits on your GPU, between
-8,192 and 32,768 tokens and never more than the model supports. Larger windows would push part of the model onto
+**Context size.** For Ollama models, Velune picks the largest context window that still fits on your GPU, from
+8,192 up to 131,072 tokens and never more than the model supports. A normal chat uses all of it; with a cloud
+model it sends at most 16,384 tokens per request, because those are billed (`/mode max` lifts that). Larger windows would push part of the model onto
 the CPU and slow it down. Without a GPU, or with Ollama on another machine, it uses 8,192. To choose yourself, set
 `OLLAMA_CONTEXT_LENGTH` before starting Velune, or give one model its own value with `PARAMETER num_ctx 16384` in a
 Modelfile. `/model` shows the size in use.
@@ -356,8 +360,7 @@ installation, providers, storage, configuration and the council's skills; the te
 checks memory health. `velune doctor --fix` remediates what it safely can, and `--perf` times
 startup. More specific checks:
 
-- `velune doctor providers` checks connectivity to every configured provider.
-- `velune doctor network` pings every registered provider and shows a status table.
+- `velune provider status` checks every configured provider.
 - `velune logs` and `velune logs live` show recent or streaming execution events read back
   from the trace log. `velune logs --type permission` shows the approval decisions.
 - `velune status` shows index freshness, file and symbol counts, and workspace health, read

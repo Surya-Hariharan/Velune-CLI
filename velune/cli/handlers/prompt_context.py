@@ -100,6 +100,7 @@ async def build_turn_context(
         model.context_length,
         retrieval_bias=retrieval_bias,
         reserved_tokens=reserved_tokens,
+        local=bool(getattr(model, "is_local", False)),
     )
     repo_snapshot_budget = (
         _REPO_SNAPSHOT_BIASED_TOKENS

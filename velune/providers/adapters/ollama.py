@@ -389,6 +389,15 @@ class OllamaProvider(ModelProvider):
         except httpx.HTTPError as e:
             raise InferenceError(f"Ollama embedding failed: {e}")
 
+    async def unload(self, model_id: str) -> None:
+        """Ask Ollama to free the memory of *model_id*. Does nothing if it is not loaded."""
+        await self.initialize()
+        assert self.client is not None
+        try:
+            await self.client.post("/api/generate", json={"model": model_id, "keep_alive": 0})
+        except httpx.HTTPError as e:
+            logger.debug("Could not unload %s: %s", model_id, e)
+
     async def health_check(self) -> ProviderHealth:
         """Pings Ollama core endpoint and checks process if unreachable."""
         await self.initialize()

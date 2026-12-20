@@ -28,7 +28,7 @@ class LMStudioDiscovery:
         try:
             async with httpx.AsyncClient(timeout=2.0) as client:
                 r = await client.get(f"{cls().base_url}/models")
-                return r.status_code < 500
+                return r.status_code == 200
         except Exception:
             return False
 

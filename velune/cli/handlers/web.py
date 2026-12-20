@@ -12,7 +12,7 @@ if TYPE_CHECKING:
 
 _log = logging.getLogger("velune.cli.handlers.web")
 
-_USAGE = "/websearch [on|off|status|duckduckgo|brave|searxng]"
+_USAGE = r"/websearch \[on|off|status|duckduckgo|brave|searxng]"
 
 
 def _config(repl: VeluneREPL):

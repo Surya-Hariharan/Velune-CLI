@@ -23,7 +23,16 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         allowed = self.headers.get("Authorization") == "Bearer " + os.environ["VELUNE_ENGINE_TOKEN"]
-        body = {"data": [{"id": "hf:a/b", "name": "B", "context_length": 65536}]} if allowed else {}
+        moe = {"architecture": "mixtureOfExperts"}
+        models = {
+            "/v1/models": {"data": [
+                {"id": "hf:a/b", "name": "B", "context_length": 65536},
+                {"id": "hf:a/dense", "name": "Dense", "context_length": 65536},
+            ]},
+            "/api/v1/explore": {"models": [{"id": "hf:a/b", "parameterization": moe}]},
+            "/api/v1/local-models": {"models": []},
+        }
+        body = models.get(self.path, {}) if allowed else {}
         data = json.dumps(body).encode()
         self.send_response(200 if allowed else 401)
         self.send_header("Content-Length", str(len(data)))

@@ -20,15 +20,20 @@ copies of the context, so a ContextVar set by one is invisible to the other.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 _host: Any | None = None
+_repaint: Callable[[], None] | None = None
 
 
-def install(host: Any) -> None:
-    """Route palette-styled steps through *host* until ``uninstall()``."""
-    global _host
-    _host = host
+def install(host: Any, repaint: Callable[[], None] | None = None) -> None:
+    """Route palette-styled steps through *host* until ``uninstall()``.
+
+    *repaint* redraws the host's whole screen; see :func:`run_over`.
+    """
+    global _host, _repaint
+    _host, _repaint = host, repaint
 
 
 def uninstall(host: Any) -> None:
@@ -37,11 +42,23 @@ def uninstall(host: Any) -> None:
     Identity-guarded so a late teardown cannot clear a host that something else
     has since installed.
     """
-    global _host
+    global _host, _repaint
     if _host is host:
-        _host = None
+        _host = _repaint = None
 
 
 def active() -> Any | None:
     """The installed host, or None to mean "run standalone"."""
     return _host
+
+
+async def run_over(app: Any) -> None:
+    """Run a second Application on top of the REPL's, then have the REPL redraw everything.
+
+    The REPL only redraws what it changed itself, so it would leave pieces of *app* behind.
+    """
+    try:
+        await app.run_async()
+    finally:
+        if _repaint is not None:
+            _repaint()

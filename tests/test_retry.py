@@ -97,7 +97,7 @@ async def test_retry_with_a_model_name_overrides_without_switching_active_model(
     repl = _make_repl()
     other_model = MagicMock(model_id="gpt-4o", provider_id="openai")
     repl._require.side_effect = lambda key, label: {
-        "runtime.model_registry": MagicMock(get=MagicMock(return_value=other_model)),
+        "runtime.model_registry": MagicMock(list_all=MagicMock(return_value=[other_model])),
         "runtime.provider_registry": MagicMock(get=MagicMock(return_value=MagicMock())),
     }[key]
 
@@ -114,7 +114,7 @@ async def test_retry_with_a_model_name_overrides_without_switching_active_model(
 async def test_retry_with_an_unknown_model_name_does_not_retry():
     repl = _make_repl()
     repl._require.side_effect = lambda key, label: {
-        "runtime.model_registry": MagicMock(get=MagicMock(return_value=None)),
+        "runtime.model_registry": MagicMock(list_all=MagicMock(return_value=[])),
         "runtime.provider_registry": MagicMock(),
     }[key]
 

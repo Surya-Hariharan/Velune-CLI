@@ -30,6 +30,11 @@ _log = logging.getLogger("velune.providers.engine_manager")
 
 #: Folder of an engine build, for development or a drive with more room.
 ENGINE_DIR_ENV = "VELUNE_ENGINE_DIR"
+HOW_TO_GET = (
+    "The Velune engine is optional and has no download yet. To build it, follow "
+    "https://github.com/Surya-Hariharan/Velune-CLI/tree/main/engine, then set "
+    f"{ENGINE_DIR_ENV} to its folder."
+)
 _TOKEN_ENV = "VELUNE_ENGINE_TOKEN"  # noqa: S105 - the variable's name, not a secret
 _READY_PREFIX = "VELUNE_ENGINE_READY "
 #: The first start reads the hardware and scans for models.
@@ -68,6 +73,35 @@ def engine_home() -> Path:
 def models_config_path() -> Path:
     """The models the user added. The engine does not remember them between runs."""
     return engine_home() / "local-models.json"
+
+
+def ollama_roots() -> list[dict[str, Any]]:
+    """Every Ollama model folder on this computer, as the engine wants them described."""
+    from velune.providers.ollama_locations import OllamaLocationRegistry
+
+    return [
+        {"kind": "Ollama", "path": str(store.root), "enabled": True}
+        for store in OllamaLocationRegistry().active_stores()
+    ]
+
+
+def with_ollama_roots(config: dict[str, Any]) -> dict[str, Any]:
+    """*config* with the current Ollama folders; everything else in it is kept."""
+    others = [root for root in config.get("roots", []) if root.get("kind") != "Ollama"]
+    return {"added": [], "hidden": [], "drafters": [], **config, "roots": others + ollama_roots()}
+
+
+def _write_models_config() -> None:
+    """Tell the next engine where Ollama's models are, so it runs those files in place."""
+    path = models_config_path()
+    try:
+        config = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        config = {}
+    except (OSError, ValueError) as exc:
+        _log.warning("Leaving the unreadable engine model list alone: %s", exc)
+        return
+    write_json(path, with_ollama_roots(config))
 
 
 def save_model_list(items: list[dict[str, Any]]) -> None:
@@ -153,6 +187,7 @@ def _command(home: Path) -> list[str]:
 def _start() -> _Running:
     home = engine_home()
     home.mkdir(parents=True, exist_ok=True)
+    _write_models_config()
     token = secrets.token_urlsafe(32)
     flags = 0
     if sys.platform == "win32":

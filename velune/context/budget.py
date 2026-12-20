@@ -13,6 +13,10 @@ if TYPE_CHECKING:
     from velune.cli.modes import SessionMode
 
 
+#: Most tokens NORMAL mode sends to a cloud model per request, where every token is billed.
+NORMAL_CLOUD_TOKENS = 16_384
+
+
 @dataclass(frozen=True)
 class ContextBudget:
     """Token budget allocation across context sections.
@@ -35,6 +39,7 @@ class ContextBudget:
         model_context_window: int,
         retrieval_bias: float = 0.55,
         reserved_tokens: int = 0,
+        local: bool = False,
     ) -> ContextBudget:
         """Create a budget for an interactive chat turn.
 
@@ -58,6 +63,8 @@ class ContextBudget:
             reserved_tokens: Part of the window already spoken for (tool
                 definitions). At most a third is taken, and never below 1,024
                 tokens, so that a small window still has room for the conversation.
+            local: The model runs on this computer, where a longer prompt costs no money
+                and its window was already sized to the hardware: NORMAL uses all of it.
 
         Returns:
             ContextBudget sized for a chat turn in the given mode.
@@ -68,10 +75,10 @@ class ContextBudget:
         window -= min(max(0, reserved_tokens), window // 3, window - 1024)
         if mode == SessionMode.OPTIMUS:
             total = min(4096, window)
-        elif mode == SessionMode.GODLY:
+        elif mode == SessionMode.GODLY or local:
             total = window
         else:  # NORMAL or unknown
-            total = min(16384, window)
+            total = min(NORMAL_CLOUD_TOKENS, window)
 
         system_alloc = 512
         output_reserve = min(4096, max(256, total // 4))

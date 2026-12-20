@@ -262,3 +262,13 @@ def test_console_size_assignment_is_a_no_op_and_stays_live():
     ui._app.output.get_size = lambda: Size(rows=40, columns=100)
     ui.console.size = (9999, 9999)  # must not stick
     assert ui.console.size.width == 100
+
+
+def test_sent_messages_are_kept_for_history_but_secrets_are_not():
+    """The box used to be cleared before prompt_toolkit saved it, so nothing ever was."""
+    ui = _make_ui()
+    for text in ("/stats", "use sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789 please", "hello"):
+        ui.buffer.text = text
+        ui.buffer.validate_and_handle()
+        assert ui.buffer.text == ""
+    assert ui.buffer.history.get_strings() == ["/stats", "hello"]

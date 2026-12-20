@@ -14,19 +14,14 @@ from rich.table import Table
 from velune.providers.keystore import get_key, verification_state
 
 console = Console()
-doctor_cmd = typer.Typer(help="Check that providers, models, and paths are healthy.")
 
 
-@doctor_cmd.callback(invoke_without_command=True)
-def doctor_main(
-    ctx: typer.Context,
+def doctor_command(
     perf: bool = typer.Option(False, "--perf", help="Check startup performance"),
     fix: bool = typer.Option(False, "--fix", help="Attempt to fix issues automatically"),
     json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
 ) -> None:
-    """Diagnose this Velune installation (run with no subcommand)."""
-    if ctx.invoked_subcommand is not None:
-        return
+    """Check that this installation, its providers, models and paths are healthy."""
     if perf:
         import time
 
@@ -49,88 +44,7 @@ def doctor_main(
             status = "OK" if startup_time_ms < 3000 else "FAIL"
             console.print(f"Startup performance: {startup_time_ms:.2f}ms [{status}]")
         raise typer.Exit()
-    # Bare `velune doctor` is the documented entry point, so it runs the
-    # diagnostics (it used to print help, which sent users looking for
-    # `doctor check`). JSON here is the richer envelope with the environment.
-    _run_doctor(fix=fix, json_output=json_output, envelope=True)
-
-
-@doctor_cmd.command(name="providers")
-def show_providers() -> None:
-    """Show provider health and capability status."""
-    from velune.telemetry import print_provider_health_report
-
-    print_provider_health_report(console)
-
-
-@doctor_cmd.command(name="network")
-def check_network() -> None:
-    """Proactively ping all providers and display network health dashboard."""
-    from rich.table import Table
-
-    from velune.core.types.provider import ProviderHealth
-    from velune.providers.manager import ProviderManager
-    from velune.providers.registry import ProviderRegistry
-
-    async def _run() -> None:
-        registry = ProviderRegistry()
-        manager = ProviderManager(registry)
-        console.print("[cyan]Pinging all registered providers...[/cyan]")
-        health_map = await manager.check_all_health()
-
-        table = Table(
-            title="Provider Network Health Dashboard", show_header=True, header_style="bold magenta"
-        )
-        table.add_column("Provider", style="cyan")
-        table.add_column("Status", style="green")
-        table.add_column("Models Discovered")
-        table.add_column("Streaming")
-
-        for pid, status in health_map.items():
-            provider = registry.get(pid)
-            color = (
-                "green"
-                if status == ProviderHealth.HEALTHY
-                else "red"
-                if status in (ProviderHealth.OFFLINE, ProviderHealth.UNAUTHORIZED)
-                else "yellow"
-            )
-
-            models_str = "0"
-            streaming = "Unknown"
-
-            if status == ProviderHealth.HEALTHY and provider:
-                try:
-                    models = await provider.list_models()
-                    models_str = str(len(models))
-                except Exception:
-                    models_str = "Error"
-
-                caps = provider.get_capabilities()
-                streaming = "✓" if caps.supports_streaming else "✗"
-
-            table.add_row(
-                pid,
-                f"[{color}]{status.value.upper()}[/{color}]",
-                models_str,
-                streaming,
-            )
-
-        console.print(table)
-
-    from velune.kernel.entrypoint import run_async
-
-    run_async(_run())
-
-
-@doctor_cmd.command(name="check")
-def check(
-    fix: bool = typer.Option(False, "--fix", help="Attempt to fix issues automatically"),
-    json_output: bool = typer.Option(False, "--json", help="Output results as JSON"),
-) -> None:
-    """Run Velune environment health checks (same as bare `velune doctor`)."""
-    # JSON stays the bare results list here for backward compatibility.
-    _run_doctor(fix=fix, json_output=json_output, envelope=False)
+    _run_doctor(fix=fix, json_output=json_output)
 
 
 # Checks that decide whether the *installation* works. Everything else is an
@@ -311,9 +225,13 @@ def _apply_fixes() -> None:
     # Fix 0: put the pip-generated launcher's directory on the user PATH
     try:
         from velune.lifecycle import scripts_path
+        from velune.lifecycle.hints import is_uv_tool_environment
 
         report = scripts_path.diagnose()
-        if report.launcher_present and not report.on_path and report.scripts_dir:
+        hint = scripts_path.missing_command_hint()  # None when `velune` is already found
+        if hint and is_uv_tool_environment():
+            console.print(f"[yellow]{hint}[/yellow]")  # uv's private folder is not for PATH
+        elif hint and report.scripts_dir:
             _, msg = scripts_path.add_to_user_path(report.scripts_dir)
             console.print(f"[green]{msg}[/green]")
     except Exception as e:
@@ -346,7 +264,7 @@ def _apply_fixes() -> None:
     console.print("[yellow]Re-running checks after fixes...[/yellow]\n")
 
 
-def _run_doctor(*, fix: bool, json_output: bool, envelope: bool) -> None:
+def _run_doctor(*, fix: bool, json_output: bool) -> None:
     """Run all checks, render them, and exit non-zero only if the core install is broken."""
     if fix:
         _apply_fixes()
@@ -359,9 +277,7 @@ def _run_doctor(*, fix: bool, json_output: bool, envelope: bool) -> None:
 
         from velune.core.privacy import sanitize_diagnostics
 
-        payload: object = results
-        if envelope:
-            payload = {"environment": _environment_summary(), **verdict, "checks": results}
+        payload = {"environment": _environment_summary(), **verdict, "checks": results}
         # The JSON report is meant to be pasted into bug reports, so home
         # directories (which embed the OS username) are shown as "~" and any
         # credential-shaped text is redacted. The human-readable report above
@@ -1377,7 +1293,7 @@ def _check_model_benchmarks() -> dict:
     return {
         "name": "Empirical Model Benchmarks",
         "status": "warn",
-        "message": "No empirical model capability benchmarks cached. Run: velune models scan --probe",
+        "message": "No empirical model capability benchmarks cached. Run: velune models benchmark",
     }
 
 

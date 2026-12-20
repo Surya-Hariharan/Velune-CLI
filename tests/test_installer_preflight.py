@@ -20,7 +20,9 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 INSTALL_SH = ROOT / "scripts" / "install.sh"
 INSTALL_PS1 = ROOT / "scripts" / "install.ps1"
-SUPPORT_URL = "https://github.com/Surya-Hariharan/Velune-CLI/blob/main/docs/reference.md#platform-support"
+SUPPORT_URL = (
+    "https://github.com/Surya-Hariharan/Velune-CLI/blob/main/docs/reference.md#platform-support"
+)
 
 _SOURCE_ONLY = {**os.environ, "VELUNE_INSTALLER_SOURCE_ONLY": "1"}
 
@@ -392,3 +394,27 @@ def test_sh_running_pids_ignores_an_empty_tool_dir():
         capture_output=True, text=True, env=_SOURCE_ONLY, timeout=60, check=False,
     )  # fmt: skip
     assert result.returncode == 0 and result.stdout == ""
+
+
+def test_ps1_warns_about_a_copy_that_comes_first_on_path(tmp_path):
+    mine, old, empty = (tmp_path / name for name in ("mine", "old", "empty"))
+    for folder in (mine, old, empty):
+        folder.mkdir()
+    for folder in (mine, old):
+        (folder / "velune.exe").write_bytes(b"")
+
+    def shadowing(*dirs: Path) -> str:
+        listed = ",".join(f"'{d}'" for d in dirs)
+        command = (
+            f"$s = Get-Content -Raw -LiteralPath '{INSTALL_PS1}'; Invoke-Expression $s; "
+            f"Get-VeluneShadowingCopy -BinDir '{mine}' -PathDirs @({listed})"
+        )
+        result = subprocess.run(
+            [_powershell(), "-NoProfile", "-NonInteractive", "-Command", command],
+            capture_output=True, text=True, env=_SOURCE_ONLY, timeout=120, check=False,
+        )  # fmt: skip
+        assert result.returncode == 0, result.stderr
+        return result.stdout.strip()
+
+    assert Path(shadowing(empty, old, mine)) == old / "velune.exe"
+    assert shadowing(empty, mine, old) == ""

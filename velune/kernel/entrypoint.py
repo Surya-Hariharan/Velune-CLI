@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sys
 from collections.abc import Coroutine
 from typing import Any, TypeVar
 
@@ -53,6 +54,11 @@ async def _with_shutdown_race_guard(coro: Coroutine[Any, Any, _T]) -> _T:
             lp.default_exception_handler(context)
 
     loop.set_exception_handler(_handler)
+    # A lookup or download that cannot be interrupted must not hold the process open after
+    # the work that wanted it is gone.
+    from velune.core.background import DaemonExecutor
+
+    loop.set_default_executor(DaemonExecutor())
     return await coro
 
 
@@ -95,7 +101,9 @@ async def _async_main(
     or provider connections ever outlive the session.
     """
     from velune.cli.repl import VeluneREPL
+    from velune.core.background import clear_stop, force_exit_if_stuck, request_stop
 
+    clear_stop()
     lifecycle = None
     try:
         lifecycle = runtime.container.get("runtime.lifecycle")
@@ -165,6 +173,7 @@ async def _async_main(
     try:
         await repl.run(plain=plain, resume_session=resume_session)
     finally:
+        request_stop()  # also covers a session that failed before its own shutdown began
         if watcher is not None:
             try:
                 await watcher.stop()
@@ -175,6 +184,9 @@ async def _async_main(
                 await lifecycle.shutdown()
             except Exception as exc:
                 _logger.error("Subsystem shutdown error: %s", exc)
+        # Last: everything is saved and closed, and the terminal is back.
+        failure = sys.exc_info()[1]
+        force_exit_if_stuck(1 if isinstance(failure, Exception) else 0)
 
 
 def launch(runtime: Any, *, plain: bool = False, resume_session: str | None = None) -> None:

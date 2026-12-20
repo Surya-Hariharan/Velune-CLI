@@ -93,4 +93,4 @@ body:
       label: Additional context
       description: |
         Attach relevant logs, config snippets, or screenshots.
-        Run `velune doctor check` and paste the output here if relevant.
+        Run `velune doctor` and paste the output here if relevant.

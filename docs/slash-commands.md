@@ -154,7 +154,7 @@ Switching and managing models (finding and connecting them is `/connect`). Bench
 | --- | --- | --- | --- |
 | `model` | `m` | `/model [model-id\|use <id>\|list\|status\|remove <id>]` | Switch the active model, or inspect and remove models |
 | `pull` | `download`, `get` | `/pull [model-id]` | Download an Ollama model interactively |
-| `delete` | `remove`, `rm` | `/delete <model-id>` | Delete a locally installed Ollama model |
+| `delete` | *(none)* | `/delete <model-id>` | Delete an Ollama model's files from this computer |
 
 ---
 
@@ -332,28 +332,27 @@ Session lifecycle, diagnostics, and disaster recovery.
 
 | Alias | Command | Alias | Command |
 | --- | --- | --- | --- |
-| `?` | `/help` | `job` | `/jobs` |
-| `appearance` | `/theme` | `login` | `/connect` |
-| `auth` | `/connect` | `logs` | `/trace` |
-| `c` | `/council` | `m` | `/model` |
-| `cfg` | `/config` | `mem` | `/memory` |
-| `cls` | `/clear` | `mr` | `/pr` |
-| `cog` | `/index` | `pl` | `/plugin` |
-| `cognition` | `/index` | `plugins` | `/plugin` |
-| `crash-reports` | `/crashreports` | `proj` | `/project` |
-| `ctx` | `/context` | `pull-request` | `/pr` |
-| `d` | `/diff` | `q` | `/exit` |
-| `dash` | `/dashboard` | `quit` | `/exit` |
-| `diag` | `/doctor` | `remove` | `/delete` |
+| `?` | `/help` | `hist` | `/history` |
+| `appearance` | `/theme` | `job` | `/jobs` |
+| `auth` | `/connect` | `login` | `/connect` |
+| `c` | `/council` | `logs` | `/trace` |
+| `cfg` | `/config` | `m` | `/model` |
+| `cls` | `/clear` | `mem` | `/memory` |
+| `cog` | `/index` | `mr` | `/pr` |
+| `cognition` | `/index` | `pl` | `/plugin` |
+| `crash-reports` | `/crashreports` | `plugins` | `/plugin` |
+| `ctx` | `/context` | `proj` | `/project` |
+| `d` | `/diff` | `pull-request` | `/pr` |
+| `dash` | `/dashboard` | `q` | `/exit` |
+| `diag` | `/doctor` | `quit` | `/exit` |
 | `download` | `/pull` | `res` | `/resource` |
 | `f` | `/fork` | `resources` | `/resource` |
-| `fresh` | `/new` | `rm` | `/delete` |
-| `get` | `/pull` | `s` | `/session` |
-| `gh-issue` | `/issue` | `sb` | `/sandbox` |
-| `gl-issue` | `/issue` | `skill` | `/skills` |
-| `gp` | `/push` | `status` | `/dashboard` |
-| `h` | `/help` | `usage` | `/stats` |
-| `hist` | `/history` | `workspace` | `/project` |
+| `fresh` | `/new` | `s` | `/session` |
+| `get` | `/pull` | `sb` | `/sandbox` |
+| `gh-issue` | `/issue` | `skill` | `/skills` |
+| `gl-issue` | `/issue` | `status` | `/dashboard` |
+| `gp` | `/push` | `usage` | `/stats` |
+| `h` | `/help` | `workspace` | `/project` |
 
 </details>
 

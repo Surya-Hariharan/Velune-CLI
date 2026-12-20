@@ -187,7 +187,7 @@ async def cmd_theme(repl: VeluneREPL, args: str) -> None:
         repl.console.print(
             "\n".join(lines)
             + f"\n[dim]Themes: {known}[/dim]"
-            + "\n[dim]Usage: /theme <theme-id> | /theme <colorblind|motion> [on|off][/dim]"
+            + "\n[dim]Usage: /theme <theme-id> | /theme <colorblind|motion> \\[on|off][/dim]"
         )
         return
 
@@ -245,7 +245,7 @@ async def cmd_crashreports(repl: VeluneREPL, args: str) -> None:
         repl.console.print(
             f"[cyan]Local crash reporting:[/cyan] [bold]{state}[/bold]\n"
             f"[dim]Nothing is ever transmitted anywhere — reports are written locally to "
-            f"{CRASH_REPORT_DIR} only. Usage: /crashreports [on|off][/dim]"
+            f"{CRASH_REPORT_DIR} only. Usage: /crashreports \\[on|off][/dim]"
         )
         return
 

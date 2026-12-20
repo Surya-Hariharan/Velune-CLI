@@ -16,8 +16,6 @@ from velune.core.types.model import ModelDescriptor
 logger = logging.getLogger("velune.providers.discovery.scanner")
 
 # Providers that run locally and need no API key.
-# Sub-types produced by the enhanced openai_compat fingerprinting are included
-# so the _should_run() check doesn't gate them on a keystore lookup.
 _LOCAL_PROVIDERS: frozenset[str] = frozenset(
     {
         "ollama",
@@ -25,10 +23,6 @@ _LOCAL_PROVIDERS: frozenset[str] = frozenset(
         "gguf",
         "llamacpp",
         "openai-compat",
-        "vllm",
-        "tgi",
-        "localai",
-        "docker",
         "velune-engine",
         # "nvidia" is deliberately absent: NVIDIANIMDiscovery is hosted-only and
         # gated on a key like every other cloud provider. Self-hosted NIM
@@ -49,6 +43,9 @@ class ScanReport:
     failed: dict[str, str] = field(default_factory=dict)
     #: Discoverers not run (no key configured).
     skipped: set[str] = field(default_factory=set)
+    #: Addresses of the OpenAI-compatible servers that answered. One provider id covers many
+    #: servers, so "refreshed" alone cannot tell a removed model from a server that is down.
+    endpoints: set[str] = field(default_factory=set)
 
 
 class ModelDiscoveryScanner:
@@ -72,7 +69,6 @@ class ModelDiscoveryScanner:
     def _build_discoverers() -> list:
         """Import and instantiate every discovery backend (first-use only)."""
         from velune.providers.discovery.anthropic import AnthropicDiscovery
-        from velune.providers.discovery.docker import DockerDiscovery
         from velune.providers.discovery.fireworks import FireworksDiscovery
         from velune.providers.discovery.gguf import GGUFDiscovery
         from velune.providers.discovery.google import GoogleDiscovery
@@ -94,8 +90,7 @@ class ModelDiscoveryScanner:
             LMStudioDiscovery(),
             VeluneEngineDiscovery(),
             OpenAICompatDiscovery(),
-            DockerDiscovery(),  # Docker containers on local ports
-            NVIDIANIMDiscovery(),  # NVIDIA NIM cloud + local containers
+            NVIDIANIMDiscovery(),
             GGUFDiscovery(),
             HuggingFaceDiscovery(),
             OpenAIDiscovery(),
@@ -173,8 +168,6 @@ class ModelDiscoveryScanner:
         # gated here: its discoverer also reads on-disk manifest stores, so it
         # must run even when the daemon is down (to surface models on external
         # drives or an offline daemon) — it returns [] cheaply if nothing exists.
-        # Docker discovery returns [] cheaply when nothing is running, so it is
-        # also not pre-checked.
         from velune.providers.discovery.lmstudio import LMStudioDiscovery
         from velune.providers.discovery.openai_compat import OpenAICompatDiscovery
 
@@ -209,6 +202,7 @@ class ModelDiscoveryScanner:
             else:
                 models, error = result
             all_models.extend(models)
+            report.endpoints |= set(getattr(d, "answered", ()))
             for pid in self._covered_ids(d, models):
                 if error:
                     report.failed[pid] = error
@@ -221,7 +215,7 @@ class ModelDiscoveryScanner:
             "gguf": 0,
             "ollama": 0,
             "lmstudio": 0,
-            "docker": 0,
+            "openai-compat": 0,
             "nvidia": 0,
             "cloud": 0,
         }
@@ -229,16 +223,16 @@ class ModelDiscoveryScanner:
             if m.provider_id in counts:
                 counts[m.provider_id] += 1
             elif m.provider_id in _LOCAL_PROVIDERS:
-                pass  # local sub-type (vllm/tgi/localai)
+                pass
             else:
                 counts["cloud"] += 1
 
         logger.info(
-            "Local: %d GGUF, %d Ollama, %d LM Studio, %d Docker | NIM: %d | Cloud: %d models",
+            "Local: %d GGUF, %d Ollama, %d LM Studio, %d other | NIM: %d | Cloud: %d models",
             counts["gguf"],
             counts["ollama"],
             counts["lmstudio"],
-            counts["docker"],
+            counts["openai-compat"],
             counts["nvidia"],
             counts["cloud"],
         )
@@ -261,6 +255,7 @@ class ModelDiscoveryScanner:
             if discoverer.provider_id == provider_id:
                 models, error = await self._collect_with_status(discoverer)
                 report.models = models
+                report.endpoints |= set(getattr(discoverer, "answered", ()))
                 for pid in self._covered_ids(discoverer, models):
                     if error:
                         report.failed[pid] = error

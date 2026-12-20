@@ -182,6 +182,27 @@ def _harden_executable_search() -> None:
         os.environ.setdefault("NoDefaultCurrentDirectoryInExePath", "1")
 
 
+def _keep_loopback_off_the_proxy() -> None:
+    """Never send requests for this computer through a proxy named in the environment.
+
+    With ``ALL_PROXY`` set and no ``NO_PROXY``, a request to a local model server on
+    ``localhost`` went to the proxy, which is usually another machine: Ollama and LM Studio
+    looked stopped, and local prompts left the computer. Only done when a proxy variable is
+    set, because any ``*_proxy`` variable makes Python ignore the Windows proxy settings.
+    """
+    import os
+
+    proxies = ("all_proxy", "http_proxy", "https_proxy")
+    if not any(value for name, value in os.environ.items() if name.lower() in proxies):
+        return
+    current = os.environ.get("no_proxy") or os.environ.get("NO_PROXY") or ""
+    hosts = [host.strip() for host in current.split(",") if host.strip()]
+    if "*" in hosts:
+        return
+    hosts += [host for host in ("localhost", "127.0.0.1", "::1") if host not in hosts]
+    os.environ["NO_PROXY"] = os.environ["no_proxy"] = ",".join(hosts)
+
+
 def main() -> None:
     """Console-script entry point.
 
@@ -190,6 +211,7 @@ def main() -> None:
     to the lazily-built Typer application.
     """
     _harden_executable_search()
+    _keep_loopback_off_the_proxy()
     _force_utf8_stdio()
     _install_crash_hook()
     argv = sys.argv[1:]
@@ -244,6 +266,13 @@ def main() -> None:
             _fatal_environment_error(exc)
         raise SystemExit(0)
 
+    if subcommand is not None:
+        from velune.cli.registry import removed_command
+
+        if (removed := removed_command(argv[argv.index(subcommand) :])) is not None:
+            print(f"`{removed[0]}` was removed. Use: {removed[1]}", file=sys.stderr)
+            raise SystemExit(2)
+
     try:
         from velune.cli.app import create_app
 
@@ -259,6 +288,9 @@ def main() -> None:
         # command *runs* are handled by Typer and intentionally not caught here.
         _fatal_environment_error(exc)
 
+    from velune.core.background import claim_process
+
+    claim_process()
     cli()
 
 

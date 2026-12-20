@@ -130,6 +130,13 @@ class ProvidersConfig(BaseModel):
             "provider's own per-key rate limit under concurrent load."
         ),
     )
+    moe_engine: bool = Field(
+        default=True,
+        description=(
+            "Run Ollama's mixture-of-experts models on the Velune engine when it is "
+            "installed and supports them. Other models always run in Ollama."
+        ),
+    )
     openai: ProviderEntry | None = Field(
         default_factory=lambda: ProviderEntry(
             api_key_env="OPENAI_API_KEY", base_url="https://api.openai.com/v1"

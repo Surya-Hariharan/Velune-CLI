@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import json
 import time
-from datetime import datetime, timezone
-from pathlib import Path
+from datetime import datetime
 
 import typer
 from rich.console import Console
@@ -15,7 +13,6 @@ from rich.table import Table
 from velune.cli import design
 from velune.providers import catalog
 from velune.providers.credential_manager import add_credential_sync
-from velune.providers.crypto import encrypt_credentials
 from velune.providers.default_provider import (
     find_config_path,
     get_default_provider,
@@ -26,11 +23,9 @@ from velune.providers.keystore import (
     CredentialStoreError,
     credentials_file_path,
     delete_key,
-    export_providers_json,
     get_key,
     get_provider_status,
     has_key,
-    import_providers_json,
     is_ollama_live,
     override_note,
     repair_keystore,
@@ -197,9 +192,10 @@ def add_provider(
                 console.print(
                     f"[{design.OK}]★ Set as default provider (first configured).[/{design.OK}]"
                 )
-        else:
-            console.print(f"[{design.WARN}]{result.human_message()}[/{design.WARN}]")
-        return
+            return
+        # Nothing was configured, so a script must be able to tell.
+        console.print(f"[{design.WARN}]{result.human_message()}[/{design.WARN}]")
+        raise typer.Exit(1)
 
     if meta.get("url"):
         console.print(f"[{design.MUTED}]Get your key at: {meta['url']}[/{design.MUTED}]")
@@ -358,14 +354,10 @@ def remove_provider(
 @provider_cmd.command("test")
 def test_provider(
     provider_id: str = typer.Argument(
-        ..., help="Provider name, or 'all' to test every configured provider"
+        ..., help="Provider name (use `velune provider status` to check all of them)"
     ),
 ) -> None:
     """Test provider credentials with a live API round-trip."""
-    if provider_id.lower() == "all":
-        _test_all()
-        return
-
     pid = provider_id.lower().strip()
     meta = _meta_dict(pid)
 
@@ -392,50 +384,6 @@ def test_provider(
     else:
         console.print(f"[{design.WARN}]{result.human_message()}[/{design.WARN}]")
         raise typer.Exit(1)
-
-
-def _test_all() -> None:
-    table = Table(border_style=design.FAINT, padding=(0, 1))
-    table.add_column("Provider", style=design.INFO, min_width=14)
-    table.add_column("Status", min_width=20)
-    table.add_column("Models", style=design.MUTED)
-    table.add_column("Message", style=design.MUTED)
-
-    providers_to_test = [
-        (pid, meta)
-        for pid in _all_provider_ids()
-        if (meta := _meta_dict(pid)) is not None and (meta.get("local") or has_key(pid))
-    ]
-
-    if not providers_to_test:
-        console.print(
-            f"[{design.WARN}]No providers configured. Run `velune setup` first.[/{design.WARN}]"
-        )
-        return
-
-    console.print(
-        f"[{design.MUTED}]Testing {len(providers_to_test)} configured provider(s)...[/{design.MUTED}]\n"
-    )
-
-    for pid, meta in providers_to_test:
-        key = "" if meta.get("local") else (get_key(pid) or "")
-        with console.status(f"  [{design.MUTED}]{meta['label']}...[/{design.MUTED}]"):
-            result = validate_provider_sync(pid, key)
-
-        if result.ok:
-            status_str = f"[{design.OK}]Healthy[/{design.OK}]"
-            model_str = str(len(result.models))
-            msg_str = "OK"
-        else:
-            status_str = (
-                f"[{design.WARN}]{result.status.value.replace('_', ' ').title()}[/{design.WARN}]"
-            )
-            model_str = "—"
-            msg_str = result.message[:50]
-
-        table.add_row(pid, status_str, model_str, msg_str)
-
-    console.print(table)
 
 
 # ---------------------------------------------------------------------------
@@ -534,82 +482,21 @@ def provider_status(
         if result.ok:
             status_str = f"[{design.OK}]Healthy[/{design.OK}]"
             model_count = str(len(result.models)) if result.models else "—"
-            msg = "Authenticated"
+            msg = "Ready" if meta.get("local") else "Authenticated"
+        elif result.status is ValidationStatus.NOT_SUPPORTED:
+            status_str = f"[{design.MUTED}]Not Checkable[/{design.MUTED}]"
+            model_count = "—"
+            msg = "No check exists for this provider"
         else:
             color = design.WARN
-            status_str = f"[{color}]{result.status.value.replace('_', ' ').title()}[/{color}]"
+            label = result.status.value.replace("_", " ").title()
+            status_str = f"[{color}]{'Not Available' if meta.get('local') else label}[/{color}]"
             model_count = "—"
-            msg = result.message[:60]
+            msg = result.message
 
         table.add_row(pid, status_str, model_count, msg)
 
     console.print(table)
-
-
-# ---------------------------------------------------------------------------
-# velune provider api
-# ---------------------------------------------------------------------------
-
-
-@provider_cmd.command("api")
-def api_status(
-    provider_id: str = typer.Argument(
-        "", help="Provider name, or leave empty for all configured providers"
-    ),
-) -> None:
-    """Show detailed internal diagnostic status for provider API keys."""
-    if provider_id:
-        pids = [provider_id.lower().strip()]
-    else:
-        pids = [pid for pid in _all_provider_ids() if not (_meta_dict(pid) or {}).get("local")]
-
-    for pid in sorted(pids):
-        info = get_provider_status(pid)
-        key = get_key(pid) or ""
-
-        console.print(f"\n[bold {design.ACCENT}]{pid.capitalize()}[/bold {design.ACCENT}]")
-
-        # Stored check
-        if info["stored"]:
-            console.print(
-                f"[{design.OK}]✓ Stored[/{design.OK}] [{design.MUTED}]({info['location']})[/{design.MUTED}]"
-            )
-        else:
-            console.print(f"[{design.WARN}]✗ Not stored[/{design.WARN}]")
-            continue
-
-        # Validation Check (Live)
-        with console.status(f"  [{design.MUTED}]Validating...[/{design.MUTED}]"):
-            result = validate_provider_sync(pid, key)
-
-        if result.ok:
-            console.print(f"[{design.OK}]✓ Valid[/{design.OK}]")
-            console.print(f"[{design.OK}]✓ Reachable[/{design.OK}]")
-            console.print(f"[{design.OK}]✓ Loaded[/{design.OK}]")
-        elif result.rejects_key:
-            console.print(
-                f"[{design.DANGER}]✗ Invalid[/{design.DANGER}] [{design.MUTED}]({result.message})[/{design.MUTED}]"
-            )
-        else:
-            console.print(
-                f"[{design.WARN}]⚠ Could not confirm the key[/{design.WARN}] "
-                f"[{design.MUTED}]({result.message})[/{design.MUTED}]"
-            )
-        console.print(f"[{design.MUTED}]  Key in use: {info.get('effective', '')}[/{design.MUTED}]")
-
-
-# ---------------------------------------------------------------------------
-# velune provider edit
-# ---------------------------------------------------------------------------
-
-
-@provider_cmd.command("edit")
-def edit_provider(
-    provider_id: str = typer.Argument(..., help="Provider name"),
-) -> None:
-    """Update an existing provider API key."""
-    # edit is just an alias for add that always prompts
-    add_provider(provider_id=provider_id, api_key="", no_validate=False)
 
 
 # ---------------------------------------------------------------------------
@@ -808,106 +695,6 @@ def provider_default(
 
 
 # ---------------------------------------------------------------------------
-# velune provider backup
-# ---------------------------------------------------------------------------
-
-
-@provider_cmd.command("backup")
-def backup_providers(
-    output: str = typer.Option(
-        "", "--output", "-o", help="Output file path (default: velune-providers-YYYYMMDD.json)"
-    ),
-) -> None:
-    """Export all configured provider credentials to a JSON backup file.
-
-    The exported file contains plaintext API keys — keep it secure.
-    """
-    snapshot = export_providers_json(include_keys=True)
-
-    if not snapshot:
-        console.print(
-            f"[{design.WARN}]No providers configured — nothing to back up.[/{design.WARN}]"
-        )
-        raise typer.Exit(1)
-
-    date_str = datetime.now(timezone.utc).strftime("%Y%m%d")
-    dest = Path(output) if output else Path.cwd() / f"velune-providers-{date_str}.json"
-
-    payload = {
-        "version": "1.0",
-        "exported_at": datetime.now(timezone.utc).isoformat(),
-        "providers": snapshot,
-    }
-
-    serialized = json.dumps(payload, separators=(",", ":"))
-    encrypted_payload = encrypt_credentials(serialized)
-    dest.write_text(encrypted_payload, encoding="utf-8")
-    console.print(
-        f"[{design.OK}]Encrypted backup written:[/{design.OK}] {dest}\n"
-        f"[{design.MUTED}]Credentials are encrypted at rest in this backup file.[/{design.MUTED}]"
-    )
-    console.print(
-        f"[{design.MUTED}]Providers: {', '.join(sorted(snapshot.keys()))}[/{design.MUTED}]"
-    )
-
-
-# ---------------------------------------------------------------------------
-# velune provider restore
-# ---------------------------------------------------------------------------
-
-
-@provider_cmd.command("restore")
-def restore_providers(
-    file_path: str = typer.Argument(..., help="Path to a velune provider backup JSON file"),
-    overwrite: bool = typer.Option(
-        False, "--overwrite", help="Overwrite keys for providers already configured"
-    ),
-    yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation prompt"),
-) -> None:
-    """Import provider credentials from a backup JSON file."""
-    src = Path(file_path)
-    if not src.exists():
-        console.print(f"[{design.WARN}]File not found: {src}[/{design.WARN}]")
-        raise typer.Exit(1)
-
-    try:
-        payload = json.loads(src.read_text(encoding="utf-8"))
-    except Exception as exc:
-        console.print(f"[{design.WARN}]Could not read backup file: {exc}[/{design.WARN}]")
-        raise typer.Exit(1)
-
-    records: dict = payload.get("providers", payload)
-    if not isinstance(records, dict) or not records:
-        console.print(f"[{design.WARN}]Backup file contains no provider records.[/{design.WARN}]")
-        raise typer.Exit(1)
-
-    exported_at = payload.get("exported_at", "unknown")
-    console.print(
-        f"[{design.MUTED}]Backup from:[/{design.MUTED}] {exported_at}\n"
-        f"[{design.MUTED}]Providers in file:[/{design.MUTED}] {', '.join(sorted(records.keys()))}"
-    )
-
-    if not yes:
-        confirmed = typer.confirm("Import these providers?", default=True)
-        if not confirmed:
-            console.print(f"[{design.MUTED}]Aborted.[/{design.MUTED}]")
-            return
-
-    imported, skipped = import_providers_json(records, overwrite=overwrite)
-
-    if imported:
-        console.print(f"[{design.OK}]Imported:[/{design.OK}] {', '.join(sorted(imported))}")
-    if skipped:
-        hint = " (use --overwrite to replace existing keys)" if not overwrite else ""
-        console.print(
-            f"[{design.MUTED}]Skipped:[/{design.MUTED}] {', '.join(sorted(skipped))}{hint}"
-        )
-
-    if not imported and not skipped:
-        console.print(f"[{design.MUTED}]Nothing to import.[/{design.MUTED}]")
-
-
-# ---------------------------------------------------------------------------
 # velune provider repair
 # ---------------------------------------------------------------------------
 
@@ -929,7 +716,7 @@ def repair_providers_cmd() -> None:
             f"[{design.WARN}]Nothing was repaired, and nothing was changed.[/{design.WARN}]"
         )
         console.print(f"[{design.MUTED}]{report['blocked']}[/{design.MUTED}]")
-        return
+        raise typer.Exit(1)
 
     if report["restored_backup"]:
         console.print(f"[{design.OK}]✓ Restored from backup (.bak file)[/{design.OK}]")

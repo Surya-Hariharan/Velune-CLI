@@ -188,7 +188,7 @@ async def _stage_welcome(controller: WizardController) -> Any:
         subtitle=(
             "Connects to local AI (Ollama, LM Studio) and cloud providers"
             " (Groq, Anthropic, OpenAI, and more).\n"
-            "Everything is stored locally — keys in your OS keychain, data in ~/.velune."
+            "Everything is stored locally — keys in your OS keychain, data on this computer."
         ),
         options=[
             Option("hybrid", "Hybrid (Recommended)", meta="Local + Cloud"),
@@ -365,7 +365,7 @@ async def _detect_one_local_provider(controller: WizardController, pid: str) -> 
         choice = await controller.run_widget(
             SelectWidget(
                 title=f"{name} not detected",
-                subtitle=(f"Get it running, then retry: {meta.get_key_url}" if meta else ""),
+                subtitle="\n".join(filter(None, [result.message, meta and meta.get_key_url])),
                 options=[
                     Option("retry", "Retry"),
                     Option("skip", "Skip"),
@@ -556,7 +556,7 @@ async def _stage_discover_models(controller: WizardController) -> Any:
         else:
             detail += " Check provider connectivity."
         result = await _continue_screen(controller, 3, "Discover Models", detail)
-        return [] if result is BACK else []
+        return BACK if result is BACK else []
 
     provider_counts: dict[str, int] = {}
     for m in models:
@@ -579,17 +579,18 @@ async def _stage_discover_models(controller: WizardController) -> Any:
 def _remember_discovered(models: list[ModelDescriptor]) -> None:
     """Merge the wizard's scan into the registry cache the REPL loads at startup.
 
-    Merged by (provider, model) rather than overwritten, so models already
+    Merged by model (see velune.models.identity) rather than overwritten, so models already
     known from an earlier session are not dropped by a partial scan.
     """
     if not models:
         return
     try:
+        from velune.models.identity import model_key
         from velune.models.registry_cache import ModelRegistryCache
 
         cache = ModelRegistryCache()
-        merged = {(m.provider_id, m.model_id): m for m in cache.load()}
-        merged.update({(m.provider_id, m.model_id): m for m in models})
+        merged = {model_key(m): m for m in cache.load()}
+        merged.update({model_key(m): m for m in models})
         cache.save(list(merged.values()))
     except Exception as exc:  # the REPL rescans on start; this only saves it the wait
         logging.getLogger(__name__).debug("could not cache discovered models: %s", exc)
@@ -604,6 +605,7 @@ async def _stage_select_model(
     preferred_local: bool,
 ) -> Any:
     from velune.cli.model_prefs import save_active_model
+    from velune.models.identity import model_endpoint
 
     if not models:
         result = await _continue_screen(
@@ -633,22 +635,23 @@ async def _stage_select_model(
     if choice is BACK:
         return BACK
     if choice == "use":
-        save_active_model(best.provider_id, best.model_id)
+        save_active_model(best.provider_id, best.model_id, endpoint=model_endpoint(best) or None)
         return True
     return await _manual_model_select(controller, models)
 
 
 async def _manual_model_select(controller: WizardController, models: list[ModelDescriptor]) -> Any:
     from velune.cli.model_prefs import save_active_model
+    from velune.models.identity import model_endpoint, model_ref
 
     # Every model, not the first 30: the picker filters as you type, and a
     # hard cap hid most cloud models (they sort after local ones).
     display_models = models
     options = [
         Option(
-            f"{m.provider_id}::{m.model_id}",
+            model_ref(m),
             m.model_id,
-            meta=f"{m.provider_id} · {m.speed_tier} · {m.context_length // 1000}k ctx",
+            meta=f"{model_endpoint(m) or m.provider_id} · {m.speed_tier} · {m.context_length // 1000}k ctx",
         )
         for m in display_models
     ]
@@ -663,8 +666,8 @@ async def _manual_model_select(controller: WizardController, models: list[ModelD
     )
     if choice is BACK:
         return BACK
-    provider_id, model_id = choice.split("::", 1)
-    save_active_model(provider_id, model_id)
+    chosen = next(m for m in display_models if model_ref(m) == choice)
+    save_active_model(chosen.provider_id, chosen.model_id, endpoint=model_endpoint(chosen) or None)
     return True
 
 
@@ -705,7 +708,7 @@ async def _stage_health_check(controller: WizardController) -> Any:
 
     failures = [r for r in results if r.get("status") in ("fail", "error")]
     if failures:
-        lines.append(f"\n  {len(failures)} check(s) need attention — run `velune doctor check`.")
+        lines.append(f"\n  {len(failures)} check(s) need attention — run `velune doctor`.")
 
     result = await _continue_screen(controller, 5, "Health Check", "\n".join(lines))
     return BACK if result is BACK else True
@@ -723,7 +726,10 @@ async def _stage_workspace(controller: WizardController, workspace: Path) -> Any
     open_it = await controller.run_widget(
         ConfirmWidget(
             question=f"Repository detected: {repo_name} ({project_type})",
-            hint="Open this workspace? Lets Velune understand your codebase for better suggestions.",
+            hint=(
+                "Add it to your projects? Velune then indexes it in the background each time it "
+                "opens here (turn off with index_on_init = false under [workspace])."
+            ),
             default=True,
         ),
         stage_index=6,
@@ -740,14 +746,6 @@ async def _stage_workspace(controller: WizardController, workspace: Path) -> Any
     except Exception:
         return True
 
-    await controller.run_widget(
-        ConfirmWidget(
-            question="Index this project for AI context now?",
-            hint="Runs in the background, ~30 seconds. You can also run /index later.",
-            default=False,
-        ),
-        stage_index=6,
-    )
     return True
 
 
@@ -782,7 +780,7 @@ async def _stage_ready(controller: WizardController, workspace: Path) -> None:
         SelectWidget(
             title="Setup complete",
             subtitle="\n".join(lines),
-            options=[Option("launch", "Press Enter to Launch")],
+            options=[Option("launch", "Finish")],
         ),
         stage_index=7,
     )

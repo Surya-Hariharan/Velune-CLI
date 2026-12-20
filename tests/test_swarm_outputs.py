@@ -443,7 +443,7 @@ def _models_repl(tmp_path, monkeypatch):
         {
             "runtime.config": VeluneConfig(),
             "runtime.config_path": tmp_path / "velune.toml",
-            "runtime.model_registry": SimpleNamespace(get=lambda m, p: known.get((p, m))),
+            "runtime.model_registry": SimpleNamespace(list_all=lambda: list(known.values())),
             "runtime.provider_registry": SimpleNamespace(get=lambda _id: object()),
         }
     )
@@ -507,7 +507,7 @@ def test_configured_models_resolve_to_a_provider_or_a_reason():
     container = FakeContainer(
         {
             "runtime.model_registry": SimpleNamespace(
-                get=lambda m, p: descriptor("judge", "ollama") if m == "judge" else None
+                list_all=lambda: [descriptor("judge", "ollama")]
             ),
             "runtime.provider_registry": SimpleNamespace(get=lambda _id: provider),
         }

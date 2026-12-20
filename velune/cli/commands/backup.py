@@ -8,6 +8,7 @@ CLI surface around it.
 
 from __future__ import annotations
 
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -72,9 +73,18 @@ def backup_cmd(
 
     passphrase = None
     if with_secrets:
+        if not sys.stdin.isatty():  # the prompt would wait forever for a keyboard
+            console.print(
+                f"[{design.DANGER}]--with-secrets asks for a passphrase, so it needs a terminal."
+                f"[/{design.DANGER}]"
+            )
+            raise typer.Exit(1)
         passphrase = Prompt.ask(
             "Passphrase to encrypt provider API keys in this archive", password=True
         )
+        if not passphrase:
+            console.print(f"[{design.DANGER}]The passphrase cannot be empty.[/{design.DANGER}]")
+            raise typer.Exit(1)
         confirm = Prompt.ask("Confirm passphrase", password=True)
         if passphrase != confirm:
             console.print(f"[{design.DANGER}]Passphrases did not match.[/{design.DANGER}]")
@@ -133,7 +143,13 @@ def restore_cmd(
             return
 
     passphrase = None
-    if (selected is None or "providers" in selected) and archive_has_encrypted_secrets(src):
+    wants_keys = selected is None or "providers" in selected
+    if wants_keys and archive_has_encrypted_secrets(src) and not sys.stdin.isatty():
+        console.print(
+            f"[{design.WARN}]API keys are not restored: their passphrase needs a terminal."
+            f"[/{design.WARN}]"
+        )
+    elif wants_keys and archive_has_encrypted_secrets(src):
         passphrase = Prompt.ask(
             "Passphrase to decrypt provider API keys in this archive "
             "(leave blank to skip restoring them)",

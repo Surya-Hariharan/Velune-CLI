@@ -4,6 +4,7 @@ Ollama lays models out on disk as an OCI-style registry::
 
     <root>/
       manifests/<host>/<namespace>/<model>/<tag>   # one JSON manifest per tag
+      manifests-v2/<host>/<namespace>/<model>/<tag> # Ollama 0.40+, one entry per format
       blobs/sha256-<digest>                          # content-addressed layers
 
 A model's human-readable identity is the manifest *path*, not the blob
@@ -29,7 +30,11 @@ from pathlib import Path
 
 logger = logging.getLogger("velune.providers.ollama_store")
 
+#: Where manifests live. Ollama 0.40 and later also write the second tree.
+MANIFEST_DIRS = ("manifests", "manifests-v2")
 _DEFAULT_REGISTRY = "registry.ollama.ai"
+#: What ``manifests-v2`` calls the same registry.
+_DEFAULT_REGISTRY_V2 = "ollama.com"
 _DEFAULT_NAMESPACE = "library"
 
 # Ollama's OCI media types we care about.
@@ -51,6 +56,7 @@ class OllamaStoredModel:
     quantization: str | None = None  # e.g. "Q4_0"
     family: str | None = None  # e.g. "llama"
     context_length: int | None = None  # only when available offline; else None
+    model_path: Path | None = None  # the model file itself, under blobs/
     metadata: dict = field(default_factory=dict)
 
 
@@ -68,13 +74,15 @@ class OllamaModelStore:
     def is_valid_root(path: Path | str) -> bool:
         """True if *path* looks like an Ollama model store.
 
-        Requires both ``manifests/`` and ``blobs/`` subdirectories — the two
+        Requires ``blobs/`` and one of the manifest folders — the two
         invariants of Ollama's on-disk layout. This rejects an arbitrary folder
         the user might pick by mistake.
         """
         try:
             root = Path(path).expanduser()
-            return (root / "manifests").is_dir() and (root / "blobs").is_dir()
+            return (root / "blobs").is_dir() and any(
+                (root / tree).is_dir() for tree in MANIFEST_DIRS
+            )
         except Exception:
             return False
 
@@ -97,23 +105,22 @@ class OllamaModelStore:
         Individual unreadable/corrupt manifests are skipped with a debug log
         rather than failing the whole scan.
         """
-        manifests_dir = self.root / "manifests"
-        if not manifests_dir.is_dir():
-            return []
-
-        models: list[OllamaStoredModel] = []
-        for manifest_path in self._iter_manifest_files(manifests_dir):
-            try:
-                name = self._reconstruct_name(manifest_path.relative_to(manifests_dir))
-                if name is None:
-                    continue
-                model = self._parse_manifest(manifest_path, name)
-                if model is not None:
-                    models.append(model)
-            except Exception as exc:  # one bad manifest must not abort the scan
-                logger.debug("Skipping unreadable manifest %s: %s", manifest_path, exc)
-        models.sort(key=lambda m: m.name)
-        return models
+        models: dict[str, OllamaStoredModel] = {}
+        for tree in MANIFEST_DIRS:
+            manifests_dir = self.root / tree
+            if not manifests_dir.is_dir():
+                continue
+            for manifest_path in self._iter_manifest_files(manifests_dir):
+                try:
+                    name = self._reconstruct_name(manifest_path.relative_to(manifests_dir))
+                    if name is None or name in models:  # a pull is often in both trees
+                        continue
+                    model = self._parse_manifest(manifest_path, name)
+                    if model is not None:
+                        models[name] = model
+                except Exception as exc:  # one bad manifest must not abort the scan
+                    logger.debug("Skipping unreadable manifest %s: %s", manifest_path, exc)
+        return sorted(models.values(), key=lambda m: m.name)
 
     @staticmethod
     def _iter_manifest_files(manifests_dir: Path):
@@ -136,7 +143,7 @@ class OllamaModelStore:
         if len(parts) < 3:
             # Need at least host / model / tag.
             return None
-        host = parts[0]
+        host = _DEFAULT_REGISTRY if parts[0] == _DEFAULT_REGISTRY_V2 else parts[0]
         tag = parts[-1]
         ns_model = list(parts[1:-1])
         if not ns_model:
@@ -158,20 +165,39 @@ class OllamaModelStore:
         normalized = digest.replace(":", "-", 1)
         return self.root / "blobs" / normalized
 
-    def _parse_manifest(self, manifest_path: Path, name: str) -> OllamaStoredModel | None:
+    def _read_manifest(self, manifest_path: Path) -> dict | None:
+        """The manifest a tag names, following a ``manifests-v2`` list to the format on disk."""
         data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        entries = data.get("manifests")
+        if not isinstance(entries, list):
+            return data
+        for entry in sorted(entries, key=lambda e: e.get("format") != "gguf"):
+            blob = self._blob_path(str(entry.get("digest") or ""))
+            if blob.is_file():  # only the format Ollama pulled is stored
+                return json.loads(blob.read_text(encoding="utf-8"))
+        return None
+
+    def _parse_manifest(self, manifest_path: Path, name: str) -> OllamaStoredModel | None:
+        data = self._read_manifest(manifest_path)
+        if data is None:
+            return None
         layers = data.get("layers", []) or []
 
         size_bytes = 0
         params_digest: str | None = None
+        model_path: Path | None = None
         for layer in layers:
             mt = layer.get("mediaType", "")
             if mt == _MODEL_LAYER:
                 size_bytes = int(layer.get("size", 0) or 0)
+                if layer.get("digest"):
+                    model_path = self._blob_path(layer["digest"])
             elif mt == _PARAMS_LAYER:
                 params_digest = layer.get("digest")
 
-        model = OllamaStoredModel(name=name, root=self.root, size_bytes=size_bytes)
+        model = OllamaStoredModel(
+            name=name, root=self.root, size_bytes=size_bytes, model_path=model_path
+        )
 
         # Config blob carries parameter size, quantization, and family — all
         # available offline. Missing/unreadable config is non-fatal.

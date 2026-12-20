@@ -23,6 +23,7 @@ class _FakeDescriptor:
         self.provider_id = provider_id
         self.context_length = 32000
         self.is_local = True
+        self.metadata: dict = {}
 
 
 class _FakeRegistry:
@@ -31,6 +32,9 @@ class _FakeRegistry:
 
     def get(self, model_id: str, provider_id: str | None = None):
         return self._known.get(model_id)
+
+    def list_all(self):
+        return list(self._known.values())
 
 
 class _FakeContainer:

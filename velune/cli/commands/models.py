@@ -1,4 +1,4 @@
-"""Models command - velune models scan/list/benchmark."""
+"""``velune models``: find, choose, download, delete and benchmark models."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from velune.cli.context import CLIContext
 console = Console()
 
 models_cmd = typer.Typer(
-    help="Discover, pull, switch, assign, and remove AI models.",
+    help="Find, download, choose, delete, and benchmark models.",
 )
 
 
@@ -36,16 +36,13 @@ def _health_badge(health: str) -> str:
 
 
 def _record_health(record: Any) -> str:
-    """Health string for *record*, preferring a live validation result.
+    """Health string for *record*.
 
     Shared by the results table and the "next steps" recommendation so the
     suggested default model can never contradict the health badge shown for
     that same model in the table directly above it.
     """
-    validated = record.metadata.get("validated")
-    if validated is None:
-        return getattr(record, "health", "unknown") or "unknown"
-    return "healthy" if validated else "offline"
+    return getattr(record, "health", "unknown") or "unknown"
 
 
 def _recommended_model(records: list[Any]) -> Any | None:
@@ -76,11 +73,8 @@ def _short_location(location: str | None, max_len: int = 28) -> str:
 def models_scan(
     ctx: typer.Context,
     provider: str = typer.Option(None, "--provider", "-p", help="Specific provider to scan"),
-    probe: bool = typer.Option(
-        False, "--probe", help="Run empirical capability probes synchronously and cache results"
-    ),
 ) -> None:
-    """Scan for available models."""
+    """Find the models you can use and save the list."""
     cli_context = ctx.obj if isinstance(ctx.obj, CLIContext) else None
     if cli_context is None:
         if ctx.obj and getattr(ctx.obj, "json_mode", False):
@@ -93,7 +87,13 @@ def models_scan(
 
     from velune.core.event_loop import submit
 
-    records = submit(_models_scan_async(cli_context, provider, probe))
+    registry = cli_context.container.get("runtime.model_registry")
+    if provider:
+        submit(registry.refresh_provider(provider))
+        records = [m for m in registry.list_all() if m.provider_id == provider]
+    else:
+        submit(registry.refresh())
+        records = registry.list_all()
 
     from velune.core.types.model import CapabilityLevel
 
@@ -117,8 +117,7 @@ def models_scan(
                     highest_cap = cap_name
             specialization = highest_cap if highest_level > CapabilityLevel.NONE else "general"
             embedding_supported = record.capabilities.embedding > CapabilityLevel.NONE
-            validated = record.metadata.get("validated")
-            status = "cached" if validated is None else ("online" if validated else "offline")
+            status = "offline" if _record_health(record) == "offline" else "online"
 
             out.append(
                 {
@@ -173,7 +172,12 @@ def models_scan(
     providers = {r.provider_id for r in records}
     console.print(f"[dim]Discovered {total} model(s) across {len(providers)} provider(s).[/dim]")
 
-    if records:
+    if not records:
+        console.print(
+            "[dim]Connect a provider with [bold]velune setup[/bold], or check the ones you have "
+            "with [bold]velune provider status[/bold].[/dim]"
+        )
+    else:
         from velune.cli import guidance, ui
 
         pick = _recommended_model(records)
@@ -189,7 +193,9 @@ def models_scan(
             )
             return
 
-        steps = guidance.steps_for("models_scanned", model=pick.model_id)
+        from velune.models.identity import short_ref
+
+        steps = guidance.steps_for("models_scanned", model=short_ref(pick, registry.list_all()))
         if steps:
             console.print(
                 ui.next_steps(
@@ -198,94 +204,6 @@ def models_scan(
                     steps,
                 )
             )
-
-
-async def _models_scan_async(cli_context: CLIContext, provider_id: str | None, probe: bool) -> Any:
-    container = cli_context.container
-    lifecycle = container.get("runtime.lifecycle")
-    discovery = container.get("runtime.model_discovery")
-    provider_registry = container.get("runtime.provider_registry")
-
-    if probe:
-        await lifecycle.startup()
-
-    try:
-        if provider_id:
-            records = await discovery.scan_provider(provider_id=provider_id)
-        else:
-            records = await discovery.scan_all()
-
-        if probe:
-            from pathlib import Path
-
-            from velune.models.probes import FastProbe, ModelProber
-            from velune.models.profile_cache import ModelProfileCache
-
-            profile_cache = ModelProfileCache(Path(".velune") / "model_profiles.json")
-            fast_probe = FastProbe()
-
-            if not cli_context.json_mode:
-                console.print("[bold cyan]Probing discovered models...[/bold cyan]")
-
-            probe_tasks = []
-            valid_records = []
-
-            for record in records:
-                provider = provider_registry.get(record.provider_id)
-                if provider:
-                    valid_records.append(record)
-                    probe_tasks.append(fast_probe.ping(provider, record.model_id))
-
-            if valid_records:
-                import asyncio
-
-                responsiveness = await asyncio.gather(*probe_tasks, return_exceptions=True)
-
-                empirical_probe_tasks = []
-                probing_models = []
-
-                for record, is_responsive in zip(valid_records, responsiveness, strict=False):
-                    if is_responsive is True:
-                        provider = provider_registry.get(record.provider_id)
-                        prober = ModelProber(provider, record.model_id)
-                        probing_models.append((record, prober))
-                        empirical_probe_tasks.append(prober.run_all_probes())
-                        record.metadata["validated"] = True
-                    else:
-                        record.metadata["validated"] = False
-
-                if empirical_probe_tasks:
-                    if not cli_context.json_mode:
-                        console.print(
-                            f"[bold magenta]Running empirical capability probes for {len(empirical_probe_tasks)} active model(s)...[/bold magenta]"
-                        )
-                    results = await asyncio.gather(*empirical_probe_tasks, return_exceptions=True)
-
-                    for (record, _), result in zip(probing_models, results, strict=False):
-                        # gather(return_exceptions=True) can also surface BaseException
-                        # subclasses (e.g. asyncio.CancelledError); treat any of them
-                        # as a failed probe so they are never cached as valid results.
-                        if isinstance(result, BaseException):
-                            if not cli_context.json_mode:
-                                console.print(
-                                    f"[red]Probe failed for {record.model_id}: {result}[/red]"
-                                )
-                            continue
-
-                        profile_cache.set(record.model_id, record.provider_id, result)
-
-                        registry = container.get("runtime.model_registry")
-                        if registry:
-                            registry._apply_probe_results(record, result)
-                            registry.register(record)
-
-            if not cli_context.json_mode:
-                console.print("[bold green]Empirical benchmarks completed and cached.[/bold green]")
-
-        return records
-    finally:
-        if probe:
-            await lifecycle.shutdown()
 
 
 @models_cmd.command("list")
@@ -300,6 +218,7 @@ def models_list(ctx: typer.Context) -> None:
         out = []
         if registry is not None:
             from velune.core.types.model import CapabilityLevel
+            from velune.models.identity import model_ref
 
             records = registry.list_all()
             for record in records:
@@ -320,6 +239,8 @@ def models_list(ctx: typer.Context) -> None:
                         "model_id": record.model_id,
                         "display_name": record.display_name,
                         "provider_id": record.provider_id,
+                        "name": model_ref(record),
+                        "location": getattr(record, "location", None),
                         "capabilities": capabilities,
                     }
                 )
@@ -389,8 +310,9 @@ def models_list(ctx: typer.Context) -> None:
 
     if len(records) > 1:
         from velune.cli import guidance, ui
+        from velune.models.identity import short_ref
 
-        steps = guidance.steps_for("models_listed_multi", model=records[0].model_id)
+        steps = guidance.steps_for("models_listed_multi", model=short_ref(records[0], records))
         if steps:
             console.print(
                 ui.next_steps(
@@ -411,22 +333,60 @@ def _persist_default_provider_toml(cli_context: CLIContext | None, provider_id: 
     """
     from pathlib import Path
 
-    try:
-        import toml
+    from velune.providers.default_provider import set_default_provider
 
-        if cli_context is not None:
-            workspace = Path(cli_context.workspace)
-            config_path = getattr(cli_context, "config_path", None) or (workspace / "velune.toml")
-        else:
-            config_path = Path.cwd() / "velune.toml"
-        config_path = Path(config_path)
-        data = toml.load(config_path) if config_path.exists() else {}
-        data.setdefault("providers", {})["default_provider"] = provider_id
-        config_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(config_path, "w", encoding="utf-8") as fh:
-            toml.dump(data, fh)
-    except Exception:
-        pass
+    if cli_context is not None:
+        workspace = Path(cli_context.workspace)
+        config_path = getattr(cli_context, "config_path", None) or (workspace / "velune.toml")
+    else:
+        config_path = Path.cwd() / "velune.toml"
+    set_default_provider(provider_id, config_path=Path(config_path))
+
+
+def _find_or_exit(registry: Any, name: str, *, json_mode: bool, hint: str) -> Any:
+    """The one registered model *name* means; otherwise explain why not and exit 1."""
+    from velune.models.registry import select_model
+
+    found = select_model(registry, name) if registry is not None else None
+    if found is not None and found.model is not None:
+        return found.model
+    candidates = found.refs if found is not None and found.ambiguous else []
+    error = (
+        f"'{name}' is available from more than one place"
+        if candidates
+        else f"Model '{name}' is not registered"
+    )
+    if json_mode:
+        import json
+
+        result: dict[str, Any] = {"success": False, "error": error}
+        if candidates:
+            result["candidates"] = candidates
+        print(json.dumps(result))
+    elif candidates:
+        console.print(f"[yellow]{error}.[/yellow] Use the full name of the one you want:")
+        for ref in candidates:
+            console.print(f"  {ref}", style="cyan", markup=False, soft_wrap=True)
+    else:
+        console.print(f"[red]{error}.[/red] [dim]{hint}[/dim]")
+    raise typer.Exit(code=1)
+
+
+def _pick_server(cli_context: CLIContext | None, model: Any) -> tuple[Any, str]:
+    """The engine's version of an Ollama mixture-of-experts model if it can run it, and a note."""
+    from velune.core.event_loop import submit
+    from velune.providers.engine_select import engine_choice, moe_file
+
+    config = getattr(getattr(cli_context, "runtime", None), "config", None)
+    if not getattr(getattr(config, "providers", None), "moe_engine", True):
+        return model, ""
+    path = moe_file(model)
+    if path is None:
+        return model, ""
+    choice = submit(engine_choice(model, path))
+    if choice.model is None:
+        return model, f"Mixture-of-experts model, run by Ollama: {choice.reason}."
+    return choice.model, "Mixture-of-experts model, run by the Velune engine."
 
 
 @models_cmd.command("use")
@@ -455,7 +415,11 @@ def models_use(
 
             print(
                 json.dumps(
-                    {"provider_id": pref.provider_id, "model_id": pref.model_id}
+                    {
+                        "provider_id": pref.provider_id,
+                        "model_id": pref.model_id,
+                        **({"endpoint": pref.endpoint} if pref.endpoint else {}),
+                    }
                     if pref
                     else {"provider_id": None, "model_id": None}
                 )
@@ -464,7 +428,7 @@ def models_use(
         if pref:
             console.print(
                 f"[green]Default model:[/green] [cyan]{pref.model_id}[/cyan] "
-                f"[dim]({pref.provider_id})[/dim]"
+                f"[dim]({pref.provider_id}{f' · {pref.endpoint}' if pref.endpoint else ''})[/dim]"
             )
         else:
             console.print(
@@ -473,20 +437,29 @@ def models_use(
             )
         return
 
-    descriptor = registry.get(model_id) if registry else None
-    if descriptor is None:
+    descriptor = _find_or_exit(
+        registry,
+        model_id,
+        json_mode=json_mode,
+        hint="Run 'velune models scan' to discover it first.",
+    )
+    from velune.models.identity import model_endpoint
+    from velune.models.registry import no_adapter_reason
+
+    if reason := no_adapter_reason(descriptor):
         if json_mode:
             import json
 
-            print(json.dumps({"success": False, "error": f"Model '{model_id}' is not registered"}))
+            print(json.dumps({"success": False, "error": reason}))
         else:
-            console.print(
-                f"[red]Model '{model_id}' is not registered.[/red] "
-                "[dim]Run 'velune models scan' to discover it first.[/dim]"
-            )
+            console.print(f"[red]{reason}[/red]")
         raise typer.Exit(code=1)
 
-    save_active_model(descriptor.provider_id, descriptor.model_id)
+    descriptor, note = _pick_server(cli_context, descriptor)
+    if note and not json_mode:
+        console.print(f"[dim]{note}[/dim]")
+    endpoint = model_endpoint(descriptor)
+    save_active_model(descriptor.provider_id, descriptor.model_id, endpoint=endpoint or None)
     _persist_default_provider_toml(cli_context, descriptor.provider_id)
 
     if json_mode:
@@ -498,6 +471,7 @@ def models_use(
                     "success": True,
                     "model_id": descriptor.model_id,
                     "provider_id": descriptor.provider_id,
+                    **({"endpoint": endpoint} if endpoint else {}),
                 }
             )
         )
@@ -505,45 +479,8 @@ def models_use(
         console.print(
             f"[green]Default model set:[/green] [cyan]{descriptor.model_id}[/cyan] "
             f"[dim]{descriptor.provider_id} · ctx {descriptor.context_length:,} · "
-            f"{'local' if descriptor.is_local else 'cloud'}[/dim]"
+            f"{endpoint or ('local' if descriptor.is_local else 'cloud')}[/dim]"
         )
-
-
-@models_cmd.command("refresh")
-def models_refresh(ctx: typer.Context) -> None:
-    """Re-scan every provider and rebuild the model catalog from scratch.
-
-    Unlike ``scan`` (which reports what it finds), ``refresh`` also clears and
-    repopulates the on-disk registry cache and applies any cached capability
-    probes — the same routine the REPL's ``/connect`` runs.
-    """
-    cli_context = ctx.obj if isinstance(ctx.obj, CLIContext) else None
-    registry = cli_context.container.get("runtime.model_registry") if cli_context else None
-
-    if registry is None:
-        if cli_context and cli_context.json_mode:
-            import json
-
-            print(json.dumps({"error": "Model registry is unavailable"}))
-        else:
-            console.print("[red]Model registry is unavailable.[/red]")
-        raise typer.Exit(code=1)
-
-    from velune.core.event_loop import submit
-
-    if not (cli_context and cli_context.json_mode):
-        with console.status("[cyan]Refreshing model catalog...[/cyan]"):
-            submit(registry.refresh())
-    else:
-        submit(registry.refresh())
-
-    total = len(registry.list_all())
-    if cli_context and cli_context.json_mode:
-        import json
-
-        print(json.dumps({"success": True, "models": total}))
-    else:
-        console.print(f"[green]Model catalog refreshed:[/green] {total} model(s) available.")
 
 
 @models_cmd.command("pull")
@@ -679,12 +616,12 @@ async def _models_delete_async(
     if ok and cli_context is not None:
         registry = cli_context.container.get("runtime.model_registry")
         if registry is not None:
-            registry.remove(model_id)
+            registry.remove(model_id, "ollama")  # only what was deleted, not its namesakes
         # Clear the default-model preference if it pointed at the deleted model.
         from velune.cli.model_prefs import clear_active_model, load_active_model
 
         pref = load_active_model()
-        if pref and pref.model_id == model_id:
+        if pref and (pref.provider_id, pref.model_id) == ("ollama", model_id):
             clear_active_model()
 
     if json_mode:
@@ -734,16 +671,14 @@ def models_benchmark(
     # Get the models to benchmark
     models_to_probe = []
     if model_id:
-        model = registry.get(model_id)
-        if not model:
-            if cli_context.json_mode:
-                import json
-
-                print(json.dumps({"error": f"Model '{model_id}' is not registered"}))
-            else:
-                console.print(f"[red]Model '{model_id}' is not registered.[/red]")
-            raise typer.Exit(code=1)
-        models_to_probe.append(model)
+        models_to_probe.append(
+            _find_or_exit(
+                registry,
+                model_id,
+                json_mode=cli_context.json_mode,
+                hint="Run 'velune models scan' to discover it first.",
+            )
+        )
     else:
         models_to_probe = registry.list_all()
 
@@ -774,10 +709,10 @@ async def _models_benchmark_async(
 
     from velune.models.probes import ModelProber
     from velune.models.profile_cache import ModelProfileCache
+    from velune.providers.registry import provider_for
 
     profile_cache = ModelProfileCache(Path(".velune") / "model_profiles.json")
 
-    # Store benchmark results for auto-assignment
     benchmark_results = []
 
     if not cli_context.json_mode:
@@ -790,7 +725,7 @@ async def _models_benchmark_async(
             task_id = progress.add_task("[cyan]Benchmarking models...", total=len(models_to_probe))
 
             for model in models_to_probe:
-                provider = provider_registry.get(model.provider_id)
+                provider = provider_for(provider_registry, model)
                 if not provider:
                     console.print(
                         f"[yellow]⊘[/yellow] {model.model_id}: Provider '{model.provider_id}' unavailable"
@@ -836,15 +771,14 @@ async def _models_benchmark_async(
         # Display results table
         _display_benchmark_results(cli_context, benchmark_results)
 
-        # Auto-assign models based on scores
-        _auto_assign_models(cli_context, registry, benchmark_results)
+        _show_best_models(cli_context, registry, benchmark_results)
 
     else:
         # JSON mode: just collect and output raw results
         json_results = []
 
         for model in models_to_probe:
-            provider = provider_registry.get(model.provider_id)
+            provider = provider_for(provider_registry, model)
             if not provider:
                 continue
 
@@ -943,8 +877,8 @@ def _score_to_level_name(score: float) -> str:
         return "NONE"
 
 
-def _auto_assign_models(cli_context: Any, registry: Any, benchmark_results: list[dict]) -> None:
-    """Suggest model assignments based on benchmark results."""
+def _show_best_models(cli_context: Any, registry: Any, benchmark_results: list[dict]) -> None:
+    """Show which model scored best at what."""
     if not benchmark_results:
         return
 
@@ -953,7 +887,7 @@ def _auto_assign_models(cli_context: Any, registry: Any, benchmark_results: list
     best_reasoning = max(benchmark_results, key=lambda r: r["reasoning"].score)
     best_speed = max(benchmark_results, key=lambda r: r["speed_score"])
 
-    console.print("[bold]Suggested Model Assignments:[/bold]\n")
+    console.print("[bold]Best at:[/bold]\n")
     console.print(
         f"  [cyan]Coding:[/cyan] {best_coding['model'].model_id} "
         f"({best_coding['coding'].score:.2f} - {_score_to_level_name(best_coding['coding'].score)})"
@@ -966,135 +900,6 @@ def _auto_assign_models(cli_context: Any, registry: Any, benchmark_results: list
         f"  [green]Fast Model:[/green] {best_speed['model'].model_id} "
         f"({best_speed['speed_score']:.2f} - {_score_to_level_name(best_speed['speed_score'])})\n"
     )
-
-    # Prompt for confirmation
-    try:
-        response = input("[bold]Apply these assignments?[/bold] [y/N] ").strip().lower()
-        if response == "y":
-            # Save assignments to config
-            _save_model_assignments(
-                best_coding["model"].model_id,
-                best_reasoning["model"].model_id,
-                best_speed["model"].model_id,
-            )
-            console.print("[green]Model assignments saved.[/green]")
-        else:
-            console.print("[dim]Assignments not applied.[/dim]")
-    except (EOFError, KeyboardInterrupt):
-        console.print("[dim]Assignments not applied.[/dim]")
-
-
-def _save_model_assignments(coding_model: str, reasoning_model: str, fast_model: str) -> None:
-    """Save model assignments to the project configuration."""
-    import json
-    from pathlib import Path
-
-    config_file = Path(".velune") / "config.json"
-    config_file.parent.mkdir(parents=True, exist_ok=True)
-
-    config = {}
-    if config_file.exists():
-        try:
-            config = json.loads(config_file.read_text(encoding="utf-8"))
-        except Exception:
-            pass
-
-    config["model_assignments"] = {
-        "coding_model": coding_model,
-        "reasoning_model": reasoning_model,
-        "fast_model": fast_model,
-    }
-
-    config_file.write_text(json.dumps(config, indent=2), encoding="utf-8")
-    console.print(f"[dim]Saved to {config_file}[/dim]")
-
-
-@models_cmd.command("health")
-def models_health(ctx: typer.Context) -> None:
-    """Ping all registered models and report health status."""
-    cli_context = ctx.obj if isinstance(ctx.obj, CLIContext) else None
-    registry = cli_context.container.get("runtime.model_registry") if cli_context else None
-
-    if registry is None:
-        console.print("[red]Model registry is unavailable.[/red]")
-        raise typer.Exit(code=1)
-
-    all_models = registry.list_all()
-    if not all_models:
-        console.print("[yellow]No models registered. Run 'velune models scan' first.[/yellow]")
-        return
-
-    from velune.core.event_loop import submit
-
-    submit(_models_health_async(cli_context, registry, all_models))
-
-
-async def _models_health_async(
-    cli_context: CLIContext,
-    registry: Any,
-    models: list[Any],
-) -> None:
-    import asyncio
-
-    from velune.models.probes import FastProbe
-
-    provider_registry = (
-        cli_context.container.get("runtime.provider_registry") if cli_context else None
-    )
-    fast_probe = FastProbe()
-
-    # Identify models that have a live provider to ping
-    pingable: list[Any] = []
-    ping_tasks = []
-    for model in models:
-        provider = provider_registry.get(model.provider_id) if provider_registry else None
-        if provider:
-            pingable.append(model)
-            ping_tasks.append(fast_probe.ping(provider, model.model_id))
-
-    responses = await asyncio.gather(*ping_tasks, return_exceptions=True) if ping_tasks else []
-
-    pinged_keys = set()
-    for model, result in zip(pingable, responses, strict=False):
-        key = (model.provider_id, model.model_id)
-        pinged_keys.add(key)
-        model.health = "healthy" if result is True else "offline"
-        registry.register(model)
-
-    table = Table(title="Model Health Check")
-    table.add_column("Provider", style="cyan")
-    table.add_column("Model", style="green")
-    table.add_column("Health", justify="center")
-    table.add_column("Latency", style="yellow", justify="right")
-    table.add_column("Location", style="dim", max_width=28)
-
-    for model in models:
-        key = (model.provider_id, model.model_id)
-        health_str = getattr(model, "health", "unknown")
-        if key not in pinged_keys:
-            health_str = health_str or "unknown"
-
-        lat = getattr(model, "last_latency_ms", None)
-        lat_str = f"{lat:.0f}ms" if lat is not None else "[dim]—[/dim]"
-
-        table.add_row(
-            model.provider_id,
-            model.model_id,
-            _health_badge(health_str),
-            lat_str,
-            _short_location(getattr(model, "location", None)),
-        )
-
-    console.print(table)
-
-    healthy = sum(1 for m in models if getattr(m, "health", "") == "healthy")
-    total = len(models)
-    not_pinged = total - len(pingable)
-    summary = f"[dim]{healthy}/{total} models healthy"
-    if not_pinged:
-        summary += f" ({not_pinged} not pingable — no live provider)"
-    summary += ".[/dim]"
-    console.print(summary)
 
 
 @models_cmd.command("show")
@@ -1110,10 +915,12 @@ def models_show(
         console.print("[red]Model registry is unavailable.[/red]")
         raise typer.Exit(code=1)
 
-    descriptor = registry.get(model_id)
-    if descriptor is None:
-        console.print(f"[red]Model '{model_id}' not found. Run 'velune models scan' first.[/red]")
-        raise typer.Exit(code=1)
+    descriptor = _find_or_exit(
+        registry,
+        model_id,
+        json_mode=bool(cli_context and cli_context.json_mode),
+        hint="Run 'velune models scan' first.",
+    )
 
     from rich.panel import Panel
 
@@ -1164,6 +971,4 @@ def models_show(
             )
         )
     else:
-        console.print(
-            "[dim]No capability data. Run 'velune models scan --probe' to run empirical probes.[/dim]"
-        )
+        console.print("[dim]No capability data. Run 'velune models benchmark' to measure it.[/dim]")

@@ -16,46 +16,6 @@ from rich.console import Console
 from velune.kernel.config import ConfigService
 from velune.providers.validation import ValidationStatus, validate_provider_sync
 
-# --- P0: `velune health` crashed with ImportError -----------------------------
-
-
-def test_health_overview_runs_without_importerror(monkeypatch):
-    """`velune health` used to die on `from ...providers import _PROVIDER_META`.
-
-    That name was deleted in the provider-catalog consolidation, so the command
-    raised ImportError on every invocation. Importing the module is not enough
-    to catch it — the bad import was *inside* the function body, so only
-    actually calling it reproduces the crash.
-
-    Validation is stubbed so this stays offline and fast; the assertion is
-    simply that the command completes and renders.
-    """
-    from velune.cli.commands import usage
-    from velune.providers.validation import ValidationResult
-
-    monkeypatch.setattr(
-        "velune.providers.validation.validate_provider_sync",
-        lambda pid, key="": ValidationResult(
-            provider_id=pid, status=ValidationStatus.NOT_SUPPORTED, message="stubbed"
-        ),
-    )
-    monkeypatch.setattr("velune.providers.keystore.has_key", lambda _pid: False)
-
-    # Must not raise ImportError (the original bug) or anything else.
-    usage.health_overview(verbose=False)
-
-
-def test_catalog_supplies_provider_metadata_health_needs():
-    """The replacement source must actually expose what health_overview reads."""
-    from velune.providers import catalog
-
-    providers = catalog.list_providers_alphabetical()
-    assert providers, "catalog must not be empty"
-    for meta in providers:
-        assert isinstance(meta.id, str) and meta.id
-        assert isinstance(meta.requires_key, bool)
-
-
 # --- P0: provider validation always returned "no current event loop" ----------
 
 
@@ -89,9 +49,9 @@ def test_missing_validator_is_not_reported_as_an_error():
     """A provider with no credential check is "can't check", not "broken".
 
     Reporting NOT_SUPPORTED as UNKNOWN_ERROR made healthy local providers
-    (llamacpp, openai-compat) render as red failures in `velune health`.
+    render as red failures.
     """
-    result = validate_provider_sync("openai-compat", "")
+    result = validate_provider_sync("definitely-not-a-provider", "")
     assert result.status is ValidationStatus.NOT_SUPPORTED
     assert not result.ok
 
@@ -215,13 +175,6 @@ def test_recommended_model_returns_none_when_all_offline():
 
     records = [_Rec("a", "offline"), _Rec("b", "offline")]
     assert _recommended_model(records) is None
-
-
-def test_live_validation_result_overrides_static_health():
-    from velune.cli.commands.models import _record_health
-
-    assert _record_health(_Rec("x", "healthy", validated=False)) == "offline"
-    assert _record_health(_Rec("x", "offline", validated=True)) == "healthy"
 
 
 def test_none_healthy_guidance_exists_and_avoids_models_use():

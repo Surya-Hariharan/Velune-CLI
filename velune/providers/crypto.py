@@ -5,8 +5,14 @@ It attempts to use the OS keyring (Credential Manager / Keychain) to store
 a randomly generated 256-bit master key. If the keyring is unavailable, it
 prefers a key derived from the ``VELUNE_MASTER_PASSPHRASE`` environment
 variable (PBKDF2-HMAC-SHA256) — suitable for headless servers, Docker, and
-CI — and only as a last resort falls back to a weak machine-derived key so
-credentials are never written in the clear.
+CI — and only as a last resort uses a random key kept in a private file next to
+the store (``master.key``), so credentials are never written in the clear.
+
+That last key used to be derived from the network card's address. Where Python
+cannot read one (containers, some VMs) ``uuid.getnode()`` returns a *new random
+number in every process*, so a key was saved, read back correctly by the same
+process, and could never be decrypted again. The old derivation is kept only to
+open stores written with it; the next save moves them to the key file.
 """
 
 from __future__ import annotations
@@ -27,6 +33,7 @@ from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 from platformdirs import user_config_dir
 
 from velune.core import privatefile
+from velune.core.filelock import locked
 
 logger = logging.getLogger("velune.providers.crypto")
 
@@ -43,6 +50,11 @@ _NONCE_LEN = 12
 #: :func:`_stored_passphrase`).
 _PASSPHRASE_MAGIC_DPAPI = b"VLNP1D"
 _PASSPHRASE_MAGIC_AESGCM = b"VLNP1A"
+
+#: The same for ``master.key``: DPAPI-wrapped, or the raw key in a private file.
+_KEY_MAGIC_DPAPI = b"VLNK1D"
+_KEY_MAGIC_RAW = b"VLNK1R"
+_KEY_LEN = 32
 
 #: CryptProtectData/CryptUnprotectData flag suppressing any OS UI prompt.
 _DPAPI_CRYPTPROTECT_UI_FORBIDDEN = 0x1
@@ -67,6 +79,10 @@ class DecryptionError(Exception):
     """Raised when passphrase-based decryption fails (wrong passphrase or corrupt data)."""
 
 
+class MasterKeyUnavailable(RuntimeError):
+    """The master key protecting the credential store cannot be reached or created right now."""
+
+
 def _get_machine_id() -> str:
     """Generate a machine-specific ID as a fallback."""
     try:
@@ -78,12 +94,11 @@ def _get_machine_id() -> str:
 
 
 def _get_fallback_key() -> bytes:
-    """Derive a stable 256-bit machine key — last-resort fallback only.
+    """The retired machine-derived key. Only ever used to *open* old data.
 
-    Weak by design (the machine id is not secret); used only when neither an OS
-    keyring nor a ``VELUNE_MASTER_PASSPHRASE`` is available, purely so
-    credentials are not written in the clear. Retained unchanged so stores
-    previously encrypted under this key remain decryptable.
+    Not stable on every machine (see the module docstring), so nothing new may
+    be encrypted with it. Retained unchanged so stores previously encrypted
+    under this key remain decryptable.
     """
     machine_id = _get_machine_id().encode("utf-8")
     salt = b"velune_fallback_salt_v1"
@@ -92,6 +107,80 @@ def _get_fallback_key() -> bytes:
     hasher.update(machine_id)
     hasher.update(salt)
     return hasher.digest()
+
+
+def _key_file_path() -> Path:
+    return Path(user_config_dir("Velune")) / "master.key"
+
+
+def _read_key_file() -> bytes | None:
+    """The key in ``master.key``, or None when there is no such file. Never creates it.
+
+    Raises :class:`MasterKeyUnavailable` for a file that exists but holds no
+    usable key: replacing it would orphan whatever it encrypts.
+    """
+    path = _key_file_path()
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise MasterKeyUnavailable(
+            f"The encryption key at {path} could not be read: {exc}"
+        ) from exc
+    key: bytes | None = None
+    if raw.startswith(_KEY_MAGIC_DPAPI):
+        key = _dpapi_decrypt(raw[len(_KEY_MAGIC_DPAPI) :])
+    elif raw.startswith(_KEY_MAGIC_RAW):
+        key = raw[len(_KEY_MAGIC_RAW) :]
+    if key is None or len(key) != _KEY_LEN:
+        raise MasterKeyUnavailable(
+            f"The encryption key at {path} is damaged or belongs to another user account. "
+            "Nothing was changed. Restore that file from a backup, or move it aside and run "
+            "`velune provider repair`, then add your keys again."
+        )
+    return key
+
+
+def _key_file_key() -> bytes:
+    """The key in ``master.key``, created on first use.
+
+    The file is flushed to disk and read back before the key is returned, so
+    nothing is ever encrypted with a key that a later process cannot load.
+    """
+    key = _read_key_file()
+    if key is not None:
+        return key
+    path = _key_file_path()
+    try:
+        with locked(path):  # two first saves at once must agree on one key
+            key = _read_key_file()
+            if key is not None:
+                return key
+            new = os.urandom(_KEY_LEN)
+            wrapped = _dpapi_encrypt(new) if os.name == "nt" else None
+            blob = _KEY_MAGIC_DPAPI + wrapped if wrapped is not None else _KEY_MAGIC_RAW + new
+            privatefile.write_private_bytes(path, blob)
+            if _read_key_file() != new:
+                raise MasterKeyUnavailable(f"The encryption key at {path} could not be read back.")
+            return new
+    except OSError as exc:  # includes a lock timeout
+        raise MasterKeyUnavailable(
+            f"No encryption key could be stored at {path} ({exc}), so nothing was saved. "
+            "Make that folder writable, or set VELUNE_MASTER_PASSPHRASE."
+        ) from exc
+
+
+def _file_based_keys() -> Iterator[bytes]:
+    """Keys that may have encrypted data on a host without a keyring: current, then retired."""
+    try:
+        key = _read_key_file()
+    except MasterKeyUnavailable as exc:
+        logger.debug("%s", exc)
+        key = None
+    if key is not None:
+        yield key
+    yield _get_fallback_key()
 
 
 def _passphrase_file_path() -> Path:
@@ -196,9 +285,8 @@ def _protect_passphrase(passphrase: str) -> bytes:
 
     Prefers Windows DPAPI (OS-managed key tied to the current user account).
     Everywhere else — and if DPAPI is unavailable — falls back to AES-GCM
-    keyed by the same machine-derived key used as the master-key fallback
-    (:func:`_get_fallback_key`), which is *not* persisted anywhere, let alone
-    beside the ciphertext.
+    with the key from ``master.key``, so the passphrase itself is never on disk
+    in the clear. Both files are private to the current user.
     """
     data = passphrase.encode("utf-8")
     if os.name == "nt":
@@ -207,7 +295,7 @@ def _protect_passphrase(passphrase: str) -> bytes:
             return _PASSPHRASE_MAGIC_DPAPI + dpapi_blob
 
     nonce = os.urandom(_NONCE_LEN)
-    ciphertext = AESGCM(_get_fallback_key()).encrypt(nonce, data, None)
+    ciphertext = AESGCM(_key_file_key()).encrypt(nonce, data, None)
     return _PASSPHRASE_MAGIC_AESGCM + nonce + ciphertext
 
 
@@ -226,10 +314,12 @@ def _unprotect_passphrase(raw: bytes) -> str | None:
         if len(payload) < _NONCE_LEN:
             return None
         nonce, ciphertext = payload[:_NONCE_LEN], payload[_NONCE_LEN:]
-        try:
-            return AESGCM(_get_fallback_key()).decrypt(nonce, ciphertext, None).decode("utf-8")
-        except InvalidTag:
-            return None
+        for key in _file_based_keys():
+            try:
+                return AESGCM(key).decrypt(nonce, ciphertext, None).decode("utf-8")
+            except InvalidTag:
+                continue
+        return None
 
     return None
 
@@ -265,8 +355,8 @@ def _stored_passphrase() -> str | None:
     return legacy
 
 
-def _persist_passphrase(passphrase: str) -> None:
-    """Save *passphrase*, encrypted at rest, so future processes don't re-prompt.
+def _persist_passphrase(passphrase: str) -> bool:
+    """Save *passphrase*, encrypted at rest; False if a later process could not read it.
 
     Written through :func:`velune.core.privatefile.write_private_bytes`: the file is created
     mode 0600 / ACL-restricted *before* any data is written and then renamed into place, so the
@@ -276,12 +366,35 @@ def _persist_passphrase(passphrase: str) -> None:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         privatefile.write_private_bytes(path, _protect_passphrase(passphrase))
-    except OSError as e:
-        logger.debug("Could not persist master passphrase (non-fatal): %s", e)
+        return _unprotect_passphrase(path.read_bytes()) == passphrase
+    except (OSError, MasterKeyUnavailable) as e:
+        logger.debug("Could not persist master passphrase: %s", e)
+        return False
 
 
 def _credentials_file_exists() -> bool:
     return (Path(user_config_dir("Velune")) / "credentials.json").exists()
+
+
+def _stdin_is_null_device() -> bool:
+    """True on Windows when stdin is ``NUL``, which ``isatty()`` calls a terminal.
+
+    ``getpass`` then reads the console rather than stdin, so a script, service or
+    CI job saving a key waited for ever for someone to type a passphrase.
+    """
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        import msvcrt
+
+        windll = _windll()
+        handle = getattr(msvcrt, "get_osfhandle")(sys.stdin.fileno())  # noqa: B009
+        mode = ctypes.c_ulong()
+        ok = windll.kernel32.GetConsoleMode(ctypes.c_void_p(handle), ctypes.byref(mode))
+        return not ok
+    except Exception:  # no real file behind stdin: leave the decision to isatty()
+        return False
 
 
 def _prompt_for_passphrase() -> str | None:
@@ -291,9 +404,9 @@ def _prompt_for_passphrase() -> str | None:
     piped/one-shot invocation, where blocking on input would hang the
     process. Any failure (no tty despite the check, Ctrl-C, EOF) is treated
     as "skip" rather than propagated, since declining just means falling
-    back to the existing weak machine-derived key.
+    back to the key file.
     """
-    if not sys.stdin.isatty():
+    if not sys.stdin.isatty() or _stdin_is_null_device():
         return None
     try:
         import getpass
@@ -302,7 +415,7 @@ def _prompt_for_passphrase() -> str | None:
             "\nNo OS keyring is available on this system, so Velune cannot "
             "auto-generate a secure encryption key for your stored API keys.\n"
             "Set a passphrase now for stronger at-rest protection than the "
-            "machine-derived fallback (press Enter to skip).",
+            "key file Velune would otherwise create (press Enter to skip).",
             file=sys.stderr,
         )
         passphrase = getpass.getpass("Master passphrase (blank to skip): ")
@@ -355,6 +468,22 @@ def _keyring_lookup() -> tuple[bytes | None, bool]:
     return None, True
 
 
+def keyring_missing() -> bool:
+    """True when this system has no keyring at all, as opposed to one that is locked or busy."""
+    try:
+        import keyring
+        from keyring.errors import NoKeyringError
+    except Exception:
+        return True
+    try:
+        keyring.get_password(_SERVICE, _USERNAME)
+    except NoKeyringError:
+        return True
+    except Exception:
+        return False
+    return False
+
+
 def keyring_answered() -> bool:
     """True when the OS keyring responded (with a key or "no entry") just now."""
     return _keyring_lookup()[1]
@@ -366,26 +495,32 @@ def _keyring_read_key() -> bytes | None:
 
 
 def _keyring_create_key() -> bytes | None:
-    """Generate and store a new random master key in the keyring; None if it can't."""
+    """Generate and store a new random master key in the keyring; None if it can't.
+
+    The entry is read back: keyring's ``null`` backend (the documented way to
+    switch keyring off) accepts a write and keeps nothing, which would make
+    everything encrypted with this key unreadable in the next process.
+    """
     try:
         import keyring
 
         new_key = AESGCM.generate_key(bit_length=256)
-        keyring.set_password(_SERVICE, _USERNAME, base64.b64encode(new_key).decode("ascii"))
+        encoded = base64.b64encode(new_key).decode("ascii")
+        keyring.set_password(_SERVICE, _USERNAME, encoded)
+        if keyring.get_password(_SERVICE, _USERNAME) != encoded:
+            logger.debug("The keyring did not keep the new master key; not using it.")
+            return None
         return new_key
     except Exception as e:
         logger.debug("Keyring write failed: %s", e)
         return None
 
 
-def get_or_create_master_key() -> bytes:
-    """Return the master key, preferring the strongest source available.
+def _strong_master_key(*, create: bool) -> bytes | None:
+    """The key from the keyring or a passphrase, or None.
 
-    Order: existing keyring key → newly created keyring key → passphrase-derived
-    key (``VELUNE_MASTER_PASSPHRASE``) → machine fallback. The keyring path is
-    unchanged from before; the passphrase step replaces silently trusting the
-    weak machine key on keyring-less hosts, and a one-time warning is emitted
-    when only the machine fallback remains.
+    With *create*, a missing keyring key is made and a first-time user is asked
+    for a passphrase.
     """
     key, answered = _keyring_lookup()
     if key is not None:
@@ -394,7 +529,7 @@ def get_or_create_master_key() -> bytes:
     # Creating one after a *failed* read used to overwrite the real master key
     # whenever the read hiccupped, leaving credentials.json permanently
     # undecryptable — every stored API key lost across a restart.
-    if answered:
+    if answered and create:
         key = _keyring_create_key()
         if key is not None:
             return key
@@ -405,14 +540,38 @@ def get_or_create_master_key() -> bytes:
 
     # First run (no credentials store yet), no keyring, no passphrase
     # configured anywhere: give the user one interactive chance to opt into
-    # passphrase-based encryption before quietly falling back to the weak
-    # machine-derived key for the rest of this store's lifetime. Silently
-    # skipped outside a real terminal (tests, CI, scripted/one-shot runs).
-    if not _credentials_file_exists():
+    # passphrase-based encryption before quietly using the key file for the
+    # rest of this store's lifetime. Silently skipped outside a real terminal
+    # (tests, CI, scripted/one-shot runs).
+    if create and not _credentials_file_exists():
         chosen = _prompt_for_passphrase()
         if chosen:
-            _persist_passphrase(chosen)
+            if not _persist_passphrase(chosen):
+                raise MasterKeyUnavailable(
+                    f"The passphrase could not be stored at {_passphrase_file_path()}, so nothing "
+                    "was saved: the next start could not have read it. Make that folder writable, "
+                    "or set VELUNE_MASTER_PASSPHRASE to the passphrase yourself."
+                )
             return _derive_key_from_passphrase(chosen, _MASTER_PASSPHRASE_SALT)
+    return None
+
+
+def get_or_create_master_key(*, create: bool = True) -> bytes | None:
+    """Return the master key, preferring the strongest source available.
+
+    Order: existing keyring key → newly created keyring key → passphrase-derived
+    key (``VELUNE_MASTER_PASSPHRASE``) → random key in ``master.key``. A one-time
+    warning is emitted when only the key file remains. Raises
+    :class:`MasterKeyUnavailable` when no lasting key can be had.
+
+    ``create=False`` (reading) only looks: it returns None instead of creating,
+    asking for or warning about anything.
+    """
+    key = _strong_master_key(create=create)
+    if key is not None:
+        return key
+    if not create:
+        return next(_file_based_keys())
 
     global _warned_no_protection
     if not _warned_no_protection:
@@ -426,24 +585,25 @@ def get_or_create_master_key() -> bytes:
         # `_ENV_PASSPHRASE` above if that constant ever changes.
         logger.warning(
             "OS keyring unavailable and VELUNE_MASTER_PASSPHRASE not set — "
-            "credentials are encrypted with a machine-derived key that offers "
-            "only weak at-rest protection. Set VELUNE_MASTER_PASSPHRASE to a "
-            "strong secret for real encryption on this host."
+            "credentials are encrypted with a key kept in a private file next to "
+            "them, which offers only weak at-rest protection. Set "
+            "VELUNE_MASTER_PASSPHRASE to a strong secret for real encryption on "
+            "this host."
         )
         _warned_no_protection = True
-    return _get_fallback_key()
+    return _key_file_key()
 
 
 def _candidate_master_keys() -> Iterator[bytes]:
     """Yield keys to try when decrypting, most-likely first, de-duplicated.
 
-    Ordering keyring -> passphrase -> machine fallback lets a store survive a
-    transient keyring failure or a host that gained a passphrase after a
-    machine-key-encrypted write, instead of failing closed. Each candidate is
-    computed lazily, one at a time: the caller's loop tries a candidate and
-    stops as soon as one decrypts successfully, so the (deliberately slow,
-    390k-iteration) passphrase KDF and the machine-fallback hash are only ever
-    paid for when the keyring candidate actually fails — not on every decrypt.
+    Ordering keyring -> passphrase -> key file -> retired machine key lets a
+    store survive a transient keyring failure or a host that gained a
+    passphrase later, instead of failing closed. Nothing is created here:
+    reading must never mint a key. Each candidate is computed lazily, one at a
+    time: the caller's loop tries a candidate and stops as soon as one decrypts
+    successfully, so the (deliberately slow, 390k-iteration) passphrase KDF is
+    only ever paid for when the keyring candidate actually fails.
     """
     seen: list[bytes] = []
 
@@ -452,40 +612,40 @@ def _candidate_master_keys() -> Iterator[bytes]:
             seen.append(candidate)
             yield candidate
 
-    yield from _emit(get_or_create_master_key())  # primary (keyring -> passphrase -> fallback)
+    yield from _emit(get_or_create_master_key(create=False))  # the strongest one that exists
     yield from _emit(_passphrase_master_key())  # store written before a keyring became available
-    yield from _emit(_get_fallback_key())  # legacy machine-key store predating a passphrase
-
-
-class MasterKeyUnavailable(RuntimeError):
-    """The master key protecting an existing credential store cannot be reached right now."""
+    for key in _file_based_keys():
+        yield from _emit(key)
 
 
 _MIN_STORE_BYTES = _NONCE_LEN + 16  # nonce + GCM tag: anything shorter is not a store
 
 
-def _opens_with_fallback_key(path: Path) -> bool:
+def _opens_with_file_based_key(path: Path) -> bool:
     try:
         data = path.read_bytes()
     except OSError:
         return False
     if len(data) < _MIN_STORE_BYTES:
         return False
-    try:
-        AESGCM(_get_fallback_key()).decrypt(data[:_NONCE_LEN], data[_NONCE_LEN:], None)
-    except InvalidTag:
-        return False
-    return True
+    for key in _file_based_keys():
+        try:
+            AESGCM(key).decrypt(data[:_NONCE_LEN], data[_NONCE_LEN:], None)
+            return True
+        except InvalidTag:
+            continue
+    return False
 
 
 def _weak_key_write_is_safe() -> bool:
-    """May the machine-derived key encrypt the credential store right now?
+    """May the key file encrypt the credential store right now?
 
     Yes when there is no store yet (first run on a host with no keyring) or the
-    store already uses it. No when a store exists that the machine key cannot
-    open: it is protected by a keyring or passphrase key that is unreachable at
-    this moment, and re-encrypting under the weak key would silently downgrade
-    it (the old key stays valid, so nothing is lost, but the protection is).
+    store already uses it, or the machine-derived key it replaced. No when a
+    store exists that neither can open: it is protected by a keyring or
+    passphrase key that is unreachable at this moment, and re-encrypting under
+    the weaker key would silently downgrade it (the old key stays valid, so
+    nothing is lost, but the protection is).
     """
     config = Path(user_config_dir("Velune"))
     existing = [
@@ -493,18 +653,19 @@ def _weak_key_write_is_safe() -> bool:
         for p in (config / "credentials.json", config / "credentials.json.bak")
         if p.exists() and p.stat().st_size >= _MIN_STORE_BYTES
     ]
-    return not existing or any(_opens_with_fallback_key(p) for p in existing)
+    return not existing or any(_opens_with_file_based_key(p) for p in existing)
 
 
 def encrypt_credentials(plaintext: str, *, protect_store: bool = False) -> bytes:
     """Encrypt credentials JSON string to bytes using AES-GCM.
 
     With ``protect_store=True`` (the credential store's own writes) this raises
-    :class:`MasterKeyUnavailable` instead of falling back to the weak
-    machine-derived key over a store that a stronger key protects.
+    :class:`MasterKeyUnavailable` instead of falling back to the key file
+    over a store that a stronger key protects.
     """
     key = get_or_create_master_key()
-    if protect_store and key == _get_fallback_key() and not _weak_key_write_is_safe():
+    assert key is not None  # only create=False can answer None
+    if protect_store and key in _file_based_keys() and not _weak_key_write_is_safe():
         raise MasterKeyUnavailable(
             "The OS keyring did not answer, so your saved keys were left as they are "
             "rather than re-encrypted with a weaker key. Unlock or restore the keyring "
@@ -526,7 +687,7 @@ def decrypt_credentials(data: bytes) -> str:
     ciphertext = data[12:]
 
     # Try every candidate key rather than a single one so a store written under
-    # the machine fallback still opens after a passphrase is configured (and
+    # the key file still opens after a passphrase is configured (and
     # vice versa), and a transient keyring hiccup does not brick decryption.
     last_exc: InvalidTag | None = None
     for key in _candidate_master_keys():

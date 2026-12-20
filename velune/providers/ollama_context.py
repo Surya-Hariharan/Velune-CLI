@@ -31,19 +31,26 @@ import httpx
 logger = logging.getLogger("velune.providers.ollama_context")
 
 _GIB = 1024**3
-_STEPS = (32_768, 24_576, 16_384, 12_288, 8_192)
+_STEPS = (
+    131_072, 98_304, 65_536, 49_152, 32_768, 24_576, 16_384, 12_288, 8_192,
+)  # fmt: skip
 # Below this the tool definitions leave too little room, so it is used even if
 # part of the model then runs on the CPU. It is also the choice without a GPU,
 # where reading a longer prompt would take minutes.
 _FLOOR = 8_192
 _LAST_RESORT = 4_096
+# Sliding-window layers also hold the batch being read.
+_SLIDING_MARGIN = 512
 
 # (base URL, model) → window. Refreshed by every discovery scan.
 _windows: dict[tuple[str, str], int] = {}
 
 
-def bytes_per_token(model_info: dict[str, Any]) -> int | None:
-    """Memory one token of context takes (16-bit keys and values), or None if unknown."""
+def context_bytes(model_info: dict[str, Any], tokens: int) -> int | None:
+    """Memory a window of *tokens* takes (16-bit keys and values), or None if unknown.
+
+    Sliding-window layers only keep their last few tokens, however large the window is.
+    """
     arch = model_info.get("general.architecture")
 
     def field(name: str) -> Any:
@@ -58,8 +65,18 @@ def bytes_per_token(model_info: dict[str, Any]) -> int | None:
         width = field("embedding_length") // heads
     if not (layers and kv_heads and width):
         return None
-    total_heads = sum(kv_heads) if isinstance(kv_heads, list) else kv_heads * layers
-    return int(total_heads * width * 4) or None
+    per_layer = kv_heads if isinstance(kv_heads, list) else [kv_heads] * layers
+    sliding, pattern = field("attention.sliding_window"), field("attention.sliding_window_pattern")
+    if not (sliding and isinstance(pattern, list) and len(pattern) == len(per_layer)):
+        pattern = [False] * len(per_layer)
+    # Looped layers run several times per token and keep a cache for each pass.
+    loop = range(field("loop.start") or 0, field("loop.end") or 0)
+    passes = field("loop.count") or 1
+    cells = 0
+    for index, (heads_here, slides) in enumerate(zip(per_layer, pattern, strict=True)):
+        kept = min(tokens, sliding + _SLIDING_MARGIN) if slides else tokens
+        cells += heads_here * kept * (passes if index in loop else 1)
+    return int(cells * width * 4) or None
 
 
 def _trained_window(model_info: dict[str, Any]) -> int | None:
@@ -115,15 +132,15 @@ def choose_window(
     if show.get("remote_model"):  # runs in Ollama's cloud, not on this machine
         return trained or _FLOOR
 
-    per_token = bytes_per_token(info)
+    floor_bytes = context_bytes(info, within(_FLOOR))
     budget = _gpu_budget(gpu) if gpu else None
-    if per_token and size_bytes and budget:
+    if floor_bytes and size_bytes and budget:
         for step in _STEPS:
-            if size_bytes + per_token * within(step) <= budget:
+            if size_bytes + (context_bytes(info, within(step)) or 0) <= budget:
                 return within(step)
-    if per_token and size_bytes and gpu is not None and ram_bytes:
+    if floor_bytes and size_bytes and gpu is not None and ram_bytes:
         # Larger than the GPU (or there is none): it must at least fit in memory.
-        if size_bytes + per_token * within(_FLOOR) > (budget or 0) + ram_bytes * 0.7:
+        if size_bytes + floor_bytes > (budget or 0) + ram_bytes * 0.7:
             return within(_LAST_RESORT)
     return within(_FLOOR)
 

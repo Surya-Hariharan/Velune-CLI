@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 
 import pytest
+import typer
 from typer.testing import CliRunner
 
 from velune.core.privacy import redact_local_paths, sanitize_diagnostics
@@ -130,7 +131,9 @@ def test_doctor_json_never_contains_the_real_home(monkeypatch, tmp_path):
     )
     monkeypatch.setattr(doctor_mod, "_all_checks", lambda: [])
 
-    result = CliRunner().invoke(doctor_mod.doctor_cmd, ["--json"])
+    app = typer.Typer()
+    app.command()(doctor_mod.doctor_command)
+    result = CliRunner().invoke(app, ["--json"])
     # Core check failed on purpose -> exit 1, but stdout must still be valid JSON.
     assert result.exit_code == 1, result.output
     data = json.loads(result.stdout)

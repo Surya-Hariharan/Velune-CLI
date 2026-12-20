@@ -6,6 +6,7 @@ import importlib
 import ipaddress
 import logging
 from collections.abc import Callable
+from typing import Any
 from urllib.parse import urlparse
 
 from velune.core.errors import ProviderNotFoundError
@@ -46,11 +47,19 @@ def base_url_is_safe(url: str) -> bool:
     return False
 
 
+def provider_for(registry: Any, model: Any) -> ModelProvider | None:
+    """The adapter that reaches *model*, on the server it was found on."""
+    for_model = getattr(registry, "for_model", None)
+    return registry.get(model.provider_id) if for_model is None else for_model(model)
+
+
 class ProviderRegistry:
     """Registry for model providers."""
 
     def __init__(self, config: ProvidersConfig | None = None, *, trusted: bool = True):
         self._providers: dict[str, ModelProvider] = {}
+        # Adapters for OpenAI-compatible servers other than the configured one, by address.
+        self._endpoint_providers: dict[str, ModelProvider] = {}
         self._factories: dict[str, Callable[[], ModelProvider]] = {}
         # Key revision each cached adapter was built at. Adapters bake their API
         # key in at construction, so a cached one goes stale the moment the key
@@ -195,6 +204,7 @@ class ProviderRegistry:
             "http://localhost:8000/v1",
             provider_id="openai-compat",
         )
+        self._openai_compat_url = openai_compat_url
         self.register_factory(
             "openai-compat",
             self._provider_factory(
@@ -395,15 +405,38 @@ class ProviderRegistry:
             del self._providers[name]
 
         if name in self._factories:
-            provider = self._factories[name]()
-            from velune.providers.retrying import RetryingProvider
-
-            max_concurrent = getattr(self._config, "max_concurrent_requests", 4) or 4
-            provider = RetryingProvider(provider, max_concurrent=max_concurrent)
+            provider = self._with_retries(self._factories[name]())
             self._providers[name] = provider
             self._provider_key_revisions[name] = revision
             return provider
         return None
+
+    def _with_retries(self, provider: ModelProvider) -> ModelProvider:
+        from velune.providers.retrying import RetryingProvider
+
+        max_concurrent = getattr(self._config, "max_concurrent_requests", 4) or 4
+        return RetryingProvider(provider, max_concurrent=max_concurrent)
+
+    def for_model(self, model: Any) -> ModelProvider | None:
+        """The adapter for *model*, connected to the server the model was found on.
+
+        ``openai-compat`` covers any number of servers, while :meth:`get` only knows the
+        configured one: a model found on port 8080 was sent to port 8000. The address comes from
+        the user's own scan (localhost and ``VELUNE_EXTRA_ENDPOINTS``), never from a project, and
+        no key is ever sent to these servers.
+        """
+        from velune.models.identity import model_endpoint
+        from velune.providers.endpoints import normalize_endpoint
+
+        endpoint = model_endpoint(model)
+        if not endpoint or endpoint == normalize_endpoint(self._openai_compat_url):
+            return self.get(model.provider_id)
+        if endpoint not in self._endpoint_providers:
+            build = self._provider_factory(
+                "velune.providers.adapters.openai_compat", "OpenAICompatProvider", base_url=endpoint
+            )
+            self._endpoint_providers[endpoint] = self._with_retries(build())
+        return self._endpoint_providers[endpoint]
 
     def invalidate(self, name: str | None = None) -> None:
         """Drop cached adapter(s) so the next ``get`` rebuilds from current state.
@@ -414,6 +447,7 @@ class ProviderRegistry:
         """
         if name is None:
             self._providers.clear()
+            self._endpoint_providers.clear()
             self._provider_key_revisions.clear()
             return
         self._providers.pop(name, None)
@@ -443,5 +477,5 @@ class ProviderRegistry:
         return sorted(p for p in self.list_providers() if has_key(p))
 
     async def shutdown_all(self) -> None:
-        for provider in self._providers.values():
+        for provider in (*self._providers.values(), *self._endpoint_providers.values()):
             await provider.shutdown()

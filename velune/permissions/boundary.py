@@ -29,6 +29,8 @@ _SECRET_NAME_PATTERNS = (
     "id_ecdsa*",
     "secrets.json",
     "credentials.json",
+    "master.key",
+    "master.passphrase",
     ".netrc",
     ".pypirc",
     ".npmrc",

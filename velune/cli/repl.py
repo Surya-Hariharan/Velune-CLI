@@ -16,6 +16,7 @@ import asyncio
 import logging
 import time
 import uuid
+from collections.abc import Awaitable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -819,7 +820,7 @@ class VeluneREPL:
             # is no Application for a flow to draw into, so it falls back to
             # its own standalone-Application path automatically (see
             # velune.cli.interactive.host's module docstring).
-            interactive_host.install(self._inline_flow)
+            interactive_host.install(self._inline_flow, repaint=ui.repaint)
 
         restore_active_model(self)
         self._warn_if_credentials_unreadable()
@@ -967,6 +968,9 @@ class VeluneREPL:
                     else:
                         self.console.print(render_unexpected_error(e))
         finally:
+            from velune.core.background import request_stop
+
+            request_stop()  # indexing and warm-up stop at their next safe point
             interactive_host.uninstall(self._inline_flow)  # no-op if never installed
             self._interrupts.uninstall()
             try:
@@ -976,6 +980,13 @@ class VeluneREPL:
                 stop_started_server()
             except Exception:
                 pass
+            try:
+                from velune.providers import engine_manager
+
+                if engine_manager.is_running():
+                    await asyncio.to_thread(engine_manager.stop)
+            except Exception as exc:
+                _log.debug("Could not stop the Velune engine: %s", exc)
             try:
                 await self._shutdown_repl()
             finally:
@@ -992,6 +1003,15 @@ class VeluneREPL:
     def _print_interrupted_frame(self) -> None:
         self.console.print("[dim]╭─[/dim] [yellow]Generation interrupted[/yellow]")
         self.console.print("[dim]╰─[/dim] [dim]Ready for next command[/dim]")
+
+    async def _within(self, seconds: float, step: str, work: Awaitable[Any]) -> None:
+        """Await one shutdown step for at most *seconds*; a slow one never blocks the exit."""
+        try:
+            await asyncio.wait_for(work, seconds)
+        except (asyncio.TimeoutError, TimeoutError):  # distinct classes before 3.11
+            _log.warning("%s did not finish within %.0fs at exit; continuing.", step, seconds)
+        except Exception as exc:
+            _log.debug("%s failed at exit (non-fatal): %s", step, exc)
 
     async def _shutdown_repl(self) -> None:
         try:
@@ -1032,24 +1052,14 @@ class VeluneREPL:
             self._archive_current_session()
         except Exception as exc:
             _log.warning("Session archive on exit failed: %s", exc)
-        await self._end_episodic_session()
+        await self._within(5.0, "Closing the session record", self._end_episodic_session())
 
         if self._mcp_watch_task is not None and not self._mcp_watch_task.done():
             self._mcp_watch_task.cancel()
-            try:
-                await self._mcp_watch_task
-            except (asyncio.CancelledError, Exception):
-                pass
+            await asyncio.wait([self._mcp_watch_task], timeout=5.0)
 
-        try:
-            await self._mcp_registry.disconnect_all()
-        except Exception as exc:
-            _log.debug("MCP disconnect error (non-fatal): %s", exc)
-
-        try:
-            await self._resource_manager.disconnect_all()
-        except Exception as exc:
-            _log.debug("Resource disconnect error (non-fatal): %s", exc)
+        await self._within(10.0, "MCP disconnect", self._mcp_registry.disconnect_all())
+        await self._within(10.0, "Resource disconnect", self._resource_manager.disconnect_all())
 
         self.console.print("[dim]Stopping background tasks...[/dim]")
 
@@ -1237,9 +1247,11 @@ class VeluneREPL:
     async def _resolve_active_model_and_provider(
         self,
     ) -> tuple[ModelDescriptor | None, ModelProvider | None]:
+        from velune.providers.registry import provider_for
+
         if self.active_model:
             provider_registry = self.container.get("runtime.provider_registry")
-            provider = provider_registry.get(self.active_model.provider_id)
+            provider = provider_for(provider_registry, self.active_model)
             return self.active_model, provider
 
         model_registry = self.container.get("runtime.model_registry")
@@ -1251,7 +1263,7 @@ class VeluneREPL:
         for model in models:
             if not _model_usable(model, provider_registry):
                 continue
-            provider = provider_registry.get(model.provider_id)
+            provider = provider_for(provider_registry, model)
             if provider:
                 self.active_model = model
                 return model, provider
@@ -1305,6 +1317,8 @@ class VeluneREPL:
         machine: cloud models are skipped, so a failure never sends it to a
         cloud provider without the user choosing that model themselves.
         """
+        from velune.providers.registry import provider_for
+
         try:
             model_registry = self.container.get("runtime.model_registry")
             provider_registry = self.container.get("runtime.provider_registry")
@@ -1317,7 +1331,7 @@ class VeluneREPL:
                 continue
             if not _model_usable(candidate_model, provider_registry):
                 continue
-            candidate_provider = provider_registry.get(candidate_model.provider_id)
+            candidate_provider = provider_for(provider_registry, candidate_model)
             if candidate_provider is not None:
                 return candidate_model, candidate_provider
         return None
@@ -1656,7 +1670,10 @@ class VeluneREPL:
         )
 
         budget = ContextBudget.for_chat(
-            self._mode_manager.current, model.context_length, reserved_tokens=tool_tokens
+            self._mode_manager.current,
+            model.context_length,
+            reserved_tokens=tool_tokens,
+            local=bool(model.is_local),
         )
 
         request = InferenceRequest(

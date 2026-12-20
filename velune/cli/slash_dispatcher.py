@@ -122,7 +122,7 @@ _BUILTIN_SUBCOMMANDS: dict[str, tuple[Subcommand, ...]] = {
         ),
         _S(
             "velune-engine",
-            "Local models: large models on a small GPU",
+            "Local models: large mixture-of-experts models on a small GPU",
             search_terms=("local model", "moe", "mixture of experts", "low vram"),
         ),
         _S(
@@ -560,8 +560,8 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
     registry.register(
         SlashCommand(
             name="delete",
-            aliases=["remove", "rm"],
-            description="Delete a locally installed Ollama model",
+            aliases=[],
+            description="Delete an Ollama model's files from this computer",
             usage="/delete <model-id>",
             handler=repl._cmd_delete,
             examples=("/delete llama3.2",),

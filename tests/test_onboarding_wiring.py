@@ -1,7 +1,7 @@
 """Regression tests for the onboarding package's public surface.
 
 The `velune/cli/onboarding/__init__.py` re-exports below are exactly the
-names `commands/onboard.py`, `commands/setup.py`, and `app.py` import — a
+names `commands/setup.py` and `app.py` import — a
 missing/renamed export here previously shipped as a silent `ImportError` on
 every interactive first run because nothing exercised these import paths.
 """
@@ -54,15 +54,43 @@ def test_run_onboarding_is_sync_wrapper_around_async_stages_run():
     assert inspect.iscoroutinefunction(stages.run)
 
 
-def test_onboard_command_rejects_non_interactive(app):
-    # CliRunner's isolated stdin/stdout are never real TTYs, so the guard
-    # added for spec item 4 (never hang on piped input) should fire.
-    result = runner.invoke(app, ["onboard"])
-    assert result.exit_code != 0
-    assert "interactive terminal" in result.output
+@pytest.mark.parametrize(
+    ("provider", "configured", "state"),
+    [
+        ("ollama", [], "returning"),  # its server is stopped: still set up
+        ("velune-engine", [], "returning"),
+        ("groq", [], "fresh"),  # the key is gone
+        ("groq", ["groq"], "returning"),
+        (None, ["groq"], "partial"),
+    ],
+)
+def test_a_saved_local_model_counts_as_set_up(monkeypatch, provider, configured, state):
+    from velune.cli import model_prefs
+    from velune.cli.onboarding import logic
+    from velune.providers import keystore
+
+    model = model_prefs.ModelPref(provider, "m") if provider else None
+    monkeypatch.setattr(logic, "_read_progress_file", dict)
+    monkeypatch.setattr(model_prefs, "load_active_model", lambda: model)
+    monkeypatch.setattr(keystore, "list_configured_providers", lambda: configured)
+    assert logic.onboarding_state() == state
+
+
+def test_setup_continues_then_reopens_at_the_providers(monkeypatch):
+    from velune.cli.commands import setup
+
+    done = ["welcome", "detect_environment", "configure_providers"]
+    monkeypatch.setattr(setup, "load_stage_progress", lambda: done)
+    assert setup._start_stage(restart=False, stage=0) == 3
+    assert setup._start_stage(restart=True, stage=0) == 0
+    assert setup._start_stage(restart=False, stage=6) == 5
+    monkeypatch.setattr(setup, "load_stage_progress", lambda: list(setup._STAGE_NAMES))
+    assert setup._start_stage(restart=False, stage=0) == 2
 
 
 def test_setup_command_rejects_non_interactive(app):
+    # CliRunner's isolated stdin/stdout are never real TTYs, so the guard
+    # added for spec item 4 (never hang on piped input) should fire.
     result = runner.invoke(app, ["setup"])
     assert result.exit_code != 0
     assert "interactive terminal" in result.output

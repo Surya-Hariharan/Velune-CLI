@@ -15,7 +15,7 @@ from velune.core.types.inference import InferenceRequest
 from velune.core.types.model import ModelDescriptor
 from velune.providers import ollama_context
 from velune.providers.adapters.ollama import OllamaProvider
-from velune.providers.ollama_context import bytes_per_token, choose_window
+from velune.providers.ollama_context import choose_window, context_bytes
 
 GIB = 1024**3
 
@@ -60,8 +60,11 @@ def test_the_window_fits_an_8_gb_gpu(show, size_gb, window):
 
 
 def test_more_memory_gives_a_larger_window_up_to_the_cap():
-    assert choose_window(MISTRAL, 4 * GIB, _gpu(24)) == 32_768
-    assert choose_window(_show(32, 32, 8, 128, 1_000_000), 4 * GIB, _gpu(80)) == 32_768
+    assert choose_window(MISTRAL, 4 * GIB, _gpu(24)) == 32_768  # all it was trained for
+    long = _show(32, 32, 8, 128, 1_000_000)
+    assert choose_window(long, 4 * GIB, _gpu(8)) == 16_384
+    assert choose_window(long, 4 * GIB, _gpu(16)) == 65_536
+    assert choose_window(long, 4 * GIB, _gpu(80)) == 131_072
 
 
 def test_never_more_than_the_model_was_trained_for():
@@ -93,11 +96,25 @@ def test_a_modelfile_setting_wins_then_the_environment(monkeypatch):
 
 
 def test_memory_per_token():
-    assert bytes_per_token(QWEN["model_info"]) == 28 * 4 * 128 * 4
+    assert context_bytes(QWEN["model_info"], 1_000) == 28 * 4 * 128 * 4 * 1_000
     per_layer = _show(3, [8, 8, 8], [8, 0, 4], 64, 8_192)
     per_layer["model_info"]["x.attention.key_length"] = 64
-    assert bytes_per_token(per_layer["model_info"]) == 12 * 64 * 4
-    assert bytes_per_token({"general.architecture": "x"}) is None
+    assert context_bytes(per_layer["model_info"], 1) == 12 * 64 * 4
+    assert context_bytes({"general.architecture": "x"}, 1) is None
+
+
+def test_sliding_window_layers_do_not_grow_with_the_window():
+    show = _show(4, 8, 8, 64, 1_000_000)
+    info = show["model_info"]
+    info["x.attention.sliding_window"] = 1_024
+    info["x.attention.sliding_window_pattern"] = [True, True, True, False]
+    per_layer = 8 * 64 * 4
+    assert context_bytes(info, 32_768) == per_layer * (32_768 + 3 * (1_024 + 512))
+    assert context_bytes(info, 1_000) == per_layer * 4 * 1_000
+    info |= {"x.loop.start": 2, "x.loop.end": 4, "x.loop.count": 3}
+    assert context_bytes(info, 1_000) == per_layer * 8 * 1_000
+    info["x.attention.sliding_window_pattern"] = []  # Ollama may leave long lists out
+    assert context_bytes(info, 32_768) == per_layer * 8 * 32_768
 
 
 # ── The adapter sends it ────────────────────────────────────────────────────
@@ -181,6 +198,13 @@ def test_prompt_reply_and_tools_fit_together(window, mode):
     budget = ContextBudget.for_chat(mode, window, reserved_tokens=3_100)
     assert budget.total_tokens + min(3_100, window // 3) <= window
     assert budget.output_reservation >= 512
+
+
+def test_normal_mode_uses_the_whole_window_of_a_local_model_only():
+    local = ContextBudget.for_chat(SessionMode.NORMAL, 32_768, local=True)
+    cloud = ContextBudget.for_chat(SessionMode.NORMAL, 200_000)
+    fast = ContextBudget.for_chat(SessionMode.OPTIMUS, 32_768, local=True)
+    assert (local.total_tokens, cloud.total_tokens, fast.total_tokens) == (32_768, 16_384, 4_096)
 
 
 def test_tool_results_shrink_with_a_small_window():
