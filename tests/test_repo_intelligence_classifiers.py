@@ -16,13 +16,9 @@ drifting. They are marked with a comment naming the gap.
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from tests.fixtures.repo_styles import materialize
-
 from velune.repository.analyzer import CodebaseAnalyzer
 from velune.repository.api_mapper import APIMapper
-from velune.repository.architecture_detector import ArchitectureDetector
 from velune.repository.cognition import RepositoryCognitionService
 from velune.repository.project_type import ProjectType, ProjectTypeDetector
 from velune.repository.scanner import FilesystemScanner

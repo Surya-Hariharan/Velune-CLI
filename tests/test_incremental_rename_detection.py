@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import asyncio
 
-from velune.repository.incremental_indexer import IncrementalIndexer, IndexDelta
+from velune.repository.incremental_indexer import IncrementalIndexer
 from velune.repository.index_state import IndexState
 
 
