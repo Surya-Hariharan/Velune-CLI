@@ -504,6 +504,14 @@ def test_exit_after_a_popup_cancel_still_restores_terminal(repl):
     assert_terminal_restored(s.raw)
 
 
+def test_a_command_typed_right_after_esc_keeps_its_slash(repl):
+    """Alt+/ is a shortcut, so the "/" of a quick Esc, "/theme" used to disappear."""
+    s = repl
+    s.key("esc")
+    s.type("/theme")
+    s.wait_for("❯ /theme", 5)
+
+
 def test_ctrl_c_on_text_clears_composer_without_exiting(repl):
     s = repl
     s.type("some half typed prompt")

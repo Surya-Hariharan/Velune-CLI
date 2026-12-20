@@ -60,6 +60,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   the session mode's limit, so older messages are summarized before they would be dropped.
 - **Approval questions no longer cover what they ask about.** They floated over the top of the conversation, which
   could hide the diff or command you were approving. They now open below it, with their full text.
+- A command typed within a second of pressing Esc keeps its `/` instead of being sent to the model as a message.
 - A blank reply caused by Ollama discarding a call to an unknown tool is asked once more without tools.
 - Code blocks and JSON answers from Ollama models appear as they are written, not only when the reply ends.
 - **Wrong symbols in files with non-ASCII text, with the `[parsing]` extra.** One accented letter, arrow or emoji

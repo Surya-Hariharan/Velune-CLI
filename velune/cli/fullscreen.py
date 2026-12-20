@@ -19,7 +19,7 @@ from prompt_toolkit.auto_suggest import AutoSuggestFromHistory, ConditionalAutoS
 from prompt_toolkit.buffer import Buffer
 from prompt_toolkit.completion import Completer
 from prompt_toolkit.document import Document
-from prompt_toolkit.filters import Condition
+from prompt_toolkit.filters import Condition, emacs_mode
 from prompt_toolkit.formatted_text import ANSI, AnyFormattedText, FormattedText, to_formatted_text
 from prompt_toolkit.history import History
 from prompt_toolkit.key_binding import KeyBindings
@@ -782,6 +782,12 @@ class FullscreenREPLUI:
             # Many terminals do not distinguish Shift+Enter at the protocol
             # layer; Esc+Enter and Ctrl+J remain explicit newline fallbacks.
             pass
+
+        # Esc then "/" reads as Alt+/, prompt_toolkit's completion shortcut, which swallowed the
+        # slash of a command typed right after Esc.
+        @kb.add("escape", "/", filter=emacs_mode, eager=True)
+        def _(event) -> None:
+            event.current_buffer.insert_text("/")
 
         @kb.add("c-c", eager=True)
         def _(event) -> None:
