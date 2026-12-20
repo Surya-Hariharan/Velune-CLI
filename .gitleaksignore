@@ -20,3 +20,17 @@ f86f844c1ead02f7cac6e80ee33566347efbb249:tests/test_process_connector.py:generic
 66f4a2fa5cdd6cb2878883c1d2b54c14c55afdc0:tests/test_docker_connector.py:generic-api-key:107
 #   sql_fakes.py:24 - a placeholder database password in the in-memory SQL server fake, used to assert passwords never reach tool output
 02f772e011f3df0d40d97d8770a2803f6d5498f8:tests/sql_fakes.py:generic-api-key:24
+#   engine/ - names of model tensors, metadata keys and a cache key in tests, and a shader comment; none is a credential
+b22ee387dc13b55618d4670fe9fad0e0666cbc36:engine/core/executor/src/kernel_cache.rs:generic-api-key:523
+b22ee387dc13b55618d4670fe9fad0e0666cbc36:engine/core/families/gemma4/tests/assistant.rs:generic-api-key:392
+b22ee387dc13b55618d4670fe9fad0e0666cbc36:engine/core/families/qwen/tests/geometry.rs:generic-api-key:72
+b22ee387dc13b55618d4670fe9fad0e0666cbc36:engine/core/kernels/kernels/vulkan/lib/recurrent/chunk.glsl:generic-api-key:11
+b22ee387dc13b55618d4670fe9fad0e0666cbc36:engine/service/models/src/test_gguf.rs:generic-api-key:80
+b22ee387dc13b55618d4670fe9fad0e0666cbc36:engine/service/models/src/custom_models.rs:generic-api-key:2604
+b22ee387dc13b55618d4670fe9fad0e0666cbc36:engine/service/models/src/inventory.rs:generic-api-key:4651
+b22ee387dc13b55618d4670fe9fad0e0666cbc36:engine/service/models/src/inventory.rs:generic-api-key:4762
+b22ee387dc13b55618d4670fe9fad0e0666cbc36:engine/service/models/src/custom_models.rs:generic-api-key:3376
+b22ee387dc13b55618d4670fe9fad0e0666cbc36:engine/service/models/src/custom_models.rs:generic-api-key:4935
+b22ee387dc13b55618d4670fe9fad0e0666cbc36:engine/service/models/src/custom_models.rs:generic-api-key:7564
+b22ee387dc13b55618d4670fe9fad0e0666cbc36:engine/service/models/src/custom_models.rs:generic-api-key:7580
+b22ee387dc13b55618d4670fe9fad0e0666cbc36:engine/service/models/src/custom_models.rs:generic-api-key:8106
