@@ -12,6 +12,7 @@ lives in ``_retrieve_hybrid`` below.
 
 from __future__ import annotations
 
+import os
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -20,12 +21,12 @@ import pytest
 from velune.cli.handlers.prompt_context import (
     _repository_snapshot_chunks,
     _retrieve_hybrid,
-    retrieve_memory_context,
     build_turn_context,
+    retrieve_memory_context,
 )
 from velune.cli.modes import ModeConfig, ModeManager, SessionMode
 from velune.cognition.intent import IntentType
-from velune.context.sections import ContextSection
+from velune.context.sections import ContextChunk, ContextSection
 from velune.memory.lifecycle import RetrievedContext, RetrievedResult
 from velune.retrieval.schemas import (
     RetrievalDocument,
@@ -205,7 +206,11 @@ async def test_memory_lifecycle_drops_working_results_to_avoid_double_count():
     )
     repl = _make_repl({"runtime.memory_lifecycle": manager})
     chunks = await retrieve_memory_context(
-        repl.container, "q", workspace=MagicMock(__str__=lambda s: "/ws"), depth=5, budget_tokens=2000
+        repl.container,
+        "q",
+        workspace=MagicMock(__str__=lambda s: "/ws"),
+        depth=5,
+        budget_tokens=2000,
     )
     assert chunks == []
 
@@ -215,9 +220,7 @@ async def test_memory_lifecycle_converts_semantic_episodic_and_kg_results():
     manager.retrieve = AsyncMock(
         return_value=RetrievedContext(
             results=[
-                RetrievedResult(
-                    content="semantic memory", source_type="semantic", trust_score=0.8
-                ),
+                RetrievedResult(content="semantic memory", source_type="semantic", trust_score=0.8),
                 RetrievedResult(content="episodic memory", source_type="episodic"),
                 RetrievedResult(content="Graph: 10 files", source_type="kg"),
             ]
@@ -225,7 +228,11 @@ async def test_memory_lifecycle_converts_semantic_episodic_and_kg_results():
     )
     repl = _make_repl({"runtime.memory_lifecycle": manager})
     chunks = await retrieve_memory_context(
-        repl.container, "q", workspace=MagicMock(__str__=lambda s: "/ws"), depth=5, budget_tokens=2000
+        repl.container,
+        "q",
+        workspace=MagicMock(__str__=lambda s: "/ws"),
+        depth=5,
+        budget_tokens=2000,
     )
 
     sources = {c.source for c in chunks}
@@ -253,7 +260,11 @@ async def test_memory_lifecycle_carries_vitality_into_chunk_metadata():
     )
     repl = _make_repl({"runtime.memory_lifecycle": manager})
     chunks = await retrieve_memory_context(
-        repl.container, "q", workspace=MagicMock(__str__=lambda s: "/ws"), depth=5, budget_tokens=2000
+        repl.container,
+        "q",
+        workspace=MagicMock(__str__=lambda s: "/ws"),
+        depth=5,
+        budget_tokens=2000,
     )
 
     assert len(chunks) == 1
@@ -268,7 +279,11 @@ async def test_memory_lifecycle_passes_budget_and_depth_through():
     repl = _make_repl({"runtime.memory_lifecycle": manager})
 
     await retrieve_memory_context(
-        repl.container, "q", workspace=MagicMock(__str__=lambda s: "/ws"), depth=7, budget_tokens=3000
+        repl.container,
+        "q",
+        workspace=MagicMock(__str__=lambda s: "/ws"),
+        depth=7,
+        budget_tokens=3000,
     )
 
     manager.retrieve.assert_awaited_once()
@@ -281,7 +296,11 @@ async def test_memory_lifecycle_degrades_silently_when_manager_missing():
     repl = _make_repl({"runtime.memory_lifecycle": None})
     assert (
         await retrieve_memory_context(
-            repl.container, "q", workspace=MagicMock(__str__=lambda s: "/ws"), depth=5, budget_tokens=2000
+            repl.container,
+            "q",
+            workspace=MagicMock(__str__=lambda s: "/ws"),
+            depth=5,
+            budget_tokens=2000,
         )
         == []
     )
@@ -293,7 +312,11 @@ async def test_memory_lifecycle_swallows_retrieve_errors():
     repl = _make_repl({"runtime.memory_lifecycle": manager})
     assert (
         await retrieve_memory_context(
-            repl.container, "q", workspace=MagicMock(__str__=lambda s: "/ws"), depth=5, budget_tokens=2000
+            repl.container,
+            "q",
+            workspace=MagicMock(__str__=lambda s: "/ws"),
+            depth=5,
+            budget_tokens=2000,
         )
         == []
     )
@@ -479,3 +502,90 @@ async def test_local_models_are_told_to_answer_in_plain_text(local, text, mode_t
     messages, *_ = await build_turn_context(repl, text, model)
     assert ("Execution mode: MANUAL" in messages[0]["content"]) is mode_text
     assert ("Reply to the user in plain text" in messages[0]["content"]) is guidance
+
+
+# ---------------------------------------------------------------------------
+# Stable prompts: text that changes every turn goes after the conversation
+# ---------------------------------------------------------------------------
+
+
+def _summary_repl(conversation, *summaries):
+    """A REPL whose repository summary is the next of *summaries* on each turn."""
+    repl = _make_repl({"runtime.workspace": "ws"}, conversation=conversation)
+    texts = AsyncMock(side_effect=[(text, "") for text in summaries])
+    return repl, patch("velune.swarm.setup.repository_texts", texts)
+
+
+_SUMMARY = "\n".join(["1 uncommitted", *(f"file{n}.py" for n in range(20))])
+
+
+async def test_next_turn_repeats_everything_up_to_the_end_of_the_old_history():
+    history = [{"role": "user", "content": "first question"}]
+    repl, texts = _summary_repl(history, _SUMMARY, _SUMMARY.replace("1 unc", "2 unc"), _SUMMARY)
+    hits = iter(["hit one", "hit two", "hit three"])
+
+    async def retrieve(*_args):
+        return [ContextChunk(ContextSection.RETRIEVED_CONTEXT, next(hits), 2, "test")]
+
+    with texts, patch("velune.cli.handlers.prompt_context._retrieve_hybrid", retrieve):
+        sent = []
+        for question in ("first question", "second question", "third question"):
+            messages, *_ = await build_turn_context(repl, question, _model())
+            sent.append(messages[0]["content"])
+            history += [
+                {"role": "assistant", "content": f"answer to the {question}"},
+                {"role": "user", "content": "next"},
+            ]
+
+    _, second, third = sent
+    shared = len(os.path.commonprefix([second, third]))
+    assert shared >= second.index("answer to the first question") + len("answer to the first")
+    assert "2 uncommitted" in second[shared:] and "hit two" in second[shared:]
+    assert "1 uncommitted" in second[:shared]
+
+
+async def test_summary_is_replaced_when_the_history_starts_again():
+    long = [{"role": "user", "content": str(n)} for n in range(5)]
+    newer = _SUMMARY.replace("1 unc", "2 unc")
+    repl, texts = _summary_repl(long, _SUMMARY, newer)
+    with texts:
+        await build_turn_context(repl, "4", _model())
+        repl._conversation = [{"role": "user", "content": "new chat"}]
+        messages, *_ = await build_turn_context(repl, "new chat", _model())
+    assert "2 uncommitted" in messages[0]["content"]
+    assert "1 uncommitted" not in messages[0]["content"]
+
+
+async def test_summary_is_replaced_when_most_of_it_changed():
+    repl, texts = _summary_repl([{"role": "user", "content": "hi"}], _SUMMARY, "other\nfiles")
+    with texts:
+        await build_turn_context(repl, "hi", _model())
+        messages, *_ = await build_turn_context(repl, "hi", _model())
+    assert "other\nfiles" in messages[0]["content"]
+    assert "file3.py" not in messages[0]["content"]
+
+
+async def test_summary_that_could_not_be_read_keeps_the_one_already_sent():
+    repl, texts = _summary_repl([{"role": "user", "content": "hi"}], _SUMMARY, "")
+    with texts:
+        await build_turn_context(repl, "hi", _model())
+        messages, *_ = await build_turn_context(repl, "hi", _model())
+    assert "file3.py" in messages[0]["content"]
+
+
+def test_old_turns_are_dropped_in_blocks_so_the_start_stays_put():
+    from velune.context.assembler import ContextAssembler
+
+    def kept(count):
+        chunks = [
+            ContextChunk(ContextSection.WORKING_MEMORY, f"turn {n}", 10, "test")
+            for n in range(count)
+        ]
+        kept_chunks, trimmed = ContextAssembler()._trim_working_memory(chunks, 300)
+        assert trimmed == 10 * (count - len(kept_chunks))
+        assert sum(c.token_count for c in kept_chunks) <= 300
+        return kept_chunks
+
+    starts = [kept(count)[0].content for count in range(31, 51)]
+    assert starts == ["turn 10"] * 10 + ["turn 20"] * 10
+    assert kept(50)[-1].content == "turn 49"
