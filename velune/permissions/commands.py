@@ -103,9 +103,10 @@ _RUNNER_VALUED = frozenset(
     {
         "-p", "--package", "--from", "--with", "--python", "-w", "--workspace", "--prefix",
         "--registry", "--cache", "--userconfig", "--project", "--directory", "--cwd", "--filter",
-        "--group", "--extra", "--env-file", "--index-url", "-C", "--dir",
+        "--group", "--extra", "--env-file", "--index-url", "-C", "--dir", "--loglevel",
     }
 )  # fmt: skip
+_RUNNER_FLAGS = frozenset({"--", "-y", "--yes", "--no", "-q", "--quiet", "-s", "--silent", "--bun"})
 _ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
 _MAX_DEPTH = 4
 
@@ -333,6 +334,21 @@ def _join(tokens: list[str]) -> str:
     return " ".join(shlex.quote(t) if not t.isalnum() else t for t in tokens)
 
 
+def _deletes(tokens: list[str]) -> bool:
+    """``rm``, also behind starters such as ``env``."""
+    for _ in range(_MAX_DEPTH):
+        if not tokens:
+            return False
+        if program_name(tokens[0]).rsplit("/", 1)[-1] in ("rm", "unlink", "del"):
+            return True
+        inner = _inner_command(tokens)
+        try:
+            tokens = split_command(inner) if inner else []
+        except ValueError:
+            return False
+    return False
+
+
 def _analyse_find(tokens: list[str], depth: int) -> _Finding | None:
     """``find``: deleting every match, or whatever ``-exec`` runs on them."""
     args = [t.lower() for t in tokens[1:]]
@@ -342,7 +358,7 @@ def _analyse_find(tokens: list[str], depth: int) -> _Finding | None:
         if arg not in ("-exec", "-execdir", "-ok", "-okdir"):
             continue
         inner = tokens[index + 2 :]
-        if inner and program_name(inner[0]).rsplit("/", 1)[-1] in ("rm", "unlink", "del"):
+        if _deletes(inner):
             return CommandClass.HIGH_RISK, "deletes every file it finds"
         if inner and depth < _MAX_DEPTH:
             found = _classify_line(_join(inner), depth + 1)
@@ -352,15 +368,24 @@ def _analyse_find(tokens: list[str], depth: int) -> _Finding | None:
 
 
 def _package_runner_command(program: str, rest: list[str]) -> str | None:
-    """What ``npx PKG``, ``npm exec -- PKG`` or ``uv run PROG`` starts, without ``@version``."""
+    """What ``npx PKG``, ``npm exec -- PKG`` or ``uv run PROG`` starts, without ``@version``.
+
+    An unknown option may or may not take the next word as its value. Both readings are then
+    returned as one command line, so the stricter verdict counts.
+    """
     starters = _PACKAGE_RUNNERS[program]
     pending = "" not in starters
+    unsure = False
+    readings: list[str] = []
     index = 0
     while index < len(rest):
         token = rest[index]
         if token in ("-c", "--call") and program in ("npx", "npm") and rest[index + 1 :]:
             return rest[index + 1]  # ``npx -c "cdk deploy"``: a whole command line
         if token.startswith("-"):
+            unsure = unsure or not (
+                "=" in token or token in _RUNNER_VALUED or token in _RUNNER_FLAGS
+            )
             index += 2 if token in _RUNNER_VALUED else 1
         elif pending:
             if token.lower() not in starters:
@@ -368,8 +393,12 @@ def _package_runner_command(program: str, rest: list[str]) -> str | None:
             pending, index = False, index + 1
         else:
             name = token.lstrip("@").partition("@")[0].rsplit("/", 1)[-1]
-            return _join([name, *rest[index + 1 :]]) if name else None
-    return None
+            if name:
+                readings.append(_join([name, *rest[index + 1 :]]))
+            if not unsure:
+                break
+            unsure, index = False, index + 1
+    return " ; ".join(readings) or None
 
 
 def _inner_command(tokens: list[str]) -> str | None:

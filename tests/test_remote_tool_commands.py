@@ -35,6 +35,17 @@ ASKS = [
     "serverless deploy",
     "ansible-playbook site.yml",
     "ansible all -m shell -a reboot",
+    # The program is hard to spot
+    "find . -name victim -exec env rm {} +",
+    "npm exec --loglevel silent -- cdk deploy",
+    "npx --unknown-option value cdk deploy",
+    "npx --unknown-flag cdk deploy",
+    "npm exec -- aws-cdk deploy",
+    "npx firebase-tools deploy",
+    # Words that only look like a harmless command
+    "gcloud compute instances delete vm-a list --zone=us-central1-a --quiet",
+    "npm unpublish list --force",
+    "aws ssm get-parameter --name p --with-decryption",
     # Kubernetes
     "kubectl delete ns prod",
     "kubectl -n prod delete pod x",
@@ -164,6 +175,10 @@ DOES_NOT_ASK = [
     "npm ci",
     "npm exec -- eslint .",
     "npm owner ls pkg",
+    "npm exec --loglevel silent -- eslint .",
+    "npx --unknown-flag eslint .",
+    "gcloud run services list",
+    "aws ssm get-parameter --name p",
     "npx prettier --write .",
     "yarn add react",
     "pnpm install",

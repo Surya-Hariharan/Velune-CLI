@@ -108,6 +108,11 @@ _TOOLS: dict[str, _Tool] = {
     "pulumi": _PULUMI,
     "cdk": _CDK,
     "cdktf": _CDK,
+    # npm packages named differently from the program they run (``npx aws-cdk deploy``).
+    "aws-cdk": _CDK,
+    "cdktf-cli": _CDK,
+    "firebase-tools": _HOSTING,
+    "netlify-cli": _HOSTING,
     "sst": _SERVERLESS,
     "serverless": _SERVERLESS,
     "sls": _SERVERLESS,
@@ -189,6 +194,9 @@ _NPM_NAMES_FOLLOW = _set(
     "install i add ci uninstall remove rm update up view info show search explain why ls list "
     "run run-script test start exec x dlx create init link outdated audit pack config help"
 )
+# npm commands with a listing form (``npm owner ls PKG``). For the others, such as
+# ``npm unpublish list``, the next word is a package name.
+_NPM_LISTS = _set("owner author access dist-tag dist-tags token org team hook")
 
 _POWER = _set("shutdown reboot halt poweroff stop-computer restart-computer")
 _SERVICE_READS = _set(
@@ -240,7 +248,7 @@ def _cloud_changes(program: str, cloud: _Cloud, args: list[str]) -> bool:
     words = _words(args, cloud.valued, cloud.flags)
     if not words:
         return bool(args)
-    if _CREDENTIAL_READS.intersection(words):
+    if _CREDENTIAL_READS.intersection(words) or "--with-decryption" in args:
         return True
     if program == "aws":  # always ``aws <service> <action>``
         return words[0] != "help" and not (len(words) > 1 and cloud.is_read(words[1]))
@@ -248,6 +256,11 @@ def _cloud_changes(program: str, cloud: _Cloud, args: list[str]) -> bool:
         return not cloud.is_read(words[0])
     # ``gcloud``/``az``: the verb comes after any number of groups, then at most one name. A
     # change verb directly before it makes the last word a name: ``projects delete list``.
+    # A change verb further left counts too: ``instances delete vm-a list``. The first words are
+    # groups (``run services list``), so they do not.
+    groups = 2 if words[0] in ("alpha", "beta") else 1
+    if any(w.split("-", 1)[0] in _CLOUD_CHANGES for w in words[groups:-2]):
+        return True
     if len(words) > 1 and cloud.is_read(words[-2]):
         before = words[-3:-2]
         return bool(before) and before[0].split("-", 1)[0] in _CLOUD_CHANGES
@@ -278,7 +291,7 @@ def _publishes(program: str, args: list[str]) -> bool:
         # npm also accepts a shortened command (``npm pub``).
         short = len(word) > 2 and ("publish".startswith(word) or "unpublish".startswith(word))
         if word in verbs or short:
-            return args[index + 1 : index + 2] not in (["ls"], ["list"])
+            return word not in _NPM_LISTS or args[index + 1 : index + 2] not in (["ls"], ["list"])
     return False
 
 
