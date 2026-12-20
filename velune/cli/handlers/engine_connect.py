@@ -1,4 +1,7 @@
-"""``/connect velune-engine``: pick a model that fits this computer and download it."""
+"""``/connect velune-engine``: pick a mixture-of-experts model and download it.
+
+Models Ollama already has need no download: choosing one with ``/model`` runs it here.
+"""
 
 from __future__ import annotations
 
@@ -25,9 +28,7 @@ async def connect_engine(repl: VeluneREPL) -> None:
     if not engine_manager.is_installed():
         repl.console.print(
             f"[{design.WARN}]The Velune engine is not installed.[/{design.WARN}] "
-            f"[{design.FAINT}]It has no download yet: build it with the steps in "
-            f"https://github.com/Surya-Hariharan/Velune-CLI/tree/main/engine, then set "
-            f"{engine_manager.ENGINE_DIR_ENV} to the folder.[/{design.FAINT}]"
+            f"[{design.FAINT}]{engine_manager.HOW_TO_GET}[/{design.FAINT}]"
         )
         return
     try:
@@ -41,7 +42,7 @@ async def connect_engine(repl: VeluneREPL) -> None:
             models = await run_with_status(
                 engine.fitting(),
                 pending="Checking which models fit this computer…",
-                ok=lambda found: f"{len(found)} models fit this computer",
+                ok=lambda found: f"{len(found)} mixture-of-experts models fit this computer",
                 fail="No catalog model fits this computer",
             )
             if not models:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import TYPE_CHECKING, Any
 
@@ -725,6 +726,55 @@ def _activation_blocker(model: ModelDescriptor) -> str | None:
     return None
 
 
+async def _pick_server(repl: VeluneREPL, model: ModelDescriptor) -> ModelDescriptor:
+    """*model*, or the engine's version of it when it is an Ollama mixture-of-experts model."""
+    from velune.cli.interactive import run_with_status
+    from velune.providers.engine_select import engine_choice, moe_file
+
+    config = getattr(getattr(repl, "runtime", None), "config", None)
+    providers = getattr(config, "providers", None)
+    if model.provider_id != "ollama" or not getattr(providers, "moe_engine", True):
+        return model
+    try:
+        path = await asyncio.to_thread(moe_file, model)
+        if path is None:
+            return model
+        choice = await run_with_status(
+            engine_choice(model, path),
+            pending="Mixture-of-experts model: checking the Velune engine…",
+            ok=lambda found: (
+                "Running on the Velune engine" if found.model is not None else "Running in Ollama"
+            ),
+            fail="Running in Ollama",
+            is_ok=lambda _found: True,
+        )
+    except Exception as exc:  # choosing a server must never stop a model switch
+        _log.debug("Engine choice failed for %s: %s", model.model_id, exc)
+        return model
+    if choice.model is None:
+        repl.console.print(f"[dim]Ollama runs {model.model_id}: {choice.reason}.[/dim]")
+        return model
+    registry = repl.container.get_optional("runtime.model_registry")
+    if registry is not None:
+        registry.register(choice.model)
+    return choice.model
+
+
+async def _free_memory(repl: VeluneREPL, previous: Any, model: ModelDescriptor) -> None:
+    """Only one server holds a model: stop the engine, or unload Ollama's previous model."""
+    from velune.providers import engine_manager
+
+    try:
+        if model.provider_id != "velune-engine":
+            if engine_manager.is_running():
+                await asyncio.to_thread(engine_manager.stop)
+        elif previous is not None and previous.provider_id == "ollama":
+            provider = repl.container.get("runtime.provider_registry").get("ollama")
+            await getattr(provider, "_inner", provider).unload(previous.model_id)
+    except Exception as exc:
+        _log.debug("Could not free the previous model's memory: %s", exc)
+
+
 async def activate_model(repl: VeluneREPL, model: ModelDescriptor) -> None:
     """Set *model* as active and persist it as the default for next launch.
 
@@ -740,6 +790,8 @@ async def activate_model(repl: VeluneREPL, model: ModelDescriptor) -> None:
             f"[{design.DANGER}]Cannot activate {model.model_id}:[/{design.DANGER}] {blocker}"
         )
         return
+
+    model = await _pick_server(repl, model)
 
     registry = None
     try:
@@ -765,7 +817,8 @@ async def activate_model(repl: VeluneREPL, model: ModelDescriptor) -> None:
                     repl.console.print(f"[dim]Still using {repl.active_model.model_id}.[/dim]")
                 return
 
-    repl.active_model = model
+    previous, repl.active_model = repl.active_model, model
+    await _free_memory(repl, previous, model)
     if model.is_local and registry is not None and hasattr(registry, "remember_local"):
         # Remember the endpoint/path/metadata so this model survives the drive
         # or server being unavailable at a later start (see local_models.py).

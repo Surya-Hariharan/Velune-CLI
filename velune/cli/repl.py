@@ -981,6 +981,13 @@ class VeluneREPL:
             except Exception:
                 pass
             try:
+                from velune.providers import engine_manager
+
+                if engine_manager.is_running():
+                    await asyncio.to_thread(engine_manager.stop)
+            except Exception as exc:
+                _log.debug("Could not stop the Velune engine: %s", exc)
+            try:
                 await self._shutdown_repl()
             finally:
                 if ui is not None:

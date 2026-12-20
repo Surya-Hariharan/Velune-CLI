@@ -372,6 +372,23 @@ def _find_or_exit(registry: Any, name: str, *, json_mode: bool, hint: str) -> An
     raise typer.Exit(code=1)
 
 
+def _pick_server(cli_context: CLIContext | None, model: Any) -> tuple[Any, str]:
+    """The engine's version of an Ollama mixture-of-experts model if it can run it, and a note."""
+    from velune.core.event_loop import submit
+    from velune.providers.engine_select import engine_choice, moe_file
+
+    config = getattr(getattr(cli_context, "runtime", None), "config", None)
+    if not getattr(getattr(config, "providers", None), "moe_engine", True):
+        return model, ""
+    path = moe_file(model)
+    if path is None:
+        return model, ""
+    choice = submit(engine_choice(model, path))
+    if choice.model is None:
+        return model, f"Mixture-of-experts model, run by Ollama: {choice.reason}."
+    return choice.model, "Mixture-of-experts model, run by the Velune engine."
+
+
 @models_cmd.command("use")
 def models_use(
     ctx: typer.Context,
@@ -438,6 +455,9 @@ def models_use(
             console.print(f"[red]{reason}[/red]")
         raise typer.Exit(code=1)
 
+    descriptor, note = _pick_server(cli_context, descriptor)
+    if note and not json_mode:
+        console.print(f"[dim]{note}[/dim]")
     endpoint = model_endpoint(descriptor)
     save_active_model(descriptor.provider_id, descriptor.model_id, endpoint=endpoint or None)
     _persist_default_provider_toml(cli_context, descriptor.provider_id)

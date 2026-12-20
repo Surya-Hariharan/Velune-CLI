@@ -18,6 +18,10 @@ def _item(name: str) -> dict:
         "id": f"hf:org/{name}",
         "displayName": name,
         "variantLabel": "Q2",
+        "parameterization": {
+            "architecture": "dense" if name == "Plain" else "mixtureOfExperts",
+            "totalParameters": 1,
+        },
         "quant": {
             "repository": f"org/{name}",
             "path": f"{name}.gguf",
@@ -53,16 +57,25 @@ class FakeEngine:
         self.states = states
         self.config: dict = {"roots": [], "added": [], "hidden": [], "drafters": []}
         self.calls: list[str] = []
+        self.local: list[dict] = []
+        self.local_verdicts: list[dict] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path.removeprefix("/api/v1")
         self.calls.append(f"{request.method} {path}")
         if path == "/explore":
-            return httpx.Response(200, json={"models": [_item("Big"), _item("Huge")]})
-        if path == "/local-models":
-            return httpx.Response(200, json={"models": []})
+            return httpx.Response(
+                200, json={"models": [_item("Big"), _item("Huge"), _item("Plain")]}
+            )
+        if path in ("/local-models", "/local-models/refresh"):
+            return httpx.Response(200, json={"models": self.local})
         if path == "/model-assessments":
-            entries = [_assessed("Big", FITS), _assessed("Huge", {"_tag": "DoesNotFit"})]
+            entries = [
+                _assessed("Big", FITS),
+                _assessed("Huge", {"_tag": "DoesNotFit"}),
+                _assessed("Plain", FITS),
+                *self.local_verdicts,
+            ]
             return httpx.Response(200, json={"models": {"_tag": "Available", "entries": entries}})
         if path == "/local-models/configuration":
             if request.method == "PUT":
@@ -98,7 +111,7 @@ def _downloading(done: int) -> dict:
     return {"_tag": "Downloading", "completedBytes": done, "totalBytes": 100}
 
 
-async def test_only_models_that_fit_are_offered(connect):
+async def test_only_mixture_of_experts_models_that_fit_are_offered(connect):
     engine, _ = connect({"_tag": "Completed"})
     async with engine:
         (model,) = await engine.fitting()
@@ -140,3 +153,126 @@ async def test_cancelling_stops_the_download(connect):
         with pytest.raises(asyncio.CancelledError):
             await task
         assert fake.calls[-1] == "POST /downloads/d1/cancel"
+
+
+# ── Ollama's own files ──────────────────────────────────────────────────────
+
+
+def _local(model_id: str, path) -> dict:
+    files = [{"path": str(path), "sizeBytes": 1}]
+    return {
+        "modelId": model_id,
+        "displayName": model_id,
+        "files": files,
+        "state": {"_tag": "Ready"},
+    }
+
+
+@pytest.fixture
+def ollama_store(tmp_path, monkeypatch):
+    """One MoE and one ordinary model in an Ollama folder; returns their files."""
+    from tests.test_local_model_identification import write_gguf
+    from velune.providers import ollama_locations
+
+    root = tmp_path / "ollama"
+    (root / "blobs").mkdir(parents=True)
+    files = {}
+    for name, experts in (("moe", 64), ("plain", 0)):
+        kv = {"general.architecture": "x", "x.expert_count": experts}
+        files[name] = write_gguf(root / "blobs" / f"sha256-{name}", kv)
+        tag = root / "manifests" / "registry.ollama.ai" / "library" / name
+        tag.mkdir(parents=True)
+        layer = {
+            "mediaType": "application/vnd.ollama.image.model",
+            "digest": f"sha256:{name}",
+            "size": 1,
+        }
+        (tag / "latest").write_text(json.dumps({"layers": [layer]}), encoding="utf-8")
+    monkeypatch.delenv("OLLAMA_HOST", raising=False)
+    monkeypatch.setattr(ollama_locations, "DEFAULT_LOCATIONS_PATH", tmp_path / "locations.json")
+    monkeypatch.setattr(ollama_locations, "_default_roots", lambda: [])
+    monkeypatch.setenv("OLLAMA_MODELS", str(root))
+    return files
+
+
+def _ollama_model(name: str):
+    from velune.core.types.model import ModelDescriptor
+
+    return ModelDescriptor(
+        model_id=f"{name}:latest",
+        provider_id="ollama",
+        display_name=name,
+        context_length=8192,
+        capabilities={},
+        is_local=True,
+    )
+
+
+def test_only_the_file_decides_what_is_a_mixture_of_experts(ollama_store):
+    from velune.providers.engine_select import moe_file
+
+    assert moe_file(_ollama_model("moe")) == ollama_store["moe"]
+    assert moe_file(_ollama_model("plain")) is None
+    cloud = _ollama_model("moe").model_copy(update={"provider_id": "openai"})
+    assert moe_file(cloud) is None
+
+
+def test_a_remote_ollama_never_uses_this_computers_files(ollama_store, monkeypatch):
+    from velune.providers.engine_select import moe_file
+
+    monkeypatch.setenv("OLLAMA_HOST", "http://192.168.1.20:11434")
+    assert moe_file(_ollama_model("moe")) is None
+
+
+async def test_the_engine_runs_ollamas_file_in_place(connect, ollama_store):
+    engine, fake = connect({"_tag": "Completed"})
+    fake.local = [_local("local:abc", ollama_store["moe"])]
+    fake.local_verdicts = [{**_assessed("x", FITS), "subject": {"modelId": "local:abc"}}]
+    async with engine:
+        model, reason = await engine.model_for_file(ollama_store["moe"])
+        assert await engine.moe_ids() >= {"local:abc", "hf:org/Big"}
+    assert reason == ""
+    assert (model.provider_id, model.model_id) == ("velune-engine", "local:abc")
+    assert model.context_length == 131_072
+    root = str(ollama_store["moe"].parent.parent)
+    assert fake.config["roots"] == [{"kind": "Ollama", "path": root, "enabled": True}]
+    assert not any("downloads" in call for call in fake.calls)
+
+
+async def test_a_model_the_engine_cannot_run_says_why(connect, ollama_store):
+    engine, fake = connect({"_tag": "Completed"})
+    fake.local = [_local("local:abc", ollama_store["moe"])]
+    fake.local_verdicts = [
+        {**_assessed("x", {"_tag": "Unsupported"}), "subject": {"modelId": "local:abc"}}
+    ]
+    async with engine:
+        model, reason = await engine.model_for_file(ollama_store["moe"])
+        assert model is None and "does not support" in reason
+        fake.local = []
+        model, reason = await engine.model_for_file(ollama_store["moe"])
+        assert model is None and "cannot read" in reason
+
+
+async def test_without_the_engine_ollama_keeps_the_model(ollama_store, tmp_path, monkeypatch):
+    from velune.providers.engine_select import engine_choice
+
+    monkeypatch.setenv(engine_manager.ENGINE_DIR_ENV, str(tmp_path / "none"))
+    choice = await engine_choice(_ollama_model("moe"), ollama_store["moe"])
+    assert choice.model is None and "not installed" in choice.reason
+
+
+def test_starting_the_engine_keeps_added_models_and_other_folders(
+    tmp_path, ollama_store, monkeypatch
+):
+    monkeypatch.setenv(engine_manager.ENGINE_DIR_ENV, str(tmp_path / "engine"))
+    (tmp_path / "engine").mkdir()
+    mine = {"kind": "Folder", "path": "D:/models", "enabled": True}
+    old = {"kind": "Ollama", "path": "E:/gone", "enabled": True}
+    engine_manager.write_json(
+        engine_manager.models_config_path(), {"roots": [mine, old], "added": [{"path": "a"}]}
+    )
+    engine_manager._write_models_config()
+    saved = json.loads(engine_manager.models_config_path().read_text(encoding="utf-8"))
+    root = str(ollama_store["moe"].parent.parent)
+    assert saved["roots"] == [mine, {"kind": "Ollama", "path": root, "enabled": True}]
+    assert saved["added"] == [{"path": "a"}]

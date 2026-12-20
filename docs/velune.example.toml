@@ -41,6 +41,10 @@
 #[providers.anthropic]
 #base_url = "https://api.anthropic.com"
 #
+# Run Ollama's mixture-of-experts models on the Velune engine when it is installed
+# and supports them. Set under [providers]; other models always run in Ollama.
+#moe_engine = true
+#
 #[providers.ollama]
 #base_url = "http://localhost:11434"
 #

@@ -234,11 +234,12 @@ def read_gguf_metadata(path: Path, *, budget: int = _MAX_GGUF_HEADER_BYTES) -> d
     """Read the identifying keys from a GGUF header without loading the model.
 
     Returns a dict that may contain ``architecture``, ``name``, ``context_length``,
-    ``quantization``, ``size_label``, ``parameter_count``, ``gguf_version`` and, for
-    one part of a split model, ``split_index``/``split_count`` (1-based).
+    ``quantization``, ``size_label``, ``parameter_count``, ``gguf_version``,
+    ``expert_count`` (mixture-of-experts models only) and, for one part of a split
+    model, ``split_index``/``split_count`` (1-based).
     Raises ``ValueError`` for a file that is not valid GGUF.
     """
-    wanted_suffixes = ("context_length",)
+    wanted_suffixes = ("context_length", ".expert_count")
     wanted_prefixes = ("general.", "split.")
     out: dict[str, Any] = {}
     with open(path, "rb") as fh:
@@ -268,6 +269,9 @@ def read_gguf_metadata(path: Path, *, budget: int = _MAX_GGUF_HEADER_BYTES) -> d
         ctx = raw.get(f"{arch}.context_length")
         if isinstance(ctx, int) and ctx > 0:
             out["context_length"] = ctx
+        experts = raw.get(f"{arch}.expert_count")
+        if isinstance(experts, int) and experts > 1:
+            out["expert_count"] = experts
     if isinstance(raw.get("general.name"), str):
         out["name"] = raw["general.name"]
     if isinstance(raw.get("general.size_label"), str):

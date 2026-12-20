@@ -75,6 +75,35 @@ def models_config_path() -> Path:
     return engine_home() / "local-models.json"
 
 
+def ollama_roots() -> list[dict[str, Any]]:
+    """Every Ollama model folder on this computer, as the engine wants them described."""
+    from velune.providers.ollama_locations import OllamaLocationRegistry
+
+    return [
+        {"kind": "Ollama", "path": str(store.root), "enabled": True}
+        for store in OllamaLocationRegistry().active_stores()
+    ]
+
+
+def with_ollama_roots(config: dict[str, Any]) -> dict[str, Any]:
+    """*config* with the current Ollama folders; everything else in it is kept."""
+    others = [root for root in config.get("roots", []) if root.get("kind") != "Ollama"]
+    return {"added": [], "hidden": [], "drafters": [], **config, "roots": others + ollama_roots()}
+
+
+def _write_models_config() -> None:
+    """Tell the next engine where Ollama's models are, so it runs those files in place."""
+    path = models_config_path()
+    try:
+        config = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        config = {}
+    except (OSError, ValueError) as exc:
+        _log.warning("Leaving the unreadable engine model list alone: %s", exc)
+        return
+    write_json(path, with_ollama_roots(config))
+
+
 def save_model_list(items: list[dict[str, Any]]) -> None:
     """Keep the last model list, so an engine that is not running still shows its models."""
     write_json(engine_home() / "models.json", items)
@@ -158,6 +187,7 @@ def _command(home: Path) -> list[str]:
 def _start() -> _Running:
     home = engine_home()
     home.mkdir(parents=True, exist_ok=True)
+    _write_models_config()
     token = secrets.token_urlsafe(32)
     flags = 0
     if sys.platform == "win32":
