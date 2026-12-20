@@ -174,9 +174,10 @@ Which mode to use:
 - **Auto** for well-understood tasks in a repository with good tests and version control,
   where you will review the result afterwards.
 
-In every mode Velune still asks before touching anything outside the project folder, before
-high-risk operations (such as `git reset --hard`, `git clean`, force-push or recursive
-deletes), and before reading or changing secrets. These rules are enforced in the tool
+In Manual and Auto, Velune still asks before high-risk operations (such as `git reset --hard`,
+`git clean`, force-push or recursive deletes); Plan refuses them. Changes outside the project
+folder need your approval in Manual and are refused in Plan and Auto. Reading a secret asks in
+every mode. These rules are enforced in the tool
 layer, not only requested of the model. See [SECURITY.md](../SECURITY.md) for the details
 and the limits.
 

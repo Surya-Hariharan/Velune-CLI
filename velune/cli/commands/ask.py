@@ -115,6 +115,8 @@ async def _ask_with_runtime(
         console if not cli_context.json_mode else None,
         require_workspace=False,
     ):
+        if not cli_context.json_mode:  # the check has already printed what to do
+            raise typer.Exit(code=1)
         _fail(cli_context, "No model available. Run `velune setup` to configure a provider.")
 
     context = await _context(cli_context, prompt)
