@@ -23,6 +23,10 @@ _MAX_N_CTX = 8192
 class LlamaCppProvider(ModelProvider):
     """Llama.cpp provider for running in-process GGUF models."""
 
+    #: The first request may load many GB from disk before any token. Giving up sooner cancels
+    #: the load, and a retry would start it again from zero.
+    FIRST_CHUNK_TIMEOUT_S = 300.0
+
     def __init__(self, models_dir: str | None = None) -> None:
         self._models_dir = Path(models_dir) if models_dir else Path.home() / "models"
         self._loaded_models = {}

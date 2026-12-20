@@ -49,6 +49,10 @@ class LMStudioProvider(ModelProvider):
     # metadata["tool_calls"] chunk, which the tool loop requires for streaming.
     SUPPORTS_STREAMING_TOOL_CALLS = True
 
+    #: The first request may load many GB from disk before any token. Giving up sooner cancels
+    #: the load, and a retry would start it again from zero.
+    FIRST_CHUNK_TIMEOUT_S = 300.0
+
     def __init__(self, base_url: str = "http://localhost:1234/v1") -> None:
         self._base_url = base_url
         self.client: httpx.AsyncClient | None = None

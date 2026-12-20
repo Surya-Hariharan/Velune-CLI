@@ -74,6 +74,10 @@ class OllamaProvider(ModelProvider):
     # stream() surfaces message.tool_calls on a final tool-call chunk.
     SUPPORTS_STREAMING_TOOL_CALLS = True
 
+    #: The first request may load many GB from disk before any token. Giving up sooner cancels
+    #: the load, and a retry would start it again from zero.
+    FIRST_CHUNK_TIMEOUT_S = 300.0
+
     def __init__(self, base_url: str | None = None) -> None:
         # With no explicit URL, use the shared resolver (config override,
         # OLLAMA_HOST, default) so chat talks to the same daemon that discovery,

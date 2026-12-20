@@ -62,6 +62,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   could hide the diff or command you were approving. They now open below it, with their full text.
 - A command typed within a second of pressing Esc keeps its `/` instead of being sent to the model as a message.
 - `velune ask` with no provider set up shows how to fix it once, not a second "Council Failed" panel as well.
+- **Large local models get time to load.** Velune gave up on Ollama, LM Studio and llama.cpp after 30 seconds without
+  a token, and each retry restarted the load, so a big model on a slow drive could never answer. It now waits up to
+  5 minutes. Ctrl+C still stops it at once.
 - A blank reply caused by Ollama discarding a call to an unknown tool is asked once more without tools.
 - Code blocks and JSON answers from Ollama models appear as they are written, not only when the reply ends.
 - **Wrong symbols in files with non-ASCII text, with the `[parsing]` extra.** One accented letter, arrow or emoji
