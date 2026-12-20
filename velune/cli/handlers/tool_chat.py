@@ -379,10 +379,10 @@ def reset_todos(repl: Any) -> None:
 
 
 def _last_user_text(messages: list[dict[str, Any]]) -> str:
-    """The user's latest plain-text message, used only to *suggest* integrations."""
+    """The user's latest plain-text message."""
     for message in reversed(messages or []):
         if message.get("role") == "user" and isinstance(message.get("content"), str):
-            return message["content"][:2000]
+            return message["content"]
     return ""
 
 
@@ -425,7 +425,7 @@ def _integration_source(repl: VeluneREPL, request: InferenceRequest, workspace: 
         if source is None:
             source = build()
             repl._integration_tools = source
-        source.begin_run(_last_user_text(request.messages), scan_workspace(workspace))
+        source.begin_run(_last_user_text(request.messages)[:2000], scan_workspace(workspace))
         return source
     except Exception as exc:  # never let discovery break a chat turn
         _log.debug("Integration tools unavailable this turn: %s", exc)

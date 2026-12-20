@@ -187,3 +187,12 @@ def test_tool_results_shrink_with_a_small_window():
     assert _max_result_chars(_model(8_192)) == 4_096
     assert _max_result_chars(_model(32_768)) == 16_000
     assert _max_result_chars(_model(8_192, local=False)) == 16_000
+
+
+def test_tool_definitions_never_leave_a_tiny_window_without_room():
+    from velune.cli.modes import SessionMode
+    from velune.context.budget import ContextBudget
+
+    for window in (1_024, 1_200, 8_192):
+        budget = ContextBudget.for_chat(SessionMode.NORMAL, window, reserved_tokens=5_000)
+        assert budget.usable_tokens > 0, window
