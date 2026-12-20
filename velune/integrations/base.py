@@ -4,6 +4,10 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import httpx
 
 # ---------------------------------------------------------------------------
 # Exception hierarchy
@@ -82,6 +86,34 @@ class IssueComment:
 
 class BaseGitProvider(ABC):
     """Common interface implemented by GitHub and GitLab providers."""
+
+    _base_url: str
+
+    # ── Requests ────────────────────────────────────────────────────────────
+
+    @abstractmethod
+    def _headers(self) -> dict[str, str]:
+        """Headers for one request, with the token if there is one."""
+
+    @abstractmethod
+    def _handle(self, resp: httpx.Response) -> dict | list:
+        """Decoded body, or a typed error for a failed request."""
+
+    async def _get(self, path: str, params: dict | None = None) -> dict | list:
+        import httpx  # deferred: the git tools load this module at startup
+
+        url = f"{self._base_url}{path}"
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.get(url, headers=self._headers(), params=params)
+        return self._handle(resp)
+
+    async def _post(self, path: str, payload: dict) -> dict:
+        import httpx  # deferred: the git tools load this module at startup
+
+        url = f"{self._base_url}{path}"
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.post(url, headers=self._headers(), json=payload)
+        return self._handle(resp)  # type: ignore[return-value]
 
     # ── Pull requests / Merge requests ──────────────────────────────────────
 

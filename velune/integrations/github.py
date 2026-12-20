@@ -167,18 +167,6 @@ class GitHubProvider(BaseGitProvider):
             headers["Authorization"] = f"Bearer {self._token}"
         return headers
 
-    async def _get(self, path: str, params: dict | None = None) -> dict | list:
-        url = f"{self._base_url}{path}"
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await client.get(url, headers=self._headers(), params=params)
-        return self._handle(resp)
-
-    async def _post(self, path: str, payload: dict) -> dict:
-        url = f"{self._base_url}{path}"
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await client.post(url, headers=self._headers(), json=payload)
-        return self._handle(resp)  # type: ignore[return-value]
-
     def _handle(self, resp: httpx.Response) -> dict | list:
         if resp.status_code in (200, 201):
             return resp.json()

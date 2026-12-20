@@ -26,6 +26,7 @@ from velune.mcp.transports.base import (
     MCPTransportError,
     ServerConfig,
     ToolInfo,
+    extract_text,
     tool_annotations,
 )
 
@@ -177,7 +178,7 @@ class HTTPConnection(MCPConnection):
         if self._session is not None:
             try:
                 result = await self._session.call_tool(tool_name, arguments=arguments)
-                return _extract_text(result)
+                return extract_text(result)
             except Exception as exc:
                 raise MCPTransportError(f"call_tool '{tool_name}' failed: {exc}") from exc
         # httpx fallback
@@ -187,15 +188,3 @@ class HTTPConnection(MCPConnection):
             return "\n".join(parts) or str(resp)
         except Exception as exc:
             raise MCPTransportError(f"call_tool '{tool_name}' failed: {exc}") from exc
-
-
-def _extract_text(result: Any) -> str:
-    parts = []
-    for content in getattr(result, "content", []):
-        if hasattr(content, "text"):
-            parts.append(content.text)
-        elif isinstance(content, dict) and "text" in content:
-            parts.append(content["text"])
-        else:
-            parts.append(str(content))
-    return "\n".join(parts) if parts else str(result)
