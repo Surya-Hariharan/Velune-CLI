@@ -96,15 +96,6 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
         _CORE,
         "Set up Velune in a project — config, environment, and repository index.",
     ),
-    CommandSpec(
-        "onboard",
-        "command",
-        "velune.cli.commands.onboard",
-        "onboard_command",
-        _CORE,
-        "Run the first-time setup wizard, or resume an incomplete run.",
-        bootstrap="light",
-    ),
     # ── Workspace & Sessions ──────────────────────────────────────────────
     CommandSpec(
         "project",
@@ -138,7 +129,8 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
         "velune.cli.commands.setup",
         "setup_command",
         _SETUP,
-        "Configure providers and models interactively.",
+        "Run the setup wizard: providers, models and this project.",
+        bootstrap="light",
     ),
     CommandSpec(
         "models",
@@ -146,7 +138,7 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
         "velune.cli.commands.models",
         "models_cmd",
         _SETUP,
-        "Discover, pull, switch, assign, and remove AI models.",
+        "Find, download, choose, delete, and benchmark models.",
     ),
     CommandSpec(
         "provider",
@@ -181,33 +173,15 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
         "velune.cli.commands.usage",
         "usage_command",
         _ANALYTICS,
-        "Show token usage and cost.",
-        bootstrap="light",
-    ),
-    CommandSpec(
-        "quota",
-        "command",
-        "velune.cli.commands.usage",
-        "quota_command",
-        _ANALYTICS,
-        "Show provider quota status.",
-        bootstrap="light",
-    ),
-    CommandSpec(
-        "health",
-        "command",
-        "velune.cli.commands.usage",
-        "health_command",
-        _ANALYTICS,
-        "Show provider health.",
+        "Show token usage, cost and budget.",
         bootstrap="light",
     ),
     # ── Diagnostics ───────────────────────────────────────────────────────
     CommandSpec(
         "doctor",
-        "typer",
+        "command",
         "velune.cli.commands.doctor",
-        "doctor_cmd",
+        "doctor_command",
         _DIAG,
         "Check that providers, models, and paths are healthy.",
         bootstrap="light",
@@ -218,7 +192,7 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
         "velune.cli.commands.trace",
         "trace_cmd",
         _DIAG,
-        "View recent execution events (alias of `trace`).",
+        "View recent execution events.",
         bootstrap="light",
     ),
     CommandSpec(
@@ -319,6 +293,34 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
         bootstrap="light",
     ),
 )
+
+#: Removed commands and what replaced them, so old habits and scripts get an answer.
+REMOVED_COMMANDS: dict[tuple[str, ...], str] = {
+    ("health",): "velune provider status",
+    ("quota",): "velune usage --budget <usd>",
+    ("onboard",): "velune setup",
+    ("doctor", "check"): "velune doctor",
+    ("doctor", "network"): "velune provider status",
+    ("doctor", "providers"): "velune provider status",
+    ("logs", "recent"): "velune logs",
+    ("models", "refresh"): "velune models scan",
+    ("models", "health"): "velune models benchmark",
+    ("models", "scan", "--probe"): "velune models benchmark",
+    ("provider", "test", "all"): "velune provider status",
+    ("provider", "api"): "velune provider inspect <provider>",
+    ("provider", "edit"): "velune provider add <provider>",
+    ("provider", "backup"): "velune backup --include providers --with-secrets",
+    ("provider", "restore"): "velune restore <archive> --include providers",
+}
+
+
+def removed_command(words: Sequence[str]) -> tuple[str, str] | None:
+    """``(old command, replacement)`` if *words*, starting at the command, name a removed one."""
+    for old, new in REMOVED_COMMANDS.items():
+        if tuple(words[: len(old)]) == old:
+            return "velune " + " ".join(old), new
+    return None
+
 
 _SPECS_BY_NAME: dict[str, CommandSpec] = {spec.name: spec for spec in COMMAND_SPECS}
 

@@ -1240,9 +1240,11 @@ class VeluneREPL:
     async def _resolve_active_model_and_provider(
         self,
     ) -> tuple[ModelDescriptor | None, ModelProvider | None]:
+        from velune.providers.registry import provider_for
+
         if self.active_model:
             provider_registry = self.container.get("runtime.provider_registry")
-            provider = provider_registry.get(self.active_model.provider_id)
+            provider = provider_for(provider_registry, self.active_model)
             return self.active_model, provider
 
         model_registry = self.container.get("runtime.model_registry")
@@ -1254,7 +1256,7 @@ class VeluneREPL:
         for model in models:
             if not _model_usable(model, provider_registry):
                 continue
-            provider = provider_registry.get(model.provider_id)
+            provider = provider_for(provider_registry, model)
             if provider:
                 self.active_model = model
                 return model, provider
@@ -1308,6 +1310,8 @@ class VeluneREPL:
         machine: cloud models are skipped, so a failure never sends it to a
         cloud provider without the user choosing that model themselves.
         """
+        from velune.providers.registry import provider_for
+
         try:
             model_registry = self.container.get("runtime.model_registry")
             provider_registry = self.container.get("runtime.provider_registry")
@@ -1320,7 +1324,7 @@ class VeluneREPL:
                 continue
             if not _model_usable(candidate_model, provider_registry):
                 continue
-            candidate_provider = provider_registry.get(candidate_model.provider_id)
+            candidate_provider = provider_for(provider_registry, candidate_model)
             if candidate_provider is not None:
                 return candidate_model, candidate_provider
         return None

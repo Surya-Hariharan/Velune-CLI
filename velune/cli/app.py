@@ -322,7 +322,7 @@ def create_app(register: str | None = "__all__") -> typer.Typer:
                     runtime.console.print(
                         Text.from_markup(
                             f"\n  [{design.WARN}]{design.ICON_WARNING}  Setup incomplete.[/{design.WARN}]"
-                            f"  [{design.MUTED}]Run [bold]velune onboard[/bold]"
+                            f"  [{design.MUTED}]Run [bold]velune setup[/bold]"
                             f" to finish selecting your default model.[/{design.MUTED}]\n"
                         )
                     )

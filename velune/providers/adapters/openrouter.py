@@ -33,7 +33,7 @@ class OpenRouterProvider(OpenAIProvider):
         """Override to inject the OpenRouter-required headers."""
         if not self._api_key:
             raise ProviderAuthenticationError(
-                "OpenRouter API key not found — set OPENROUTER_API_KEY or run: velune config set-key openrouter"
+                "OpenRouter API key not found — set OPENROUTER_API_KEY or run: velune provider add openrouter"
             )
         if not self.client:
             headers = {

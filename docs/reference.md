@@ -220,7 +220,7 @@ Module boundaries and the bootstrap sequence are in the [development guide](deve
   [SECURITY.md](https://github.com/Surya-Hariharan/Velune-CLI/blob/main/SECURITY.md#credential-protection).
 
 Add a provider with `velune setup`, `velune provider add <id>` or `/connect <id>`; check it with
-`velune provider test <id>` or `velune doctor providers`.
+`velune provider test <id>`, or check all of them with `velune provider status`.
 
 <details>
 <summary>Supported providers</summary>
@@ -229,7 +229,7 @@ Add a provider with `velune setup`, `velune provider add <id>` or `/connect <id>
 | :--- | :--- | :--- | :--- |
 | Ollama | Local | Any pulled model | `/connect ollama` |
 | LM Studio | Local | Server must be running | `/connect lmstudio` |
-| OpenAI-compatible | Local server | vLLM, LocalAI, text-generation-webui, and similar | `/connect openai-compat` |
+| OpenAI-compatible | Local server | vLLM, LocalAI, text-generation-webui, and similar, also in Docker; other addresses go in `VELUNE_EXTRA_ENDPOINTS` | `/connect openai-compat` |
 | llama.cpp | Local, in-process | Needs `llama-cpp-python` installed manually | `/connect llamacpp` |
 | Velune engine | Local | Runs mixture-of-experts models larger than the GPU by streaming them from RAM and SSD. Windows x64; needs a [local build](../engine/README.md) | `/connect velune-engine` |
 | Groq | Cloud | Free tier available | `/connect groq` |
@@ -398,11 +398,11 @@ unread proactive alerts (`alerts:N`) and MCP connection counts.
 
 | Group | Commands |
 | :--- | :--- |
-| Core | `velune` (REPL), `chat` (the same REPL; `--session <id>` resumes), `run "<task>"`, `ask "<question>"`, `init`, `onboard` |
+| Core | `velune` (REPL), `chat` (the same REPL; `--session <id>` resumes), `run "<task>"`, `ask "<question>"`, `init` |
 | Workspace and sessions | `project init\|status\|graph\|tree\|list\|open\|resume\|explain\|forget` (alias `workspace`), `session list\|resume\|show\|delete\|import\|rename\|search\|archive\|unarchive\|export` |
-| Setup and models | `setup`, `models scan\|list\|refresh\|pull\|delete\|use\|benchmark\|health\|show`, `provider list\|add\|remove\|test\|models\|status\|api\|edit\|inspect\|default\|backup\|restore\|repair`, `config show\|get\|set`, `trust add\|list\|forget` |
-| Analytics and monitoring | `usage`, `quota`, `health` |
-| Diagnostics | `doctor [providers\|network]`, `logs [recent\|live]`, `status`, `pipeline trace "<query>"`, `mcp serve\|connect`, `memory stats\|inspect\|clear\|compact` |
+| Setup and models | `setup`, `models scan\|list\|pull\|delete\|use\|benchmark\|show`, `provider list\|add\|remove\|test\|models\|status\|inspect\|default\|repair`, `config show\|get\|set`, `trust add\|list\|forget` |
+| Analytics and monitoring | `usage [--budget <usd>]` |
+| Diagnostics | `doctor`, `logs [live]`, `status`, `pipeline trace "<query>"`, `mcp serve\|connect`, `memory stats\|inspect\|clear` |
 | Lifecycle | `update [--check]`, `repair`, `uninstall`, `purge-data` |
 | Trust and recovery | `backup`, `restore`, `recover` |
 

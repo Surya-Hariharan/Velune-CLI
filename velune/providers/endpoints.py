@@ -100,6 +100,31 @@ DEFAULT_BASE_URLS: dict[str, str] = {
 _configured_base_urls: dict[str, str] = {}
 
 
+def normalize_endpoint(url: str) -> str:
+    """*url* in a form two spellings of the same address share: case and trailing slashes.
+
+    Host names are not resolved: ``localhost``, ``127.0.0.1`` and ``::1`` can be three
+    different servers, so they stay three different addresses here.
+    """
+    url = url.strip().rstrip("/")
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return url
+    return parts._replace(scheme=parts.scheme.lower(), netloc=parts.netloc.lower()).geturl()
+
+
+def is_loopback_url(url: str) -> bool:
+    """True if *url* names this computer's loopback interface."""
+    import ipaddress
+
+    try:
+        host = (urlsplit(url).hostname or "").lower()
+        return host == "localhost" or ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 def normalize_base_url(provider_id: str, url: str) -> str:
     """Strip trailing slashes, and a trailing ``/v1`` for Anthropic.
 

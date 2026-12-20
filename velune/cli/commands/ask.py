@@ -270,16 +270,16 @@ def _render_council_failure(cli_context: CLIContext, message: str) -> None:
                 if "Provider said:" in message
                 else " Check that it is running and has the model."
             )
-            + "\n  [bold white]Check:[/bold white] [bold green]velune doctor check[/bold green]"
+            + "\n  [bold white]Check:[/bold white] [bold green]velune doctor[/bold green]"
             "  [dim]or[/dim]  [bold green]velune models list[/bold green]"
         )
     else:
         lines.append(
             "\nCommon causes: an invalid or expired API key, a model the provider no "
             "longer serves (HTTP 404), or an unreachable provider.\n"
-            "  [bold white]Check:[/bold white] [bold green]velune doctor check[/bold green]"
+            "  [bold white]Check:[/bold white] [bold green]velune doctor[/bold green]"
             "  [dim]or[/dim]  [bold green]velune provider list[/bold green]\n"
-            "  [bold white]Stale model?[/bold white] [bold green]velune models refresh[/bold green]"
+            "  [bold white]Stale model?[/bold white] [bold green]velune models scan[/bold green]"
         )
     console.print()
     console.print(

@@ -59,6 +59,19 @@ def init_command(
     """Initialize Velune in a project — scaffold config, detect environment, build the index."""
     workspace = (path or Path.cwd()).resolve()
 
+    if provider:
+        from velune.providers import catalog
+
+        meta = catalog.get(provider.strip().lower())
+        if meta is None:
+            known = ", ".join(sorted(p.id for p in catalog.list_providers_alphabetical()))
+            console.print(
+                f"[{design.DANGER}]Unknown provider '{provider}'.[/{design.DANGER}]\n"
+                f"[{design.MUTED}]Supported: {known}[/{design.MUTED}]"
+            )
+            raise typer.Exit(1)
+        provider = meta.id
+
     console.print(
         Panel(
             f"[bold {design.ACCENT}]Velune Init[/bold {design.ACCENT}]\n"

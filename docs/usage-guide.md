@@ -100,9 +100,12 @@ Run `/connect` to find or add models: pick Ollama or LM Studio to find what is a
 (including models on an external drive), or pick a cloud provider and paste its key (also
 `velune provider add <id>` from the terminal). `/connect ollama <path>` goes straight to a folder.
 Keys are stored encrypted (AES-GCM) in your user config directory. The encryption key lives
-in your OS keyring, or is derived from `VELUNE_MASTER_PASSPHRASE` on headless machines. Keys
+in your OS keyring, or is derived from `VELUNE_MASTER_PASSPHRASE` on headless machines. With
+neither, it is a random key in a private file next to the store, which is weaker protection. Keys
 are never written to `velune.toml`. Then `/model use <id>` (or the `/model` palette, or
-Alt+Up/Down) switches the active model.
+Alt+Up/Down) switches the active model. If several providers have a model with that id, Velune
+lists the full names to choose from, such as `ollama/<id>`, or `openai-compat/<id>@<address>` when
+two of your own servers have it.
 
 **When something is not reachable.** Velune tells apart "the key was rejected" from
 everything else (offline, timed out, rate-limited, provider down, key not allowed to list
@@ -357,8 +360,7 @@ installation, providers, storage, configuration and the council's skills; the te
 checks memory health. `velune doctor --fix` remediates what it safely can, and `--perf` times
 startup. More specific checks:
 
-- `velune doctor providers` checks connectivity to every configured provider.
-- `velune doctor network` pings every registered provider and shows a status table.
+- `velune provider status` checks every configured provider.
 - `velune logs` and `velune logs live` show recent or streaming execution events read back
   from the trace log. `velune logs --type permission` shows the approval decisions.
 - `velune status` shows index freshness, file and symbol counts, and workspace health, read

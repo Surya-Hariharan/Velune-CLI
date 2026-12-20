@@ -7,6 +7,15 @@ from pathlib import Path
 from typing import Any
 
 from velune.core.types.model import CapabilityLevel, ModelCapabilityProfile, ModelDescriptor
+from velune.models.identity import (
+    ModelKey,
+    Selection,
+    identity_endpoint,
+    matching,
+    model_endpoint,
+    model_key,
+    model_ref,
+)
 from velune.models.local_models import (
     Availability,
     FailureKind,
@@ -65,6 +74,30 @@ def model_usable(model: ModelDescriptor, provider_registry: Any) -> bool:
     return True if checker is None else bool(checker(model.provider_id))
 
 
+def no_adapter_reason(model: ModelDescriptor) -> str | None:
+    """Why nothing can run *model* at all, or None when its provider is one Velune can use."""
+    from velune.providers import catalog
+
+    if catalog.get(model.provider_id) is not None:
+        return None
+    return unavailable_reason(model) or (
+        f"{model.model_id} cannot be used: Velune has no provider '{model.provider_id}'."
+    )
+
+
+def select_model(registry: Any, name: str) -> Selection:
+    """Look *name* up without guessing: one model, or the several it could mean.
+
+    When only one of several is usable right now, that one is meant.
+    """
+    found = matching(registry.list_all(), name)
+    if len(found) > 1:
+        usable = [m for m in found if is_available(m)]
+        if len(usable) == 1:
+            found = usable
+    return Selection(found[0] if len(found) == 1 else None, found)
+
+
 def unavailable_reason(model: ModelDescriptor) -> str | None:
     meta = model.metadata or {}
     if meta.get("availability") != Availability.UNAVAILABLE:
@@ -114,7 +147,7 @@ class ModelCapabilityRegistry:
         except Exception:
             self._registry_cache = None
         try:
-            models = {(m.provider_id, m.model_id): m for m in self.list_all()}
+            models = {model_key(m): m for m in self.list_all()}
             self._overlay_registrations(models, ScanReport(), write=False)
             self._replace(models.values())
         except Exception as exc:
@@ -126,9 +159,13 @@ class ModelCapabilityRegistry:
 
     @staticmethod
     def _index(table: dict[str, ModelDescriptor], model: ModelDescriptor) -> None:
-        table[f"{model.provider_id}/{model.model_id}"] = model
-        if model.model_id not in table:
-            table[model.model_id] = model
+        key = model_key(model)
+        table[model_ref(model)] = model
+        # Shorter names point at the first model that has them, and follow it when it is replaced.
+        for alias in (f"{model.provider_id}/{model.model_id}", model.model_id):
+            current = table.get(alias)
+            if current is None or model_key(current) == key:
+                table[alias] = model
 
     def _replace(self, models) -> None:
         """Swap the whole catalog in one assignment (never leaves it half-built)."""
@@ -186,7 +223,7 @@ class ModelCapabilityRegistry:
         except Exception as exc:
             logger.debug("Could not reconcile local model registrations: %s", exc)
 
-        fresh = [m for m in report.models if (m.provider_id, m.model_id) in merged]
+        fresh = [m for m in report.models if model_key(m) in merged]
         for model in merged.values():
             _coerce_capabilities(model)
         if probe:
@@ -206,13 +243,13 @@ class ModelCapabilityRegistry:
 
     def _merge(
         self, previous: list[ModelDescriptor], report: ScanReport
-    ) -> dict[tuple[str, str], ModelDescriptor]:
+    ) -> dict[ModelKey, ModelDescriptor]:
         """Combine a scan with the previous catalog without losing what we couldn't check."""
         prev_by_provider: dict[str, int] = {}
         for old in previous:
             prev_by_provider[old.provider_id] = prev_by_provider.get(old.provider_id, 0) + 1
 
-        merged: dict[tuple[str, str], ModelDescriptor] = {}
+        merged: dict[ModelKey, ModelDescriptor] = {}
         for model in report.models:
             meta = model.metadata
             if (
@@ -229,10 +266,10 @@ class ModelCapabilityRegistry:
                 meta.setdefault("unavailable_kind", FailureKind.NOT_SERVED)
             else:
                 meta.setdefault("availability", Availability.AVAILABLE)
-            merged[(model.provider_id, model.model_id)] = model
+            merged[model_key(model)] = model
 
         for old in previous:
-            key = (old.provider_id, old.model_id)
+            key = model_key(old)
             if key in merged or old.metadata.get("registration_only"):
                 continue
             verdict = self._keep_verdict(old, report)
@@ -268,6 +305,10 @@ class ModelCapabilityRegistry:
             else:
                 kind = FailureKind.UNKNOWN
             return (kind, why)
+        endpoint = model_endpoint(old)
+        if pid in report.refreshed and endpoint and endpoint not in report.endpoints:
+            # Another server of the same kind answered; this one did not.
+            return (FailureKind.ENDPOINT_UNREACHABLE, f"No server is responding at {endpoint}.")
         if pid in report.refreshed:
             return _DROP  # the provider listed its models and this one is gone
         if pid in report.skipped and not old.is_local:
@@ -284,7 +325,7 @@ class ModelCapabilityRegistry:
 
     def _overlay_registrations(
         self,
-        models: dict[tuple[str, str], ModelDescriptor],
+        models: dict[ModelKey, ModelDescriptor],
         report: ScanReport,
         *,
         write: bool,
@@ -292,6 +333,9 @@ class ModelCapabilityRegistry:
         """Make every registered local model visible, with its current availability."""
         for record in self._local.load():
             key = record.key
+            if key[0] == "openai-compat" and not key[2]:
+                # Saved by a version that did not note the server: covered by any known one.
+                key = next((k for k in models if k[:2] == key[:2]), key)
             model = models.get(key)
             if model is not None:
                 model.metadata["registered"] = True
@@ -333,6 +377,9 @@ class ModelCapabilityRegistry:
                 else FailureKind.ENDPOINT_UNREACHABLE
             )
             return kind, why
+        endpoint = record.key[2]
+        if endpoint and record.provider_id in report.refreshed and endpoint not in report.endpoints:
+            return FailureKind.ENDPOINT_UNREACHABLE, f"No server is responding at {endpoint}."
         if record.provider_id in report.refreshed:
             return FailureKind.MODEL_MISSING, (
                 f"{record.provider_id} is running but does not list {record.model_id}."
@@ -344,18 +391,15 @@ class ModelCapabilityRegistry:
             if available:
                 fresh = record_from_descriptor(model, origin=record.origin)
                 self._local.update_status(
-                    record.provider_id,
-                    record.model_id,
+                    *record.key,
                     available=True,
                     metadata=fresh.metadata,
-                    endpoint=fresh.endpoint,
+                    new_endpoint=fresh.endpoint,
                     source_path=fresh.source_path,
                     source_kind=fresh.source_kind,
                 )
             else:
-                self._local.update_status(
-                    record.provider_id, record.model_id, available=False, kind=kind, reason=reason
-                )
+                self._local.update_status(*record.key, available=False, kind=kind, reason=reason)
         except (LocalModelStoreError, OSError) as exc:
             logger.debug("Could not update local model registration: %s", exc)
 
@@ -368,7 +412,7 @@ class ModelCapabilityRegistry:
         if not model.is_local:
             return False
         try:
-            existing = self._local.get(model.provider_id, model.model_id)
+            existing = self._local.get(*model_key(model))
             record = record_from_descriptor(model, origin=origin)
             if existing is not None:
                 # Keep the saved configuration (path, endpoint) when the current
@@ -384,8 +428,8 @@ class ModelCapabilityRegistry:
             logger.warning("Could not save local model registration: %s", exc)
             return False
 
-    def registration(self, provider_id: str, model_id: str):
-        return self._local.get(provider_id, model_id)
+    def registration(self, provider_id: str, model_id: str, endpoint: str | None = None):
+        return self._local.get(provider_id, model_id, endpoint)
 
     @property
     def local_models(self) -> LocalModelRegistry:
@@ -399,9 +443,9 @@ class ModelCapabilityRegistry:
         """
         if not model.is_local:
             return model
-        key = (model.provider_id, model.model_id)
+        key = model_key(model)
         if not self._throttle.allow(key, force=force):
-            return self.get(model.model_id, model.provider_id) or model
+            return self.get(model.model_id, model.provider_id, key[2]) or model
 
         record = self._local.get(*key) or record_from_descriptor(model)
         result = await check_registration(record)
@@ -428,12 +472,12 @@ class ModelCapabilityRegistry:
                     available=result.available,
                     kind=result.kind,
                     reason=result.reason,
-                    endpoint=result.endpoint,
+                    new_endpoint=result.endpoint,
                 )
             except (LocalModelStoreError, OSError) as exc:
                 logger.debug("Could not record recheck result: %s", exc)
 
-        models = {(m.provider_id, m.model_id): m for m in self.list_all()}
+        models = {model_key(m): m for m in self.list_all()}
         models[key] = updated
         self._replace(models.values())
         return updated
@@ -490,41 +534,52 @@ class ModelCapabilityRegistry:
             logger.debug("Registry cache save failed: %s", exc)
             return False
 
-    def remove(self, model_id: str, provider_id: str | None = None) -> bool:
+    def remove(
+        self, model_id: str, provider_id: str | None = None, endpoint: str | None = None
+    ) -> bool:
         """Remove a model from the catalog and any local registration for it.
+
+        Without *provider_id* or *endpoint*, every model with that id is removed.
 
         Returns True if anything was removed. This is the explicit,
         user-requested path; nothing else deletes a registration.
         """
         removed = False
+        models = self.list_all()
         targets = [
             m
-            for m in self.list_all()
-            if m.model_id == model_id and (provider_id is None or m.provider_id == provider_id)
+            for m in models
+            if m.model_id == model_id
+            and (provider_id is None or m.provider_id == provider_id)
+            and (not endpoint or model_endpoint(m) == endpoint)
         ]
         for model in targets:
             try:
-                removed |= self._local.remove(model.provider_id, model.model_id)
+                removed |= self._local.remove(*model_key(model))
             except (LocalModelStoreError, OSError) as exc:
                 logger.warning("Could not remove local model registration: %s", exc)
-        if provider_id:
-            removed |= self._models.pop(f"{provider_id}/{model_id}", None) is not None
-        # Drop the bare-id alias and any provider-qualified keys for this id.
-        for key in [
-            k
-            for k, m in list(self._models.items())
-            if m.model_id == model_id and (provider_id is None or m.provider_id == provider_id)
-        ]:
-            if self._models.pop(key, None) is not None:
-                removed = True
+        if targets:
+            gone = {model_key(m) for m in targets}
+            # Rebuilt, so the short names move on to a remaining model of the same id.
+            self._replace([m for m in models if model_key(m) not in gone])
+            removed = True
         return removed
 
-    def get(self, model_id: str, provider_id: str | None = None) -> ModelDescriptor | None:
-        """Look up a model descriptor by ID and optional provider prefix."""
+    def get(
+        self, model_id: str, provider_id: str | None = None, endpoint: str | None = None
+    ) -> ModelDescriptor | None:
+        """Look up a model descriptor by ID and optional provider and server.
+
+        Without a provider (or, for OpenAI-compatible servers, without *endpoint*) this is the
+        first of possibly several models. For a name the user typed, use :func:`select_model`.
+        """
         if provider_id:
             from velune.providers.catalog import canonical_provider_id
 
-            key = f"{canonical_provider_id(provider_id)}/{model_id}"
+            provider_id = canonical_provider_id(provider_id)
+            key = f"{provider_id}/{model_id}"
+            if server := identity_endpoint(provider_id, endpoint):
+                key = f"{key}@{server}"
             return self._models.get(key)
 
         # Try direct match
@@ -543,7 +598,7 @@ class ModelCapabilityRegistry:
         seen = set()
         unique = []
         for model in self._models.values():
-            ref = (model.provider_id, model.model_id)
+            ref = model_key(model)
             if ref not in seen:
                 seen.add(ref)
                 unique.append(model)

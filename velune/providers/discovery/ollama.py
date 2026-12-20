@@ -52,11 +52,11 @@ class OllamaDiscovery:
         self.last_error: str | None = None
 
     @classmethod
-    async def is_running(cls, base_url: str | None = None) -> bool:
+    async def is_running(cls, base_url: str | None = None, *, timeout: float = 2.0) -> bool:
         """Return True if the Ollama daemon is reachable."""
         url = (base_url or _base_url()).rstrip("/")
         try:
-            async with httpx.AsyncClient(timeout=2.0) as client:
+            async with httpx.AsyncClient(timeout=timeout) as client:
                 r = await client.head(url)
                 return r.status_code < 500
         except Exception:
@@ -74,7 +74,10 @@ class OllamaDiscovery:
         self.last_error = None
         gpu_info = self.gpu_detector.detect()
 
-        daemon_up = await self.is_running(self.base_url)
+        # A full scan starts many probes at once; on a busy computer the answer can take
+        # seconds. Giving up early would report every Ollama model as offline. A stopped
+        # server still fails fast: the connection is refused.
+        daemon_up = await self.is_running(self.base_url, timeout=15.0)
         api_models: list[ModelDescriptor] = []
         if daemon_up:
             api_models = await self._discover_api(gpu_info)

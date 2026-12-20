@@ -18,6 +18,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from velune.cli import design
+from velune.models.identity import model_endpoint, model_ref
 
 if TYPE_CHECKING:
     from velune.cli.repl import VeluneREPL
@@ -123,7 +124,7 @@ async def _connect_ollama(repl: VeluneREPL, arg: str) -> None:
             await _manage_locations(repl)
         elif choice == "recheck":
             for m in down[:8]:
-                await model_local.cmd_model_recheck(repl, f"{m.provider_id}/{m.model_id}")
+                await model_local.cmd_model_recheck(repl, model_ref(m))
         elif choice == "relocate":
             await _relocate(repl, down)
 
@@ -261,10 +262,17 @@ async def _connect_server(repl: VeluneREPL, provider_id: str) -> None:
         )
         return
     repl.console.print(f"[{design.OK}]{label}: {len(found)} model(s) found.[/{design.OK}]")
+    # The value is the full name: two servers can offer the same model id.
+    servers = {model_endpoint(m) for m in found}
     picked = await single_select(
         f"{label} models",
         [
-            Option(m.model_id, m.model_id, "ready" if is_available(m) else "unavailable")
+            Option(
+                model_ref(m),
+                m.model_id,
+                ("ready" if is_available(m) else "unavailable")
+                + (f" · {model_endpoint(m)}" if len(servers) > 1 else ""),
+            )
             for m in found
         ],
         filterable=True,
@@ -273,7 +281,7 @@ async def _connect_server(repl: VeluneREPL, provider_id: str) -> None:
     )
     if picked in (BACK, CANCEL):
         return
-    model = next((m for m in found if m.model_id == picked), None)
+    model = next((m for m in found if model_ref(m) == picked), None)
     if model is not None and is_available(model):
         await activate_model(repl, model)
 

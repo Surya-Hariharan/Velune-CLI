@@ -266,6 +266,13 @@ def main() -> None:
             _fatal_environment_error(exc)
         raise SystemExit(0)
 
+    if subcommand is not None:
+        from velune.cli.registry import removed_command
+
+        if (removed := removed_command(argv[argv.index(subcommand) :])) is not None:
+            print(f"`{removed[0]}` was removed. Use: {removed[1]}", file=sys.stderr)
+            raise SystemExit(2)
+
     try:
         from velune.cli.app import create_app
 

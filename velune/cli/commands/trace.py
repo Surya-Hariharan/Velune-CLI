@@ -10,8 +10,7 @@ ids — rather than trusting a black box.
 It shows only events that were genuinely emitted. It never fabricates reasoning,
 chain-of-thought, or hidden prompts; an empty log honestly reports "no events".
 
-    velune logs             # recent events (default)
-    velune logs recent      # same, with --limit / --type / --run filters
+    velune logs             # recent events; filter with --limit / --type / --run
     velune logs live        # follow new events as they are written
 """
 
@@ -131,19 +130,6 @@ def trace_main(
     """Show recent execution events (default action)."""
     if ctx.invoked_subcommand is not None:
         return
-    _show_recent(ctx, limit=limit, type_filter=type_filter, run=run)
-
-
-@trace_cmd.command("recent")
-def trace_recent(
-    ctx: typer.Context,
-    limit: int = typer.Option(50, "--limit", "-n", help="Max events to show"),
-    type_filter: str = typer.Option(
-        "", "--type", "-t", help="Filter by event-type substring (case-insensitive)"
-    ),
-    run: str = typer.Option("", "--run", "-r", help="Filter by run/correlation id"),
-) -> None:
-    """Show recent execution events from the persisted trace log."""
     _show_recent(ctx, limit=limit, type_filter=type_filter, run=run)
 
 

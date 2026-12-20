@@ -48,7 +48,9 @@ def pick_model(container: Any, preferred: Any = None) -> tuple[Any, Any]:
     *preferred* is anything with ``provider_id`` and ``model_id`` (the saved
     default model). Returns ``(None, None)`` when nothing can be used.
     """
+    from velune.models.identity import same_model
     from velune.models.registry import model_usable
+    from velune.providers.registry import provider_for
 
     models = _optional(container, "runtime.model_registry")
     providers = _optional(container, "runtime.provider_registry")
@@ -56,15 +58,11 @@ def pick_model(container: Any, preferred: Any = None) -> tuple[Any, Any]:
         return None, None
     candidates = list(models.list_all())
     if preferred is not None:
-        candidates.sort(
-            key=lambda m: (
-                not (m.model_id == preferred.model_id and m.provider_id == preferred.provider_id)
-            )
-        )
+        candidates.sort(key=lambda m: not same_model(m, preferred))
     for model in candidates:
         if not model_usable(model, providers):
             continue
-        provider = providers.get(model.provider_id)
+        provider = provider_for(providers, model)
         if provider is not None:
             return model, provider
     return None, None
@@ -100,19 +98,23 @@ def find_model(container: Any, ref: str) -> tuple[Any, Any, str]:
     *model* is None when the reference names no known model. *problem* says why
     the reference cannot be used right now ("" when it can).
     """
-    from velune.models.registry import model_usable
+    from velune.models.registry import model_usable, select_model
+    from velune.providers.registry import provider_for
 
     provider_id, _, model_id = ref.partition("/")
     models = _optional(container, "runtime.model_registry")
     providers = _optional(container, "runtime.provider_registry")
     model = None
     if models is not None and provider_id and model_id:
-        model = models.get(model_id, provider_id)
+        found = select_model(models, ref)
+        if found.ambiguous:
+            return None, None, "is on several servers; use one of: " + ", ".join(found.refs)
+        model = found.model
     if model is None:
         return None, None, "is not a known model (write it as provider/model; see /models)"
     try:
         usable = providers is not None and model_usable(model, providers)
-        provider = providers.get(model.provider_id) if usable else None
+        provider = provider_for(providers, model) if usable else None
     except Exception as exc:
         _log.debug("Provider for %s unavailable: %s", ref, exc)
         provider = None

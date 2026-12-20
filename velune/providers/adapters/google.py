@@ -249,7 +249,7 @@ class GoogleProvider(ModelProvider):
     async def initialize(self) -> None:
         if not self._api_key:
             raise ProviderAuthenticationError(
-                "Google API key not found — set GOOGLE_API_KEY or run: velune config set-key google"
+                "Google API key not found — set GOOGLE_API_KEY or run: velune provider add google"
             )
         if not self.client:
             # Authenticate via header, not a ?key= query param. httpx includes the

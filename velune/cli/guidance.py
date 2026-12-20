@@ -26,10 +26,10 @@ _GUIDANCE: dict[str, list[Step]] = {
     "provider_added": [
         ("Discover available models", "velune models scan", "probe each provider"),
         ("Set your default model", "velune models use {model}", None),
-        ("See everything at a glance", "velune status", "workspace + provider health"),
+        ("Check your providers", "velune provider status", None),
     ],
     "provider_added_unvalidated": [
-        ("Verify connectivity later", "velune doctor providers", "re-check health"),
+        ("Verify connectivity later", "velune provider status", "re-check health"),
         ("Discover models once reachable", "velune models scan", None),
     ],
     # ── Models ───────────────────────────────────────────────────────────────
@@ -42,7 +42,7 @@ _GUIDANCE: dict[str, list[Step]] = {
     # check, so "models use <x>" would only lead to a failed request.
     "models_scanned_none_healthy": [
         ("Start your local model server", "ollama serve", "if using Ollama"),
-        ("Check why providers are unreachable", "velune doctor check", None),
+        ("Check why providers are unreachable", "velune provider status", None),
         ("Re-scan once a provider is up", "velune models scan", None),
     ],
     "models_listed_multi": [
@@ -61,7 +61,7 @@ _GUIDANCE: dict[str, list[Step]] = {
     ],
     "run_rolled_back": [
         ("Inspect why it blocked", "velune logs --run {run_id}", None),
-        ("Diagnose the environment", "velune doctor check", None),
+        ("Diagnose the environment", "velune doctor", None),
         ("Retry interactively", "velune chat", "step through the fix"),
     ],
 }

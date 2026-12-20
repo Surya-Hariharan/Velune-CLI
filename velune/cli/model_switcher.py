@@ -85,12 +85,9 @@ class ModelSwitcher:
 
     @staticmethod
     def _same(a: Any, b: Any) -> bool:
-        return (
-            a is not None
-            and b is not None
-            and a.model_id == b.model_id
-            and a.provider_id == b.provider_id
-        )
+        from velune.models.identity import same_model
+
+        return same_model(a, b)
 
     # -- interaction ------------------------------------------------------
 

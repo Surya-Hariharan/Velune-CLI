@@ -45,12 +45,12 @@ def _no_models_issue() -> str:
         return (
             "Providers are configured but no models have been discovered yet.\n"
             "  [bold white]Fix:[/bold white] Discover models across your providers:\n"
-            "       [bold green]velune models scan --probe[/bold green]"
+            "       [bold green]velune models scan[/bold green]"
         )
     return (
         "No AI provider is configured yet.\n"
         "  [bold white]Fix:[/bold white] Run the 2-minute guided setup to connect a provider:\n"
-        "       [bold green]velune setup[/bold green]   [dim](or [bold]velune onboard[/bold])[/dim]"
+        "       [bold green]velune setup[/bold green]"
     )
 
 
@@ -187,7 +187,7 @@ async def run_preflight_check(
                 body_elements.append(f"\n[bold red]{i}.[/bold red] {issue}\n")
 
             body_elements.append(
-                "\n[dim]Run [bold]velune doctor check[/bold] any time for a full diagnosis.[/dim]"
+                "\n[dim]Run [bold]velune doctor[/bold] any time for a full diagnosis.[/dim]"
             )
 
             panel_content = Text.from_markup("".join(body_elements))

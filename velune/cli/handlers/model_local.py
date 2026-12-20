@@ -64,11 +64,9 @@ def _registry(repl: VeluneREPL):
 
 
 def _find_model(registry, model_id: str):
-    model = registry.get(model_id)
-    if model is None and "/" in model_id:
-        provider, _, bare = model_id.partition("/")
-        model = registry.get(bare, provider)
-    return model
+    from velune.models.identity import matching
+
+    return next(iter(matching(registry.list_all(), model_id)), None)
 
 
 # ---------------------------------------------------------------------------
@@ -104,10 +102,9 @@ async def cmd_model_recheck(repl: VeluneREPL, args: str) -> None:
         fail=lambda m: f"{m.model_id} is still unavailable",
         is_ok=is_available,
     )
-    if repl.active_model is not None and (
-        repl.active_model.provider_id,
-        repl.active_model.model_id,
-    ) == (updated.provider_id, updated.model_id):
+    from velune.models.identity import same_model
+
+    if same_model(repl.active_model, updated):
         repl.active_model = updated
     if is_available(updated):
         repl.console.print(

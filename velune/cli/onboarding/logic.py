@@ -83,7 +83,7 @@ def has_shown_alt_screen_notice() -> bool:
     Tracked separately from ``onboarding_state()`` (which flips to "returning"
     once providers/model are configured) because the alt-screen takeover is a
     REPL-launch behavior, not an onboarding step — a user who runs
-    ``velune onboard`` and exits without ever launching the fullscreen REPL
+    ``velune setup`` and exits without ever launching the fullscreen REPL
     should still see the note the first time they actually do.
     """
     return bool(_read_progress_file().get("alt_screen_notice_shown"))
@@ -101,7 +101,8 @@ def onboarding_state() -> Literal["returning", "partial", "fresh"]:
     Returns
     -------
     "returning"
-        Both providers and a default model are configured — skip onboarding.
+        A default model and its provider are configured — skip onboarding. A model on
+        this computer needs no key, so it counts even while its server is stopped.
     "partial"
         Providers exist but no model is selected — run abbreviated onboarding
         starting at model discovery.
@@ -112,11 +113,15 @@ def onboarding_state() -> Literal["returning", "partial", "fresh"]:
         return "returning"
 
     from velune.cli.model_prefs import load_active_model
+    from velune.providers import catalog
     from velune.providers.keystore import list_configured_providers
 
-    configured = list_configured_providers()
     model = load_active_model()
+    meta = catalog.get(model.provider_id) if model else None
+    if meta is not None and not meta.requires_key:
+        return "returning"
 
+    configured = list_configured_providers()
     if configured and model:
         return "returning"
     if configured:

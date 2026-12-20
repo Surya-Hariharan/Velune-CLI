@@ -57,7 +57,12 @@ async def cmd_retry(repl: VeluneREPL, args: str) -> None:
         if provider_registry is None:
             return
 
-        model_override = model_registry.get(model_name)
+        from velune.cli.handlers.model import _lookup
+        from velune.providers.registry import provider_for
+
+        model_override, several = _lookup(repl, model_registry, model_name)
+        if several:
+            return
         if model_override is None:
             from velune.cli.rendering.error_panel import render_error
             from velune.core.errors.catalog import ModelNotFoundError
@@ -65,7 +70,7 @@ async def cmd_retry(repl: VeluneREPL, args: str) -> None:
             repl.console.print(render_error(ModelNotFoundError(f"'{model_name}'")))
             return
 
-        provider_override = provider_registry.get(model_override.provider_id)
+        provider_override = provider_for(provider_registry, model_override)
         if provider_override is None:
             repl.console.print(f"[red]No active provider for '{model_override.provider_id}'.[/red]")
             return

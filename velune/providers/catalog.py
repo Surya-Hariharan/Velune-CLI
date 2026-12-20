@@ -245,6 +245,12 @@ RECOMMENDED_FREE_START: tuple[str, ...] = ("ollama", "groq", "google")
 _LEGACY_PROVIDER_IDS: dict[str, str] = {
     "nvidia_nim": "nvidia",
     "nvidia_nim_local": "openai-compat",
+    # Guessed kinds of OpenAI-compatible server. The kind is a tag now; none of them ever had
+    # an adapter, so a model saved under one could not be used.
+    "vllm": "openai-compat",
+    "tgi": "openai-compat",
+    "localai": "openai-compat",
+    "docker": "openai-compat",
 }
 
 

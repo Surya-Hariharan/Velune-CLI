@@ -30,6 +30,11 @@ _log = logging.getLogger("velune.providers.engine_manager")
 
 #: Folder of an engine build, for development or a drive with more room.
 ENGINE_DIR_ENV = "VELUNE_ENGINE_DIR"
+HOW_TO_GET = (
+    "The Velune engine is optional and has no download yet. To build it, follow "
+    "https://github.com/Surya-Hariharan/Velune-CLI/tree/main/engine, then set "
+    f"{ENGINE_DIR_ENV} to its folder."
+)
 _TOKEN_ENV = "VELUNE_ENGINE_TOKEN"  # noqa: S105 - the variable's name, not a secret
 _READY_PREFIX = "VELUNE_ENGINE_READY "
 #: The first start reads the hardware and scans for models.

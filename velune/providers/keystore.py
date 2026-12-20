@@ -881,6 +881,10 @@ def is_ollama_live(timeout: float = 0.05) -> bool:
     if cached is not None and cached[2] == address and (now - cached[1]) < _OLLAMA_LIVE_TTL:
         return cached[0]
 
+    if cached is not None and cached[0] and cached[2] == address:
+        # It was up a moment ago: a slow answer on a busy computer is not a stopped server.
+        timeout = max(timeout, 0.5)
+
     import socket
 
     try:
@@ -1029,19 +1033,6 @@ def export_provider_secrets() -> dict[str, Any]:
                 }
 
     return snap
-
-
-def export_providers_json(include_keys: bool = True) -> dict[str, Any]:
-    """Produce a serialisable snapshot of all configured providers.
-
-    Kept for backward compatibility with existing callers (e.g. ``velune
-    provider backup``). New code should call :func:`export_provider_metadata`
-    or :func:`export_provider_secrets` directly instead of branching on a
-    boolean here — that keeps the secret-reading and secret-free code paths
-    statically distinguishable, which is what lets static analysis prove a
-    given call site can never observe real key material.
-    """
-    return export_provider_secrets() if include_keys else export_provider_metadata()
 
 
 def import_providers_json(

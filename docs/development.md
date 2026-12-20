@@ -197,7 +197,7 @@ It is not a CI gate, because shared runners are too variable. Speed-ups there mu
 `tests/test_indexing_equivalence.py` and `tests/test_firewall_equivalence.py` compare them with the plain versions.
 
 **`velune doctor` contract.**
-- A bare `velune doctor` runs the diagnostics; `doctor check` is the same thing.
+- `velune doctor` is one command without subcommands.
 - It shows an environment summary (version, interpreter, OS/arch, install, config and data locations).
 - It ends with a *core* verdict. Checks in `CORE_CHECKS` (`velune/cli/commands/doctor.py`) decide the
   exit code: Python version, launcher, Scripts on PATH, pip, core dependencies, data dirs, SQLite.
@@ -481,7 +481,7 @@ through the host shell when invoked and are not currently gated by directory tru
 - **"Where does X get constructed?"** — look for the `_create_X` factory in the package's `subsystems.py`,
   not for `class X`. Council agents are not services: `swarm/run.py` creates them per run.
 - **"The model list is wrong / a model 404s"** — OpenAI, Anthropic, Gemini and Groq reconcile their curated
-  model lists with the provider's live `/models`; others still use static lists. Run `velune models refresh`.
+  model lists with the provider's live `/models`; others still use static lists. Run `velune models scan`.
 - **Windows** — Windows is a first-class platform (see the CI matrix). Sandbox PATH resolution
   (`execution/command_spec.py`), the OS keyring and DPAPI-protected files have Windows-specific paths; don't
   assume a macOS/Linux-only test run generalises.

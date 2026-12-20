@@ -34,6 +34,7 @@ from prompt_toolkit.widgets import Frame
 
 from velune.cli import design
 from velune.cli.palette_overlay import overlay
+from velune.models.identity import model_endpoint, short_ref
 
 if TYPE_CHECKING:
     from prompt_toolkit.shortcuts import PromptSession
@@ -385,7 +386,8 @@ class ModelPalette:
             ("class:model-palette.title", f"  {model.model_id}\n"),
             (
                 "class:model-palette.muted",
-                f"  {_provider_display_name(model.provider_id)} · {tag}\n\n",
+                f"  {_provider_display_name(model.provider_id)} · "
+                f"{model_endpoint(model) or tag}\n\n",
             ),
             ("class:model-palette.label", "  CONTEXT\n"),
             ("class:model-palette.code", f"  {context_length:,} tokens\n\n"),
@@ -465,7 +467,9 @@ class ModelPalette:
             # Route through the ordinary command path so persistence, recents,
             # and the default-provider write all happen exactly as they do for
             # a hand-typed switch.
-            event.current_buffer.text = f"/model use {model.model_id}"
+            event.current_buffer.text = (
+                f"/model use {short_ref(model, self.model._models_source())}"
+            )
             event.current_buffer.cursor_position = len(event.current_buffer.text)
             self._dismissed_text = None
             event.current_buffer.validate_and_handle()

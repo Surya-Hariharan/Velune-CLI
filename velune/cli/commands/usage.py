@@ -1,10 +1,4 @@
-"""Usage analytics, quota monitoring, and provider health commands.
-
-Commands:
-  velune usage   — rich usage summary with terminal graphs
-  velune quota   — quota and budget tracking
-  velune health  — real-time provider health status
-"""
+"""``velune usage``: tokens, cost and budget per provider and model."""
 
 from __future__ import annotations
 
@@ -17,40 +11,21 @@ from velune.cli import design
 
 console = Console()
 
-usage_cmd = typer.Typer(
-    name="usage",
-    help="Show token usage, costs, and analytics across providers and models.",
-    no_args_is_help=False,
-    invoke_without_command=True,
-)
-
-quota_cmd = typer.Typer(
-    name="quota",
-    help="Monitor provider quota utilization and spending budgets.",
-    no_args_is_help=False,
-    invoke_without_command=True,
-)
-
-health_cmd = typer.Typer(
-    name="health",
-    help="Check real-time provider health and uptime status.",
-    no_args_is_help=False,
-    invoke_without_command=True,
-)
-
 
 # ---------------------------------------------------------------------------
 # velune usage
 # ---------------------------------------------------------------------------
 
 
-@usage_cmd.callback(invoke_without_command=True)
-def usage_summary(
+def usage_command(
     days: int = typer.Option(30, "--days", "-d", help="Number of days to include"),
     provider: str = typer.Option("", "--provider", "-p", help="Filter by provider"),
+    budget: float = typer.Option(
+        0.0, "--budget", "-b", help="Your budget in USD for this period; shows how much is used"
+    ),
     json_output: bool = typer.Option(False, "--json", help="Output raw JSON"),
 ) -> None:
-    """Display token usage and cost analytics."""
+    """Show token usage and cost, optionally against a budget."""
     from velune.telemetry.usage_tracker import get_tracker
 
     tracker = get_tracker()
@@ -135,6 +110,10 @@ def usage_summary(
         console.print()
         _render_cost_distribution(provider_data)
 
+    if budget > 0:
+        console.print()
+        _render_budget(total_cost, budget)
+
     # Footer totals
     console.print()
     total_tokens = sum(p.total_tokens for p in provider_data)
@@ -146,6 +125,18 @@ def usage_summary(
         f"${total_cost:.4f} · "
         f"{total_failures} failures[/{design.MUTED}]"
     )
+
+
+def _render_budget(total_cost: float, budget: float) -> None:
+    used = min(total_cost / budget, 1.0)
+    color = design.OK if used < 0.7 else (design.WARN if used < 0.9 else "red")
+    filled = int(used * 30)
+    console.print(f"[bold {design.ACCENT}]Budget: ${budget:.2f}[/bold {design.ACCENT}]")
+    console.print(
+        f"  Used: [bold]${total_cost:.4f}[/bold]  "
+        f"Remaining: [bold]${max(0.0, budget - total_cost):.4f}[/bold]"
+    )
+    console.print(f"  [{color}]{'█' * filled}{'░' * (30 - filled)}[/{color}] {used:.1%}")
 
 
 def _render_provider_table(provider_data: list) -> None:
@@ -276,219 +267,3 @@ def _fmt_tokens(n: int) -> str:
     if n >= 1_000:
         return f"{n / 1_000:.1f}K"
     return str(n)
-
-
-# ---------------------------------------------------------------------------
-# velune quota
-# ---------------------------------------------------------------------------
-
-
-@quota_cmd.callback(invoke_without_command=True)
-def quota_overview(
-    days: int = typer.Option(30, "--days", "-d", help="Days to include in current period"),
-    budget: float = typer.Option(
-        0.0, "--budget", "-b", help="Monthly budget limit in USD (0 = no limit)"
-    ),
-) -> None:
-    """Display quota and budget utilization per provider."""
-    from velune.telemetry.usage_tracker import get_tracker
-
-    tracker = get_tracker()
-    provider_data = tracker.get_provider_usage(days=days)
-    total_cost = sum(p.cost_usd for p in provider_data)
-
-    console.print()
-    console.print(
-        f"[bold {design.ACCENT}]Quota & Budget[/bold {design.ACCENT}]  "
-        f"[{design.MUTED}]last {days} days[/{design.MUTED}]"
-    )
-    console.print()
-
-    if not provider_data:
-        console.print(
-            f"[{design.MUTED}]No usage data. Start using Velune to see quota tracking.[/{design.MUTED}]"
-        )
-        return
-
-    # Global budget meter
-    if budget > 0:
-        used_pct = min(total_cost / budget, 1.0)
-        bar_len = int(used_pct * 30)
-        remaining = max(0.0, budget - total_cost)
-        bar_color = design.OK if used_pct < 0.7 else (design.WARN if used_pct < 0.9 else "red")
-        bar = "█" * bar_len + "░" * (30 - bar_len)
-        console.print(f"[bold {design.ACCENT}]Monthly Budget: ${budget:.2f}[/bold {design.ACCENT}]")
-        console.print(
-            f"  Used:      [bold]${total_cost:.4f}[/bold]  "
-            f"Remaining: [bold {design.OK}]${remaining:.4f}[/bold {design.OK}]"
-        )
-        console.print(f"  [{bar_color}]{bar}[/{bar_color}] {used_pct * 100:.1f}%")
-        console.print()
-
-    # Per-provider quota table
-    table = Table(
-        box=None,
-        pad_edge=False,
-        padding=design.PADDING_DEFAULT,
-    )
-    for col in ("Provider", "Requests", "Tokens", "Cost (USD)", "Failures", "Utilization"):
-        table.add_column(col, style=design.MUTED)
-
-    max_tokens = max((p.total_tokens for p in provider_data), default=1) or 1
-
-    for p in provider_data:
-        pct = p.total_tokens / max_tokens
-        bar_len = max(0, int(pct * 15))
-        bar = "█" * bar_len + "░" * (15 - bar_len)
-        color = design.OK if pct < 0.7 else (design.WARN if pct < 0.9 else "red")
-        cost_str = f"${p.cost_usd:.4f}" if p.cost_usd else "$0.0000"
-        table.add_row(
-            p.provider_id,
-            str(p.requests),
-            _fmt_tokens(p.total_tokens),
-            cost_str,
-            str(p.failures) if p.failures else "—",
-            f"[{color}]{bar}[/{color}] {pct * 100:.0f}%",
-        )
-
-    console.print(table)
-
-    # Rate limit note
-    console.print(
-        f"\n[{design.MUTED}]Rate limit data shown when available from provider APIs.\n"
-        f"Use `velune provider test` to check current API status.[/{design.MUTED}]"
-    )
-
-
-# ---------------------------------------------------------------------------
-# velune health
-# ---------------------------------------------------------------------------
-
-
-@health_cmd.callback(invoke_without_command=True)
-def health_overview(
-    verbose: bool = typer.Option(False, "--verbose", "-v", help="Show full diagnostic"),
-) -> None:
-    """Check real-time health of all configured providers."""
-    from velune.providers import catalog
-    from velune.providers.keystore import get_key, has_key
-    from velune.providers.validation import validate_provider_sync
-
-    console.print()
-    console.print(f"[bold {design.ACCENT}]Provider Health[/bold {design.ACCENT}]")
-    console.print()
-
-    # Sourced from velune.providers.catalog — the single provider-metadata
-    # source (this used to import a hand-maintained `_PROVIDER_META` dict from
-    # cli.commands.providers, which was removed in the catalog consolidation
-    # and left this command crashing with an ImportError on every run).
-    to_check = []
-    for meta in catalog.list_providers_alphabetical():
-        pid = meta.id
-        if not meta.requires_key:
-            to_check.append((pid, meta, ""))
-        elif has_key(pid):
-            to_check.append((pid, meta, get_key(pid) or ""))
-
-    if not to_check:
-        console.print(
-            f"[{design.WARN}]No providers configured. Run `velune setup` first.[/{design.WARN}]"
-        )
-        return
-
-    table = Table(border_style=design.FAINT, padding=(0, 1))
-    table.add_column("Provider", style=design.INFO, min_width=14)
-    table.add_column("Status", min_width=20)
-    table.add_column("Models", style=design.MUTED, justify="right", width=8)
-    if verbose:
-        table.add_column("Detail", style=design.MUTED)
-
-    healthy = 0
-    degraded = 0
-    unavailable = 0
-    unchecked = 0
-
-    for pid, _meta, key in to_check:
-        with console.status(f"  [{design.MUTED}]Checking {pid}...[/{design.MUTED}]"):
-            result = validate_provider_sync(pid, key)
-
-        if result.ok:
-            healthy += 1
-            status_str = f"[{design.OK}]Healthy[/{design.OK}]"
-            model_count = str(len(result.models)) if result.models else "—"
-            detail = "OK"
-        else:
-            from velune.providers.validation import ValidationStatus
-
-            if result.status == ValidationStatus.RATE_LIMITED:
-                degraded += 1
-                status_str = f"[{design.WARN}]Rate Limited[/{design.WARN}]"
-                detail = "Rate limit exceeded"
-            elif result.status == ValidationStatus.NETWORK_ERROR:
-                degraded += 1
-                status_str = f"[{design.WARN}]Network Error[/{design.WARN}]"
-                detail = "Cannot reach provider"
-            elif result.status == ValidationStatus.NOT_SUPPORTED:
-                # "We can't check this", not "this is broken" — don't count it
-                # toward unavailable or it reads as a failure the user must fix.
-                unchecked += 1
-                status_str = f"[{design.MUTED}]Not Checkable[/{design.MUTED}]"
-                detail = "No credential check for this provider"
-            else:
-                unavailable += 1
-                status_str = f"[red]{result.status.value.replace('_', ' ').title()}[/red]"
-                detail = result.message[:50]
-            model_count = "—"
-
-        row = [pid, status_str, model_count]
-        if verbose:
-            row.append(detail)
-        table.add_row(*row)
-
-    console.print(table)
-
-    # Summary footer
-    total = healthy + degraded + unavailable + unchecked
-    summary = (
-        f"  [{design.OK}]{healthy} healthy[/{design.OK}]  "
-        f"[{design.WARN}]{degraded} degraded[/{design.WARN}]  "
-        f"[red]{unavailable} unavailable[/red]  "
-    )
-    if unchecked:
-        summary += f"[{design.MUTED}]{unchecked} not checkable[/{design.MUTED}]  "
-    console.print()
-    console.print(f"{summary}[{design.MUTED}]({total} total)[/{design.MUTED}]")
-
-    if unavailable > 0:
-        console.print(
-            f"\n[{design.MUTED}]Run `velune provider test <name>` for detailed diagnostics.[/{design.MUTED}]"
-        )
-
-
-# ---------------------------------------------------------------------------
-# Standalone command entry points (for velune usage / velune quota / velune health)
-# ---------------------------------------------------------------------------
-
-
-def usage_command(
-    days: int = typer.Option(30, "--days", "-d"),
-    provider: str = typer.Option("", "--provider", "-p"),
-    json_output: bool = typer.Option(False, "--json"),
-) -> None:
-    """Show provider usage analytics (alias for `velune usage`)."""
-    usage_summary(days=days, provider=provider, json_output=json_output)
-
-
-def quota_command(
-    days: int = typer.Option(30, "--days", "-d"),
-    budget: float = typer.Option(0.0, "--budget", "-b"),
-) -> None:
-    """Show quota and budget utilization (alias for `velune quota`)."""
-    quota_overview(days=days, budget=budget)
-
-
-def health_command(
-    verbose: bool = typer.Option(False, "--verbose", "-v"),
-) -> None:
-    """Check provider health (alias for `velune health`)."""
-    health_overview(verbose=verbose)

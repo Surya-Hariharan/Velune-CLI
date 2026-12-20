@@ -16,7 +16,6 @@ _LAZY: dict[str, str] = {
     "OllamaDiscovery": "ollama",
     "LMStudioDiscovery": "lmstudio",
     "GGUFDiscovery": "gguf",
-    "DockerDiscovery": "docker",
     "NVIDIANIMDiscovery": "nvidia_nim",
     "OpenAICompatDiscovery": "openai_compat",
     "HuggingFaceDiscovery": "huggingface",
@@ -34,7 +33,6 @@ import typing
 
 if typing.TYPE_CHECKING:
     from velune.providers.discovery.anthropic import AnthropicDiscovery as AnthropicDiscovery
-    from velune.providers.discovery.docker import DockerDiscovery as DockerDiscovery
     from velune.providers.discovery.gguf import GGUFDiscovery as GGUFDiscovery
     from velune.providers.discovery.google import GoogleDiscovery as GoogleDiscovery
     from velune.providers.discovery.gpu import GPUDetector as GPUDetector
@@ -57,7 +55,6 @@ __all__ = [
     "OllamaDiscovery",
     "LMStudioDiscovery",
     "GGUFDiscovery",
-    "DockerDiscovery",
     "NVIDIANIMDiscovery",
     "OpenAICompatDiscovery",
     "HuggingFaceDiscovery",

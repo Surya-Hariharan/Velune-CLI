@@ -27,8 +27,7 @@ def relaunch(launch, **kw):
     """Start the CLI again in the same sandbox and get to the idle composer.
 
     A relaunch can meet two prompts on the way, in either order: the wizard
-    (when no provider is reachable, e.g. only a local model whose server is
-    down — it runs as for a fresh install) and the workspace-trust question
+    (when nothing is set up) and the workspace-trust question
     (activating a model writes ``velune.toml`` into the workspace). The wizard
     is skipped and trust is declined, the safe default.
     """
@@ -50,7 +49,9 @@ def relaunch(launch, **kw):
             s.wait_for("Continue to REPL", 20)
             s.key("enter")
         elif flows.COMPOSER in t:
-            s.settle()
+            # The composer is drawn a moment before the trust question can open over it.
+            if "TRUST THIS DIRECTORY?" in s.settle(1.0) and "trust" not in handled:
+                continue
             return s
         time.sleep(0.2)
     raise AssertionError("never reached the composer\n" + s.text())
@@ -116,6 +117,7 @@ def test_local_model_on_custom_host_then_offline_then_back(launch, backend):
 
     # 2. Restart with the server gone: the model is kept, the prompt is not lost.
     s2 = relaunch(launch, ollama=False)
+    assert "Skip Setup" not in s2.raw, "setup started again although a model is saved"
     flows.ask(s2, "hello again")
     s2.wait_for("is unavailable, so the message was not sent", 30)
     t = s2.wait_for("Ollama server is not reachable", 10)
