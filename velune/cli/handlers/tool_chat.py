@@ -807,7 +807,7 @@ async def _prompt_sensitive(
     """Separate, explicit confirmation for high-risk / outside-workspace / secret actions."""
     from rich.panel import Panel
 
-    from velune.cli.interactive import CANCEL, Option, is_interactive_tty, single_select
+    from velune.cli.interactive import Option, is_interactive_tty, single_select
     from velune.permissions.gate import Approval
 
     ui.pause_status()
@@ -848,9 +848,9 @@ async def _prompt_sensitive(
     except Exception as exc:
         _log.debug("Approval prompt unavailable (%s); denying %s", exc, tool_name)
         return Approval.DENY
-    if answer is CANCEL or answer is None or answer == "deny":
-        return Approval.DENY
-    return Approval.ALLOW_TASK if answer == "task" else Approval.ALLOW_ONCE
+    # Only an explicit choice allows anything: Esc (BACK), Ctrl+C and the rest all refuse.
+    allowed = {"once": Approval.ALLOW_ONCE, "task": Approval.ALLOW_TASK}
+    return allowed.get(answer, Approval.DENY)
 
 
 async def _prompt_approval(
