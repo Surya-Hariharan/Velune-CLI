@@ -17,6 +17,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from velune.memory.tiers.semantic import format_age
+
 logger = logging.getLogger("velune.memory.lifecycle")
 
 
@@ -472,7 +474,7 @@ class MemoryLifecycleManager:
                         vitality="zombie" if age > 604800 else "live",  # 7 days
                         session_id=turn.session_id,
                         age_seconds=age,
-                        attribution=self._format_age(age),
+                        attribution=format_age(age),
                     )
                     tokens = self._estimate_tokens(turn.content)
                     if accumulated_tokens + tokens <= budget:
@@ -598,24 +600,6 @@ class MemoryLifecycleManager:
     def _estimate_tokens(text: str) -> int:
         """Rough token estimate (4 chars ≈ 1 token)."""
         return max(1, len(text) // 4)
-
-    @staticmethod
-    def _format_age(seconds: float) -> str:
-        """Return a human-readable relative age string."""
-        minutes = seconds / 60
-        hours = minutes / 60
-        days = hours / 24
-        if days >= 2:
-            return f"{int(days)} days ago"
-        if days >= 1:
-            return "yesterday"
-        if hours >= 2:
-            return f"{int(hours)} hours ago"
-        if hours >= 1:
-            return "an hour ago"
-        if minutes >= 2:
-            return f"{int(minutes)} minutes ago"
-        return "just now"
 
 
 async def read_memory_health(workspace: Path) -> MemoryHealth:

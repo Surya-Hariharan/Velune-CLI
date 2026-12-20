@@ -7,20 +7,12 @@ uv-managed tool and refuses everything else before changing anything.
 
 from __future__ import annotations
 
-import json
 import sys
 
 import typer
 
+from velune.cli.commands._result import emit_result
 from velune.lifecycle.errors import ExitCode, LifecycleResult
-
-
-def _emit(result: LifecycleResult, as_json: bool) -> None:
-    if as_json:
-        typer.echo(json.dumps(result.to_dict(), indent=2))
-    else:
-        typer.echo(result.render_text(), err=not result.ok)
-    raise typer.Exit(int(result.exit_code))
 
 
 def update_cmd(
@@ -49,7 +41,7 @@ def update_cmd(
     """
     if not check:
         if pre:
-            _emit(
+            emit_result(
                 LifecycleResult(
                     "update",
                     exit_code=ExitCode.USAGE,
@@ -65,13 +57,13 @@ def update_cmd(
             # starts as soon as this process and every other Velune window have exited.
             from velune.lifecycle.autoupdate import run_scheduled_update
 
-            _emit(run_scheduled_update(), json_output)
+            emit_result(run_scheduled_update(), json_output)
             return
         from velune.lifecycle.apply import run_update
 
-        _emit(run_update(), json_output)
+        emit_result(run_update(), json_output)
         return
 
     from velune.lifecycle.check import run_update_check
 
-    _emit(run_update_check(include_prereleases=pre), json_output)
+    emit_result(run_update_check(include_prereleases=pre), json_output)

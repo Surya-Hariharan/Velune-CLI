@@ -28,6 +28,8 @@ model see [SECURITY.md](../SECURITY.md).
 ## The tools
 
 All paths are relative to the workspace root (absolute paths inside it also work).
+A model with a context window under 8,192 tokens is offered only `read_file`, `read_directory`,
+`grep_files`, `edit_file`, `write_file`, `execute_command` and `write_plan`; under 4,096, none.
 
 | Tool | Arguments | What it does |
 | :--- | :--- | :--- |
@@ -140,6 +142,8 @@ a folder swapped for a link after approval is still caught.
 High-risk changes include:
 - recursive folder deletion and deleting the workspace root;
 - secret files (`.env`, keys, `~/.ssh`), which also need approval to read;
+- commands that change cloud or Kubernetes resources, deploy, publish packages or delete in bulk
+  (see [SECURITY.md](../SECURITY.md));
 - the **protected paths** below.
 
 High-risk approvals are never covered by a session-wide "always allow".

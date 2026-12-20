@@ -20,8 +20,6 @@ from prompt_toolkit.formatted_text import FormattedText
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.layout.containers import (
     ConditionalContainer,
-    Float,
-    FloatContainer,
     VSplit,
     Window,
 )
@@ -31,6 +29,7 @@ from prompt_toolkit.widgets import Frame
 
 from velune.cli import design
 from velune.cli.autocomplete import CATEGORY_ORDER
+from velune.cli.palette_overlay import overlay
 from velune.cli.slash_commands import SlashCommand, Subcommand
 
 if TYPE_CHECKING:
@@ -646,21 +645,7 @@ class CommandPalette:
 
     def attach(self, session: PromptSession) -> None:
         """Overlay the palette on a PromptSession without replacing its buffer."""
-        root = session.layout.container
-        session.layout.container = FloatContainer(
-            content=root,
-            floats=[
-                Float(
-                    content=self.container(),
-                    left=2,
-                    right=2,
-                    top=1,
-                    height=18,
-                    allow_cover_cursor=True,
-                    z_index=20,
-                )
-            ],
-        )
+        overlay(session, self.container())
 
 
 def palette_styles() -> dict[str, str]:

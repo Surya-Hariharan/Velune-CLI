@@ -1,0 +1,53 @@
+{
+  "model": "gemma3:4b",
+  "replies": {
+    "greeting": {
+      "prompt": "Hello",
+      "tools": false,
+      "content": "Hello there! How can I help you today?",
+      "thinking": false,
+      "tool_calls": [],
+      "done_reason": "stop"
+    },
+    "name": {
+      "prompt": "My name is Ada, what is your name?",
+      "tools": false,
+      "content": "Hello Ada! My name is Velune. It’s nice to meet you.",
+      "thinking": false,
+      "tool_calls": [],
+      "done_reason": "stop"
+    },
+    "general": {
+      "prompt": "What is the capital of France?",
+      "tools": false,
+      "content": "The capital of France is Paris.\n",
+      "thinking": false,
+      "tool_calls": [],
+      "done_reason": "stop"
+    },
+    "read": {
+      "prompt": "Read pyproject.toml and tell me the project name",
+      "tools": false,
+      "content": "```tool\nread_file /workspace/pyproject.toml\n```",
+      "thinking": false,
+      "tool_calls": [],
+      "done_reason": "stop"
+    },
+    "code": {
+      "prompt": "Show me a Python function that reverses a string. Do not create a file.",
+      "tools": false,
+      "content": "Okay, here's a Python function that reverses a string:\n\n```python\ndef reverse_string(s):\n  \"\"\"Reverses a given string.\n\n  Args:\n    s: The string to be reversed.\n\n  Returns:\n    The reversed string.\n  \"\"\"\n  return s[::-1]\n```\n\nI've included a docstring to explain what the function does. Would you like me to test it with an example, or perhaps modify it in some way?",
+      "thinking": false,
+      "tool_calls": [],
+      "done_reason": "stop"
+    },
+    "json": {
+      "prompt": "Give me a JSON object with the name and age of a made-up person.",
+      "tools": false,
+      "content": "```json\n{\n  \"name\": \"Evelyn Reed\",\n  \"age\": 28\n}\n```",
+      "thinking": false,
+      "tool_calls": [],
+      "done_reason": "stop"
+    }
+  }
+}

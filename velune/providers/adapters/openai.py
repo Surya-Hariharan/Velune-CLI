@@ -14,6 +14,7 @@ from velune.core.errors.provider import ProviderAuthenticationError
 from velune.core.types.inference import InferenceRequest, InferenceResponse, StreamChunk
 from velune.core.types.model import CapabilityLevel, ModelDescriptor
 from velune.core.types.provider import ProviderCapabilities, ProviderHealth
+from velune.providers.adapters._health import models_health
 from velune.providers.adapters._http_errors import raise_typed_http_error
 from velune.providers.adapters._live_catalog import get_json, reconcile
 from velune.providers.adapters._messages import openai_messages
@@ -318,16 +319,7 @@ class OpenAIProvider(ModelProvider):
             raise  # unreachable — _raise_provider_error always raises
 
     async def health_check(self) -> ProviderHealth:
-        """Verifies API credentials and connectivity."""
-        try:
-            await self.initialize()
-            assert self.client is not None
-            resp = await self.client.get("/models")
-            if resp.status_code == 200:
-                return ProviderHealth.HEALTHY
-            return ProviderHealth.DEGRADED
-        except Exception:
-            return ProviderHealth.UNAVAILABLE
+        return await models_health(self)
 
     def get_capabilities(self) -> ProviderCapabilities:
         return self._capabilities

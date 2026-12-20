@@ -2,7 +2,7 @@ import os
 import stat
 import threading
 
-from velune.kernel.config import ConfigLoader, VeluneConfig
+from velune.kernel.config import ConfigLoader
 
 
 def test_load_read_only_config(tmp_path):

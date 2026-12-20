@@ -8,7 +8,6 @@ stopped on a workspace switch but never at application exit, because
 from __future__ import annotations
 
 import asyncio
-import sqlite3
 import threading
 import time
 

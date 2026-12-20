@@ -242,6 +242,38 @@ def _summarize_result(
     return [(_RESULT_STYLE, "Done")]
 
 
+# The whole message must be one of these: "hi, fix main.py" is a request.
+_SMALL_TALK = re.compile(
+    r"(?:(?:hi+|hello+|hey+|hiya|yo|greetings|good (?:morning|afternoon|evening|night)"
+    r"|thanks|thank you|thx|bye|goodbye|see you)(?: (?:there|again|velune|all|everyone"
+    r"|so much|very much|a lot))?[\s,.!?:)]*)+",
+    re.IGNORECASE,
+)
+
+
+def is_small_talk(text: str) -> bool:
+    """True when *text* is only a greeting, thanks or goodbye."""
+    return bool(_SMALL_TALK.fullmatch(" ".join(text.split())))
+
+
+#: All tool definitions take about 3,100 tokens. A window below this gets only the basic ones
+#: (about 1,300), or the server refuses every message as too long.
+_FULL_TOOLS_WINDOW = 8_192
+_BASIC_TOOLS_WINDOW = 4_096
+_BASIC_TOOLS = frozenset(
+    {
+        "read_file", "edit_file", "write_file", "grep_files", "read_directory",
+        "execute_command", "write_plan",
+    }
+)  # fmt: skip
+
+
+def _offered_tools(model: ModelDescriptor) -> frozenset[str] | None:
+    """The tools a small window has room for; None means all of them."""
+    window = int(model.context_length or 0)
+    return _BASIC_TOOLS if 0 < window < _FULL_TOOLS_WINDOW else None
+
+
 def tool_loop_available(repl: VeluneREPL, model: ModelDescriptor, provider: Any) -> bool:
     """Cheap gate: should this chat turn attempt the native tool loop?"""
     config = getattr(repl.runtime, "config", None)
@@ -249,6 +281,8 @@ def tool_loop_available(repl: VeluneREPL, model: ModelDescriptor, provider: Any)
     if execution is not None and not getattr(execution, "native_tools", True):
         return False
     if model.model_id in repl._tools_unsupported_models:
+        return False
+    if 0 < int(model.context_length or 0) < _BASIC_TOOLS_WINDOW:
         return False
     try:
         caps = provider.get_capabilities()
@@ -286,6 +320,56 @@ def tool_loop_available(repl: VeluneREPL, model: ModelDescriptor, provider: Any)
         return False
 
 
+async def sync_context_window(repl: VeluneREPL, model: ModelDescriptor, provider: Any) -> None:
+    """Update *model* to the window its provider will really run it with.
+
+    Saved model records can be older than the current window (a smaller default,
+    a changed Modelfile, another GPU), and everything downstream budgets from
+    ``model.context_length``. Only Ollama reports one; never raises.
+    """
+    if not model.is_local or not hasattr(provider, "context_window"):
+        return
+    try:
+        window = await provider.context_window(model.model_id)
+    except Exception as exc:
+        _log.debug("Context window unknown for %s: %s", model.model_id, exc)
+        return
+    if isinstance(window, int) and window > 0 and window != model.context_length:
+        model.context_length = window
+        tracker = getattr(repl, "_context_tracker", None)
+        if tracker is not None and repl.active_model is model:
+            tracker.max_tokens = window
+
+
+def tool_definition_tokens(repl: VeluneREPL, model: ModelDescriptor, provider: Any) -> int:
+    """Roughly how many tokens the tool definitions add to each request of a turn."""
+    try:
+        if not tool_loop_available(repl, model, provider):
+            return 0
+        from velune.orchestration.tool_loop import ToolLoopRunner
+
+        runner = ToolLoopRunner(
+            provider,
+            repl.container.get("runtime.tool_registry"),
+            mcp_registry=getattr(repl, "_mcp_registry", None),
+            only=_offered_tools(model),
+        )
+        return len(json.dumps(runner.build_tool_definitions())) // 4
+    except Exception as exc:
+        _log.debug("Could not measure the tool definitions: %s", exc)
+        return 0
+
+
+def _max_result_chars(model: ModelDescriptor) -> int:
+    """Longest tool result to send back: one file must not fill a small window.
+
+    At about 4 characters per token this is an eighth of a local model's window.
+    """
+    if not model.is_local:
+        return 16_000
+    return min(16_000, max(2_000, int(model.context_length or 8_192) // 2))
+
+
 def reset_integration_tools(repl: VeluneREPL) -> None:
     """Forget which integrations the model had enabled (a new conversation starts clean).
 
@@ -316,10 +400,10 @@ def reset_todos(repl: Any) -> None:
 
 
 def _last_user_text(messages: list[dict[str, Any]]) -> str:
-    """The user's latest plain-text message, used only to *suggest* integrations."""
+    """The user's latest plain-text message."""
     for message in reversed(messages or []):
         if message.get("role") == "user" and isinstance(message.get("content"), str):
-            return message["content"][:2000]
+            return message["content"]
     return ""
 
 
@@ -362,7 +446,7 @@ def _integration_source(repl: VeluneREPL, request: InferenceRequest, workspace: 
         if source is None:
             source = build()
             repl._integration_tools = source
-        source.begin_run(_last_user_text(request.messages), scan_workspace(workspace))
+        source.begin_run(_last_user_text(request.messages)[:2000], scan_workspace(workspace))
         return source
     except Exception as exc:  # never let discovery break a chat turn
         _log.debug("Integration tools unavailable this turn: %s", exc)
@@ -405,6 +489,12 @@ async def run_tool_chat(
     if not tool_loop_available(repl, model, provider):
         return None
 
+    # Small local models answer "Hello" with a tool call when tools are offered.
+    # Offer none for a bare greeting; an empty list runs a single plain turn.
+    small_talk = bool(model.is_local) and is_small_talk(_last_user_text(request.messages))
+    if small_talk:
+        request = request.model_copy(update={"tools": []})
+
     registry = repl.container.get("runtime.tool_registry")
     workspace = repl.container.get("runtime.workspace")
     config = getattr(repl.runtime, "config", None)
@@ -443,8 +533,10 @@ async def run_tool_chat(
         approver=_make_approver(repl, ui, intent_confidence=intent_confidence),
         ctx=ctx,
         max_turns=max_turns,
+        max_result_chars=_max_result_chars(model),
         on_event=ui.on_event,
         dynamic_tools=_integration_source(repl, request, Path(workspace) if workspace else None),
+        only=_offered_tools(model),
     )
 
     # Every file change this turn is journaled so /rewind can put it back.
@@ -516,6 +608,8 @@ async def run_tool_chat(
         if ui.any_tool_ran:
             # Tools already had side effects; do not silently replay the turn.
             raise
+        if small_talk:
+            return None  # no tools were sent, so this says nothing about tool support
         repl._tools_unsupported_models.add(model.model_id)
         _log.info(
             "Provider rejected tool payload for %s; falling back to plain chat: %s",
@@ -719,6 +813,7 @@ async def _prompt_batch(repl: VeluneREPL, ui: _ToolActivityUI, items: list) -> b
         answer = await single_select(
             "Approve all?",
             [Option(id="n", label="No — reject all"), Option(id="y", label="Yes — approve all")],
+            docked=True,
         )
     except KeyboardInterrupt:
         raise
@@ -734,7 +829,7 @@ async def _prompt_sensitive(
     """Separate, explicit confirmation for high-risk / outside-workspace / secret actions."""
     from rich.panel import Panel
 
-    from velune.cli.interactive import CANCEL, Option, is_interactive_tty, single_select
+    from velune.cli.interactive import Option, is_interactive_tty, single_select
     from velune.permissions.gate import Approval
 
     ui.pause_status()
@@ -769,15 +864,15 @@ async def _prompt_sensitive(
     if not is_interactive_tty():
         return Approval.DENY
     try:
-        answer = await single_select("Proceed?", options, subtitle=tool_name)
+        answer = await single_select("Proceed?", options, subtitle=tool_name, docked=True)
     except KeyboardInterrupt:
         raise
     except Exception as exc:
         _log.debug("Approval prompt unavailable (%s); denying %s", exc, tool_name)
         return Approval.DENY
-    if answer is CANCEL or answer is None or answer == "deny":
-        return Approval.DENY
-    return Approval.ALLOW_TASK if answer == "task" else Approval.ALLOW_ONCE
+    # Only an explicit choice allows anything: Esc (BACK), Ctrl+C and the rest all refuse.
+    allowed = {"once": Approval.ALLOW_ONCE, "task": Approval.ALLOW_TASK}
+    return allowed.get(answer, Approval.DENY)
 
 
 async def _prompt_approval(
@@ -857,6 +952,7 @@ async def _prompt_approval(
                 Option(id="a", label=f"Always — allow {name} for this session"),
             ],
             subtitle=name,
+            docked=True,
         )
     except KeyboardInterrupt:
         # A real interrupt must abort the turn, not read as a silent denial.

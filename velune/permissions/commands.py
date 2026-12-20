@@ -14,6 +14,7 @@ import shlex
 
 from velune._compat import StrEnum
 from velune.core.argv import split_command
+from velune.permissions.remote_tools import analyse_remote_tool
 from velune.tools.safety import (
     ApprovalMode,
     classify_command,
@@ -84,6 +85,29 @@ _SHELL_RUNNERS = {
     "sh": ("-c",),
     "zsh": ("-c",),
 }
+# Programs that start another one, and the word its name follows ("" = it follows directly).
+_PACKAGE_RUNNERS: dict[str, frozenset[str]] = {
+    "npx": frozenset({""}),
+    "pnpx": frozenset({""}),
+    "bunx": frozenset({""}),
+    "uvx": frozenset({""}),
+    "npm": frozenset({"exec", "x"}),
+    "pnpm": frozenset({"exec", "dlx"}),
+    "yarn": frozenset({"exec", "dlx"}),
+    "bun": frozenset({"x"}),
+    "uv": frozenset({"run"}),
+    "poetry": frozenset({"run"}),
+    "pipx": frozenset({"run"}),
+}
+_RUNNER_VALUED = frozenset(
+    {
+        "-p", "--package", "--from", "--with", "--python", "-w", "--workspace", "--prefix",
+        "--registry", "--cache", "--userconfig", "--project", "--directory", "--cwd", "--filter",
+        "--group", "--extra", "--env-file", "--index-url", "-C", "--dir", "--loglevel",
+    }
+)  # fmt: skip
+_RUNNER_FLAGS = frozenset({"--", "-y", "--yes", "--no", "-q", "--quiet", "-s", "--silent", "--bun"})
+_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
 _MAX_DEPTH = 4
 
 _GIT_GLOBAL_WITH_VALUE = frozenset(
@@ -306,9 +330,88 @@ def _analyse_forge(program: str, tokens: list[str]) -> _Finding | None:
     return CommandClass.HIGH_RISK, f"{program} changes a hosted repository"
 
 
+def _join(tokens: list[str]) -> str:
+    return " ".join(shlex.quote(t) if not t.isalnum() else t for t in tokens)
+
+
+def _plain_name(token: str) -> str:
+    """``C:\\tools\\npx.cmd`` is ``npx``."""
+    program = program_name(token).replace("\\", "/").rsplit("/", 1)[-1]
+    return program.rsplit(".", 1)[0] if program.endswith((".cmd", ".bat", ".ps1")) else program
+
+
+def _deletes(tokens: list[str]) -> bool:
+    """``rm``, also behind starters such as ``env``."""
+    for _ in range(_MAX_DEPTH):
+        if not tokens:
+            return False
+        if program_name(tokens[0]).rsplit("/", 1)[-1] in ("rm", "unlink", "del"):
+            return True
+        inner = _inner_command(tokens)
+        try:
+            tokens = split_command(inner) if inner else []
+        except ValueError:
+            return False
+    return False
+
+
+def _analyse_find(tokens: list[str], depth: int) -> _Finding | None:
+    """``find``: deleting every match, or whatever ``-exec`` runs on them."""
+    args = [t.lower() for t in tokens[1:]]
+    if "-delete" in args:
+        return CommandClass.HIGH_RISK, "deletes every file it finds"
+    for index, arg in enumerate(args):
+        if arg not in ("-exec", "-execdir", "-ok", "-okdir"):
+            continue
+        inner = tokens[index + 2 :]
+        if _deletes(inner):
+            return CommandClass.HIGH_RISK, "deletes every file it finds"
+        if inner and depth < _MAX_DEPTH:
+            found = _classify_line(_join(inner), depth + 1)
+            if found is not None and found[0] is CommandClass.HIGH_RISK:
+                return found
+    return None
+
+
+def _package_runner_command(program: str, rest: list[str]) -> str | None:
+    """What ``npx PKG``, ``npm exec -- PKG`` or ``uv run PROG`` starts, without ``@version``.
+
+    An unknown option may or may not take the next word as its value. Both readings are then
+    returned as one command line, so the stricter verdict counts.
+    """
+    starters = _PACKAGE_RUNNERS[program]
+    pending = "" not in starters
+    unsure = False
+    readings: list[str] = []
+    index = 0
+    while index < len(rest):
+        token = rest[index]
+        if token in ("-c", "--call") and program in ("npx", "npm") and rest[index + 1 :]:
+            return rest[index + 1]  # ``npx -c "cdk deploy"``: a whole command line
+        if token.startswith("--call=") and program in ("npx", "npm"):
+            return token.partition("=")[2]
+        if token.startswith("-"):
+            unsure = unsure or not (
+                "=" in token or token in _RUNNER_VALUED or token in _RUNNER_FLAGS
+            )
+            index += 2 if token in _RUNNER_VALUED else 1
+        elif pending:
+            if token.lower() not in starters:
+                return None
+            pending, index = False, index + 1
+        else:
+            name = token.lstrip("@").partition("@")[0].rsplit("/", 1)[-1]
+            if name:
+                readings.append(_join([name, *rest[index + 1 :]]))
+            if not unsure:
+                break
+            unsure, index = False, index + 1
+    return " ; ".join(readings) or None
+
+
 def _inner_command(tokens: list[str]) -> str | None:
     """The command *line* a wrapper (``env``, ``cmd /c``, ``bash -c``, ``timeout``) hands on to."""
-    program = program_name(tokens[0]).replace("\\", "/").rsplit("/", 1)[-1]
+    program = _plain_name(tokens[0])
     rest = tokens[1:]
     if program in _SHELL_RUNNERS:
         flags = _SHELL_RUNNERS[program]
@@ -316,14 +419,18 @@ def _inner_command(tokens: list[str]) -> str | None:
             if token.lower() in flags and index + 1 < len(rest):
                 return " ".join(rest[index + 1 :])
         return None
+    if program in _PACKAGE_RUNNERS:
+        return _package_runner_command(program, rest)
     if program == "timeout":
         rest = [t for t in rest if not t.startswith("-")][1:]
     elif program in _WRAPPERS:
         while rest and (rest[0].startswith("-") or "=" in rest[0]):
-            rest = rest[1:]
+            # ``xargs -n 1 CMD``, ``nice -n 10 CMD``: the number belongs to the option.
+            takes_number = rest[0].startswith("-") and rest[1:2] and rest[1].isdigit()
+            rest = rest[2:] if takes_number else rest[1:]
     else:
         return None
-    return " ".join(shlex.quote(t) if not t.isalnum() else t for t in rest) if rest else None
+    return _join(rest) if rest else None
 
 
 def _classify_simple(command: str, depth: int) -> _Finding | None:
@@ -332,11 +439,11 @@ def _classify_simple(command: str, depth: int) -> _Finding | None:
         tokens = split_command(command)
     except ValueError:
         return None
+    while tokens and _ASSIGNMENT.match(tokens[0]):  # ``AWS_PROFILE=prod terraform apply``
+        tokens = tokens[1:]
     if not tokens:
         return None
-    program = program_name(tokens[0]).replace("\\", "/").rsplit("/", 1)[-1]
-    if program.endswith((".cmd", ".bat", ".ps1")):
-        program = program.rsplit(".", 1)[0]
+    program = _plain_name(tokens[0])
 
     inner = _inner_command(tokens) if depth < _MAX_DEPTH else None
     if inner:
@@ -349,6 +456,19 @@ def _classify_simple(command: str, depth: int) -> _Finding | None:
         return _analyse_database(program, tokens)
     if program in _FORGE_PROGRAMS:
         return _analyse_forge(program, tokens)
+    if program == "find":
+        return _analyse_find(tokens, depth)
+    if program in ("python", "python3", "py") and tokens[1:2] == ["-m"] and tokens[2:]:
+        program, tokens = tokens[2].lower(), tokens[2:]  # ``python -m twine upload``
+    if program == "rsync" and any(
+        t.startswith(("--del", "--remove-s")) and t != "--delay-updates" for t in tokens[1:]
+    ):
+        return CommandClass.HIGH_RISK, "deletes files while copying"
+    if program == "robocopy" and {"/mir", "/purge", "/mov", "/move"} & {t.lower() for t in tokens}:
+        return CommandClass.HIGH_RISK, "deletes files while copying"
+    reason = analyse_remote_tool(program, tokens[1:])
+    if reason is not None:
+        return CommandClass.HIGH_RISK, reason
     if program in _WRITE_PROGRAMS:
         return CommandClass.MUTATING, "writes or removes files"
     return None
@@ -491,9 +611,7 @@ def _simple_write_targets(command: str, depth: int) -> list[str]:
         return []
     if not tokens:
         return []
-    program = program_name(tokens[0]).replace("\\", "/").rsplit("/", 1)[-1]
-    if program.endswith((".cmd", ".bat", ".ps1")):
-        program = program.rsplit(".", 1)[0]
+    program = _plain_name(tokens[0])
     rest = tokens[1:]
 
     inner = _inner_command(tokens) if depth < _MAX_DEPTH else None

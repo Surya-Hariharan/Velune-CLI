@@ -128,6 +128,33 @@ your data on your machine.
 
 ---
 
+### What to expect from local models
+
+Velune cleans up the reply of any Ollama model: tool calls written as text are run, thinking is hidden, and
+stray markup is removed. It goes by the format, not the model's name, so custom models work too. It cannot make
+a small model smarter, so the choice of model still matters for work on files.
+
+| Reply format | Examples |
+|---|---|
+| Read by Ollama itself | qwen3.5, qwen3-coder, gemma4, ministral-3, devstral-2, gpt-oss |
+| `<tool_call>` | qwen2.5, qwen2.5-coder, qwen3, hermes3, smollm2, granite4 |
+| `[TOOL_CALLS]` | mistral, mistral-nemo, mistral-small, devstral |
+| JSON with `parameters`, `<function=…>` | llama3.1, llama3.2, llama3.3 |
+| `<\|tool_call\|>` | granite3.3, phi4-mini |
+| `Action:` | command-r, aya-expanse |
+| DeepSeek markers | deepseek-v3.1 |
+| No tools: chat only | phi3, phi4, gemma2, gemma3, llama3, codellama, small deepseek-r1 |
+
+In a test with Velune's tools on small models, `qwen2.5-coder:7b`, `qwen3:4b`, `llama3.2:3b`, `granite3.3:2b` and
+`phi4-mini` read a file when asked. `mistral:7b` described the tool instead of using it, and `hermes3:3b` called it
+incorrectly. Chat-only models cannot read your files; they ask you to paste the content.
+
+**Context size.** For Ollama models, Velune picks the largest context window that still fits on your GPU, between
+8,192 and 32,768 tokens and never more than the model supports. Larger windows would push part of the model onto
+the CPU and slow it down. Without a GPU, or with Ollama on another machine, it uses 8,192. To choose yourself, set
+`OLLAMA_CONTEXT_LENGTH` before starting Velune, or give one model its own value with `PARAMETER num_ctx 16384` in a
+Modelfile. `/model` shows the size in use.
+
 ## 3. Choosing how much Velune may do
 
 Velune can create, edit and delete files and run commands in your project. The **execution
@@ -147,9 +174,10 @@ Which mode to use:
 - **Auto** for well-understood tasks in a repository with good tests and version control,
   where you will review the result afterwards.
 
-In every mode Velune still asks before touching anything outside the project folder, before
-high-risk operations (such as `git reset --hard`, `git clean`, force-push or recursive
-deletes), and before reading or changing secrets. These rules are enforced in the tool
+In Manual and Auto, Velune still asks before high-risk operations (such as `git reset --hard`,
+`git clean`, force-push or recursive deletes); Plan refuses them. Changes outside the project
+folder need your approval in Manual and are refused in Plan and Auto. Reading a secret asks in
+every mode. These rules are enforced in the tool
 layer, not only requested of the model. See [SECURITY.md](../SECURITY.md) for the details
 and the limits.
 

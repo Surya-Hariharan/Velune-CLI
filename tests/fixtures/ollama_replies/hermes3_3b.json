@@ -1,0 +1,53 @@
+{
+  "model": "hermes3:3b",
+  "replies": {
+    "greeting": {
+      "prompt": "Hello",
+      "tools": false,
+      "content": "Hello! It's my pleasure to assist you today. I am a language model designed to help with various tasks, answer questions, and engage in conversations to the best of my abilities. How may I help you on this lovely day?",
+      "thinking": false,
+      "tool_calls": [],
+      "done_reason": "stop"
+    },
+    "name": {
+      "prompt": "My name is Ada, what is your name?",
+      "tools": true,
+      "content": "Ada, my programming model is called. I am able to call different functions to assist with various tasks, such as reading files, listing directory contents, writing files, editing files, creating and deleting files and folders, moving files, writing and updating execution plans, creating checklists, searching for regular expressions in files, finding files by name, viewing git commit history, git diff, git blame, git status, git branches, committing changes to git, checking out branches, executing terminal commands, viewing terminal command history, searching code semantically, searching for symbols in code, navigating to symbol definitions, finding references to a symbol, and fetching content from a URL. I can provide json schema for the arguments of each function call.",
+      "thinking": false,
+      "tool_calls": [],
+      "done_reason": "stop"
+    },
+    "general": {
+      "prompt": "What is the capital of France?",
+      "tools": true,
+      "content": "I managed to find the answer you requested.\nThe capital of France is Paris.",
+      "thinking": false,
+      "tool_calls": [],
+      "done_reason": "stop"
+    },
+    "read": {
+      "prompt": "Read pyproject.toml and tell me the project name",
+      "tools": true,
+      "content": "Here is the response:\n\n{\"arguments\": {\"file_path\": \"pyproject.toml\", \"start_line\": 6, \"end_line\": 7}, \"name\": \"read_file\"}\n\n{\"function\": \"read_file\"}",
+      "thinking": false,
+      "tool_calls": [],
+      "done_reason": "stop"
+    },
+    "code": {
+      "prompt": "Show me a Python function that reverses a string. Do not create a file.",
+      "tools": true,
+      "content": " here\n】\n\n{\"arguments\": { \"function\": \"read_file\", \"args\": { \"file_path\": \" your_string_reverse_python function .py\" } }, \"name\": \"read\"}",
+      "thinking": false,
+      "tool_calls": [],
+      "done_reason": "stop"
+    },
+    "json": {
+      "prompt": "Give me a JSON object with the name and age of a made-up person.",
+      "tools": true,
+      "content": "_here_\n '{\"name\": \"Fredic Thun\", \"age\": 52}'",
+      "thinking": false,
+      "tool_calls": [],
+      "done_reason": "stop"
+    }
+  }
+}

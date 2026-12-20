@@ -30,69 +30,17 @@
 
 ---
 
-## Here's the deal.
-
-AI can write code. Fine. The real question is whether you let it near the codebase that pays your bills.
-
-You've got five worries, and they're all fair:
-
-<div align="center">
-<img src="https://raw.githubusercontent.com/Surya-Hariharan/Velune-CLI/main/docs/assets/velune-questions.svg" alt="Five questions teams ask before letting AI touch a codebase, with Velune's answer to each: where your code goes, who checks the answer, what it may change, which models you can use, and whether it knows your project" width="100%">
-</div>
-
-Velune answers every one of them. And every answer points at a file in this repo. Don't take my word for it. Go check.
-
-## What you get
-
-- 🔒 **Your code stays yours.** Run a model on your own machine. No analytics, no usage data sent to us
-  ([proof](https://github.com/Surya-Hariharan/Velune-CLI/blob/main/SECURITY.md#zero-telemetry)).
-- 🧠 **A team picked for the task.** `/council` chooses a skill (coding, planning, review or research), builds up to
-  five agents for it, and a permission profile decides what they may touch.
-- 🛡️ **You hold the leash.** Manual by default. Every change is a diff you approve. One command to undo.
-- 📚 **It remembers.** Three memory tiers per project, so it knows your code before you explain it.
-- 🧭 **The everyday loop.** `VELUNE.md` project instructions (also reads `AGENTS.md`/`CLAUDE.md`), `/compact`,
-  a live task checklist, `/review` and `/security-review`, `!command`, read-only `delegate` subagents, piped input
-  (`git diff | velune ask "review this"`) and opt-in web search.
-
-<div align="center">
-<img src="https://raw.githubusercontent.com/Surya-Hariharan/Velune-CLI/main/docs/assets/velune-swarm.svg" alt="The four built-in council skills and their stages. Coding: explorer, then implementer and tester together, then reviewer. Planning: analyst, architect, critic, planner. Review: mapper, then correctness and security together, then lead. Research: researcher, then writer. Six permission profiles decide what a team may do" width="100%">
-</div>
-
-<div align="center">
-<img src="https://raw.githubusercontent.com/Surya-Hariharan/Velune-CLI/main/docs/assets/velune-permissions.svg" alt="A matrix of the Manual, Plan and Auto execution modes against reads, ordinary changes, high-risk changes and changes outside the workspace, showing what is allowed, asked or refused. Manual is the default" width="100%">
-</div>
-
-It works like this:
+Velune reads your project, answers questions about it, edits files and runs commands. You choose the model: one running
+on your own computer, or a cloud provider you already use. By default, nothing changes until you approve it.
 
 ```text
-/plan add input validation to signup     it investigates and writes a plan. No file touched.
-approve                                  it runs the plan. You see every diff first.
-/diff                                    see exactly what changed
-/rewind                                  don't like it? Undo the agent's last turn.
+/plan add input validation to signup     Velune investigates and writes a plan. No file is touched.
+approve                                  It carries out the plan. You see every diff first.
+/diff                                    See exactly what changed.
+/rewind                                  Don't like it? Undo the agent's last turn.
 ```
 
-A team of agents raises your odds of a good answer. It doesn't promise one. It costs more calls than a single model, so
-ordinary chat uses one model and the team only runs when you ask for it (`/council`). Read your diffs.
-
-## Plugs into everything
-
-<div align="center">
-<img src="https://raw.githubusercontent.com/Surya-Hariharan/Velune-CLI/main/docs/assets/velune-connect.svg" alt="Velune CLI at the centre, connecting to 18 model providers (4 local and 14 cloud), to opt-in application integrations (Docker, HTTP APIs, PostgreSQL, MySQL and MariaDB, Supabase, background processes), to MCP as both server and client, and to plugins, hooks and custom slash commands" width="100%">
-</div>
-
-## The numbers
-
-No hype. Counted from the code. A test recomputes them on every CI run and fails if they drift.
-
-<div align="center">
-<img src="https://raw.githubusercontent.com/Surya-Hariharan/Velune-CLI/main/docs/assets/velune-numbers.svg" alt="Counted from the repository: 18 provider adapters, 50 slash commands in 12 categories, 3 memory tiers, 4 council skills with 6 permission profiles, 3 operating systems by 5 Python versions in CI, and 0 analytics services" width="100%">
-</div>
-
-The honest part: this is **beta**. Things change between releases. Command execution is process management, not an
-OS-level sandbox (a Docker sandbox is opt-in). The full list of limits is in
-[SECURITY.md](https://github.com/Surya-Hariharan/Velune-CLI/blob/main/SECURITY.md).
-
-## Get in. Two minutes.
+## Install
 
 **macOS, Linux, WSL**
 
@@ -106,46 +54,140 @@ curl -fsSL https://raw.githubusercontent.com/Surya-Hariharan/Velune-CLI/main/scr
 irm https://raw.githubusercontent.com/Surya-Hariharan/Velune-CLI/main/scripts/install.ps1 | iex
 ```
 
-Or `pipx install velune-cli` / `uv tool install velune-cli`. The installer needs no existing Python.
+You don't need Python first; the installer takes care of it. If you already use `pipx` or `uv`, run
+`pipx install velune-cli` or `uv tool install velune-cli` instead.
 
-**Updates:** when a new release is out, Velune asks once whether to install it, then updates itself after you quit.
-To update by hand, **close every Velune window first**, then re-run the installer (or `velune update`). Replacing a
-running Velune can delete its files part-way, so the installer refuses while Velune is open.
+## Start
 
-Installed with plain `pip` and `velune` says "not recognized" (or "command not found")? The install worked; Python's
-Scripts folder just isn't on your `PATH` (pip prints "WARNING: The scripts velune.exe ... are installed in ... which is
-not on PATH"). Run `python -m velune doctor --fix`, which works without it and (on Windows) adds the folder to your
-user `PATH`; then open a new terminal. Or install with `pipx` (then `pipx ensurepath`).
+Pick a model, then run `velune` inside your project.
 
-To see where the command is: `where.exe velune` on Windows (in PowerShell, plain `where` is a different command and
-prints nothing), or `which velune` on macOS and Linux. `python -m velune --version` always shows the version.
-
-Then pick your lane:
+**On your own computer**, with [Ollama](https://ollama.com). Your code is not sent to any AI provider:
 
 ```bash
-# Fully local
 ollama pull qwen2.5-coder:7b
-cd your-project && velune init && velune
-
-# Cloud (Groq free tier)
-cd your-project && velune init --provider groq && velune setup && velune
+cd your-project
+velune init
+velune
 ```
 
-Something off? Run `velune doctor` (or `python -m velune doctor` if `velune` isn't found).
+**In the cloud**, for example with Groq's free tier:
+
+```bash
+cd your-project
+velune init --provider groq
+velune setup          # paste your API key; it is stored encrypted
+velune
+```
+
+Then type what you want, in plain words. These are worth knowing on day one:
+
+| Type | What it does |
+| --- | --- |
+| `/connect` | Add a provider or find the models on your computer |
+| `/model` | Switch models |
+| `/plan`, `/manual`, `/auto` | Choose how much Velune may do without asking |
+| `/council <task>` | Give a harder task to a team of agents |
+| `/review` | Review your uncommitted changes |
+| `/help` | See everything else |
+
+It works in scripts too: `git diff | velune ask "review this"`.
+
+## Five fair questions
+
+AI can write code. The real question is whether you let it near the codebase that pays your bills.
+
+<div align="center">
+<img src="https://raw.githubusercontent.com/Surya-Hariharan/Velune-CLI/main/docs/assets/velune-questions.svg" alt="Five questions teams ask before letting AI touch a codebase, with Velune's answer to each: where your code goes, who checks the answer, what it may change, which models you can use, and whether it knows your project" width="100%">
+</div>
+
+Every answer points to something in this repository, so you can check it yourself.
+
+## What you get
+
+- 🔒 **Your code stays yours.** With a local model, prompts and code stay on your machine. Velune collects no analytics
+  in either case ([details](https://github.com/Surya-Hariharan/Velune-CLI/blob/main/SECURITY.md#zero-telemetry)).
+- 🛡️ **You hold the leash.** Velune asks before every change by default, shows the diff, and can undo its last turn.
+- 📚 **It knows your project.** Velune indexes your code and remembers past sessions. It also follows the instructions in
+  `VELUNE.md`, `AGENTS.md` or `CLAUDE.md`.
+- 🧠 **A team when you want one.** `/council` picks a skill (coding, planning, review or research) and up to five agents.
+  Ordinary chat uses one model.
+- 🔌 **It connects to your tools.** Use MCP servers, plugins and hooks, and opt-in connections to Docker, databases and
+  HTTP APIs.
+
+### You decide what it may do
+
+Manual mode is the default. Plan mode changes nothing until you approve the plan. Auto mode makes ordinary changes by
+itself and asks before high-risk commands. Its file tools refuse to change anything outside your project.
+
+<div align="center">
+<img src="https://raw.githubusercontent.com/Surya-Hariharan/Velune-CLI/main/docs/assets/velune-permissions.svg" alt="A matrix of the Manual, Plan and Auto execution modes against reads, ordinary changes, high-risk changes and changes outside the workspace, showing what is allowed, asked or refused. Manual is the default" width="100%">
+</div>
+
+### A team for the harder tasks
+
+A team improves your odds of a good answer but doesn't promise one, and it makes more model calls than ordinary chat.
+Read your diffs.
+
+<div align="center">
+<img src="https://raw.githubusercontent.com/Surya-Hariharan/Velune-CLI/main/docs/assets/velune-swarm.svg" alt="The four built-in council skills and their stages. Coding: explorer, then implementer and tester together, then reviewer. Planning: analyst, architect, critic, planner. Review: mapper, then correctness and security together, then lead. Research: researcher, then writer. Six permission profiles decide what a team may do" width="100%">
+</div>
+
+### Use the models and tools you already have
+
+<div align="center">
+<img src="https://raw.githubusercontent.com/Surya-Hariharan/Velune-CLI/main/docs/assets/velune-connect.svg" alt="Velune CLI at the centre, connecting to 18 model providers (4 local and 14 cloud), to opt-in application integrations (Docker, HTTP APIs, PostgreSQL, MySQL and MariaDB, Supabase, background processes), to MCP as both server and client, and to plugins, hooks and custom slash commands" width="100%">
+</div>
+
+## The numbers
+
+These are counted from the code. A test recounts them on every CI run and fails if they are wrong.
+
+<div align="center">
+<img src="https://raw.githubusercontent.com/Surya-Hariharan/Velune-CLI/main/docs/assets/velune-numbers.svg" alt="Counted from the repository: 18 provider adapters, 50 slash commands in 12 categories, 3 memory tiers, 4 council skills with 6 permission profiles, 3 operating systems by 5 Python versions in CI, and 0 analytics services" width="100%">
+</div>
+
+## Know the limits
+
+- **Velune is in beta.** Things change between releases.
+- **Commands run on your computer, not in a sandbox.** Velune checks each one and asks before risky ones, but any
+  command that runs has your permissions. A Docker sandbox is available if you turn it on.
+- **Models make mistakes,** and smaller local models make more of them. Review changes before you commit them.
+
+[SECURITY.md](https://github.com/Surya-Hariharan/Velune-CLI/blob/main/SECURITY.md#known-limitations-and-accepted-risks) has the full list.
+
+## If something goes wrong
+
+Start with `velune doctor`. It checks your setup and tells you what to fix.
+
+**"velune" is not recognized, or command not found?** The install worked, but your terminal can't find the command.
+Open a new terminal first. If that doesn't help, do the step that matches how you installed Velune, then open another
+new terminal:
+
+| Installed with | What to do |
+| --- | --- |
+| The installer above | Run it again; it repairs your `PATH` |
+| `uv` | `uv tool update-shell` |
+| `pipx` | `pipx ensurepath` |
+| `pip` | `python -m velune doctor --fix` |
+
+**Updating?** Velune tells you when a release is out and can install it after you quit. To update by hand, close every
+Velune window, then run `velune update` or the installer again.
+
+The [reference](https://github.com/Surya-Hariharan/Velune-CLI/blob/main/docs/reference.md#installation) covers other install problems.
+
+## Learn more
+
+- [Usage guide](https://github.com/Surya-Hariharan/Velune-CLI/blob/main/docs/usage-guide.md): how to work with Velune day to day
+- [Slash commands](https://github.com/Surya-Hariharan/Velune-CLI/blob/main/docs/slash-commands.md): every command, with examples
+- [Reference](https://github.com/Surya-Hariharan/Velune-CLI/blob/main/docs/reference.md): providers, configuration, MCP and platform support
+- [Security](https://github.com/Surya-Hariharan/Velune-CLI/blob/main/SECURITY.md): what is protected, and what isn't
+- [Changelog](https://github.com/Surya-Hariharan/Velune-CLI/blob/main/CHANGELOG.md): what's new
 
 ## Join in
 
-One maintainer. Open doors.
-[Open an issue](https://github.com/Surya-Hariharan/Velune-CLI/issues/new/choose) ·
-[Contribute](https://github.com/Surya-Hariharan/Velune-CLI/blob/main/CONTRIBUTING.md) ·
-[Report a vulnerability](https://github.com/Surya-Hariharan/Velune-CLI/security/advisories/new) (privately, never in a public issue).
-
-**Go deeper:**
-[Reference](https://github.com/Surya-Hariharan/Velune-CLI/blob/main/docs/reference.md) ·
-[Usage guide](https://github.com/Surya-Hariharan/Velune-CLI/blob/main/docs/usage-guide.md) ·
-[Slash commands](https://github.com/Surya-Hariharan/Velune-CLI/blob/main/docs/slash-commands.md) ·
-[Security](https://github.com/Surya-Hariharan/Velune-CLI/blob/main/SECURITY.md) ·
-[Changelog](https://github.com/Surya-Hariharan/Velune-CLI/blob/main/CHANGELOG.md)
+Velune has one maintainer and open doors. [Open an issue](https://github.com/Surya-Hariharan/Velune-CLI/issues/new/choose) or read
+[how to contribute](https://github.com/Surya-Hariharan/Velune-CLI/blob/main/CONTRIBUTING.md). Please
+[report vulnerabilities privately](https://github.com/Surya-Hariharan/Velune-CLI/security/advisories/new), never in a public issue.
 
 ---
 

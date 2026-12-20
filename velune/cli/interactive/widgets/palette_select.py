@@ -108,6 +108,20 @@ class PaletteSelectWidget(SelectWidget):
 
         return lines
 
+    def render_rows(self) -> StyleAndTextTuples:
+        """Just the choices, with full labels, for a panel docked below the conversation."""
+        visible = self._visible()
+        if not visible:
+            return [(panel.WARNING, "  No matches")]
+        self._index = min(self._index, len(visible) - 1)
+        rows: StyleAndTextTuples = []
+        for index, opt in enumerate(visible):
+            selected = index == self._index
+            end = "\n" if index < len(visible) - 1 else ""
+            style = panel.SELECTED if selected else panel.ROW
+            rows.append((style, f" {'>' if selected else ' '}  {opt.label} {end}"))
+        return rows
+
     def render_details(self) -> StyleAndTextTuples:
         opt = self._current()
         if opt is None:
@@ -141,16 +155,6 @@ class PaletteSelectWidget(SelectWidget):
                 self.frame_title or self.title,
             )
         return self._container
-
-    def footer_hint(self) -> str:
-        parts = ["↑↓ navigate"]
-        if self.multiple:
-            parts.append("Space toggle")
-        parts.append("Enter " + ("continue" if self.multiple else "select"))
-        parts.append("Esc back")
-        if self.filterable:
-            parts.append("type to filter")
-        return "  ·  ".join(parts)
 
 
 def _clip(text: str, width: int) -> str:

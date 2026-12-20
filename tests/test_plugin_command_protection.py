@@ -387,7 +387,6 @@ def test_the_trust_prompt_points_at_the_real_command(tmp_path, monkeypatch):
     import asyncio
 
     from velune.cli import interactive
-
     from velune.core import trust
 
     workspace = tmp_path / "repo"

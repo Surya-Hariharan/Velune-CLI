@@ -34,6 +34,7 @@ class ContextBudget:
         mode: SessionMode,
         model_context_window: int,
         retrieval_bias: float = 0.55,
+        reserved_tokens: int = 0,
     ) -> ContextBudget:
         """Create a budget for an interactive chat turn.
 
@@ -54,6 +55,9 @@ class ContextBudget:
                 intents that need more retrieved material (SEARCH,
                 DEPENDENCY_ANALYSIS), lower for intents that lean on
                 conversational continuity (DEBUG).
+            reserved_tokens: Part of the window already spoken for (tool
+                definitions). At most a third is taken, and never below 1,024
+                tokens, so that a small window still has room for the conversation.
 
         Returns:
             ContextBudget sized for a chat turn in the given mode.
@@ -61,6 +65,7 @@ class ContextBudget:
         from velune.cli.modes import SessionMode
 
         window = max(1024, int(model_context_window or 8192))
+        window -= min(max(0, reserved_tokens), window // 3, window - 1024)
         if mode == SessionMode.OPTIMUS:
             total = min(4096, window)
         elif mode == SessionMode.GODLY:

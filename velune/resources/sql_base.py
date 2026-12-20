@@ -379,22 +379,6 @@ class SQLConnector(NamedConnections, ResourceConnector):
             sess.profile = profile
         return sess
 
-    async def connect(self) -> ResourceResult:
-        """Connect the default connection (or every configured one when ambiguous)."""
-        names = self.connection_names()
-        default = self._default_name(names)
-        if default is not None or len(names) <= 1:
-            return await self._connect_named(default)
-        results = [await self._connect_named(n) for n in names]
-        bad = [n for n, r in zip(names, results, strict=True) if not r.ok]
-        if bad:
-            return ResourceResult.failure(
-                f"Could not connect: {', '.join(bad)}.",
-                action="connect",
-                code=ErrorCode.CONNECTION_FAILED,
-            )
-        return ResourceResult.success("connect", {"connections": names})
-
     async def _connect_named(self, name: str | None) -> ResourceResult:
         if not self.driver_available():
             self._state_hint = ResourceState.UNAVAILABLE

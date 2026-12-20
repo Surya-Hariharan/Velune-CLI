@@ -16,6 +16,7 @@ from velune.core.errors.provider import (
 from velune.core.types.inference import InferenceRequest, InferenceResponse, StreamChunk
 from velune.core.types.model import CapabilityLevel, ModelDescriptor
 from velune.core.types.provider import ProviderCapabilities, ProviderHealth
+from velune.providers.adapters._health import models_health
 from velune.providers.adapters._messages import openai_messages
 from velune.providers.adapters._toolcalls import (
     OpenAIStreamToolAccumulator,
@@ -47,6 +48,10 @@ class LMStudioProvider(ModelProvider):
     # stream() accumulates delta.tool_calls fragments and emits a final
     # metadata["tool_calls"] chunk, which the tool loop requires for streaming.
     SUPPORTS_STREAMING_TOOL_CALLS = True
+
+    #: The first request may load many GB from disk before any token. Giving up sooner cancels
+    #: the load, and a retry would start it again from zero.
+    FIRST_CHUNK_TIMEOUT_S = 300.0
 
     def __init__(self, base_url: str = "http://localhost:1234/v1") -> None:
         self._base_url = base_url
@@ -259,16 +264,7 @@ class LMStudioProvider(ModelProvider):
             raise InferenceError(f"LM Studio embedding failed: {e}")
 
     async def health_check(self) -> ProviderHealth:
-        """Verifies connectivity."""
-        try:
-            await self.initialize()
-            assert self.client is not None
-            resp = await self.client.get("/models")
-            if resp.status_code == 200:
-                return ProviderHealth.HEALTHY
-            return ProviderHealth.DEGRADED
-        except Exception:
-            return ProviderHealth.UNAVAILABLE
+        return await models_health(self)
 
     def get_capabilities(self) -> ProviderCapabilities:
         return self._capabilities

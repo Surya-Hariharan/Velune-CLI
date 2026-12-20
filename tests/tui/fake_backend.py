@@ -14,6 +14,7 @@ multiline, or slow response.
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -35,7 +36,9 @@ def reply_for(prompt: str) -> str:
         return LONG_REPLY
     if "MULTILINE" in prompt:
         return MULTILINE_REPLY
-    return "FAKE-REPLY-OK"
+    # A tag in the prompt comes back in the reply, so a test can tell one answer from the last.
+    tag = re.search(r"TAG-\d+", prompt)
+    return f"FAKE-REPLY-OK {tag.group()}" if tag else "FAKE-REPLY-OK"
 
 
 def _last_user(msgs: list[dict]) -> str:

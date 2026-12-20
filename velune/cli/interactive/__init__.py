@@ -57,6 +57,7 @@ async def single_select(
     initial_index: int = 0,
     palette: bool = False,
     frame_title: str = "",
+    docked: bool = False,
 ) -> WidgetResult:
     """Arrow-key single choice. Returns the chosen ``Option.id``, or BACK/CANCEL.
 
@@ -65,6 +66,9 @@ async def single_select(
     ``Application`` started under the full-screen one draws over its output and
     leaves the screen broken when it exits. Standalone, ``palette=True`` picks
     the two-column command-palette look instead of a plain list.
+
+    ``docked=True`` is for a question about something just printed, such as a diff
+    to approve: the REPL shows it below the conversation instead of over it.
     """
     if (installed := host.active()) is not None:
         return await installed.select(
@@ -74,6 +78,7 @@ async def single_select(
             filterable=filterable,
             initial_index=initial_index,
             frame_title=frame_title,
+            docked=docked,
         )
 
     cls = PaletteSelectWidget if palette else SelectWidget
@@ -175,8 +180,9 @@ async def confirm(
     *,
     hint: str = "",
     default: bool = True,
+    docked: bool = False,
 ) -> WidgetResult:
-    """Yes/No choice. Returns a bool, or BACK/CANCEL.
+    """Yes/No choice. Returns a bool, or BACK/CANCEL. ``docked``: see ``single_select``.
 
     Unlike the pickers above this has no ``palette`` flag — there is only one
     way to draw a Yes/No — but it still follows an installed host, so a confirm
@@ -184,7 +190,7 @@ async def confirm(
     steps on either side of it.
     """
     if (installed := host.active()) is not None:
-        return await installed.confirm(question, hint=hint, default=default)
+        return await installed.confirm(question, hint=hint, default=default, docked=docked)
 
     widget = ConfirmWidget(question=question, hint=hint, default=default)
     return await run_standalone(widget)

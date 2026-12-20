@@ -198,7 +198,10 @@ class VeluneREPL:
             "that can run local commands and redirect API traffic.[/dim]"
         )
         try:
-            decision = await interactive.confirm("Trust this directory?", default=False) is True
+            decision = (
+                await interactive.confirm("Trust this directory?", default=False, docked=True)
+                is True
+            )
         except Exception:
             decision = False
 
@@ -1610,7 +1613,9 @@ class VeluneREPL:
         # Near the context limit: summarize older messages before this turn is
         # assembled. Failures are swallowed inside; the turn always proceeds.
         from velune.cli.handlers.compact import maybe_auto_compact
+        from velune.cli.handlers.tool_chat import sync_context_window, tool_definition_tokens
 
+        await sync_context_window(self, model, provider)
         await maybe_auto_compact(self, model, provider)
 
         # Plan mode: tell the model whether this message starts a plan,
@@ -1643,11 +1648,14 @@ class VeluneREPL:
         from velune.cli.handlers.prompt_context import build_turn_context
         from velune.context.budget import ContextBudget
 
+        tool_tokens = tool_definition_tokens(self, model, provider)
         effective_messages, context_report, intent, intent_confidence = await build_turn_context(
-            self, text, model
+            self, text, model, reserved_tokens=tool_tokens
         )
 
-        budget = ContextBudget.for_chat(self._mode_manager.current, model.context_length)
+        budget = ContextBudget.for_chat(
+            self._mode_manager.current, model.context_length, reserved_tokens=tool_tokens
+        )
 
         request = InferenceRequest(
             model_id=model.model_id,

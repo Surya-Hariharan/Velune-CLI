@@ -1,0 +1,102 @@
+{
+  "model": "llama3.2:3b",
+  "replies": {
+    "greeting": {
+      "prompt": "Hello",
+      "tools": false,
+      "content": "Hello! It's nice to meet you. Is there something I can help you with or would you like to chat?",
+      "thinking": false,
+      "tool_calls": [],
+      "done_reason": "stop"
+    },
+    "name": {
+      "prompt": "My name is Ada, what is your name?",
+      "tools": true,
+      "content": "",
+      "thinking": false,
+      "tool_calls": [
+        {
+          "index": 0,
+          "name": "read_file",
+          "arguments": {
+            "type": "function",
+            "function": "read_file",
+            "parameters": {
+              "file_path": "/workspace/.velune/info"
+            }
+          }
+        }
+      ],
+      "done_reason": "stop"
+    },
+    "general": {
+      "prompt": "What is the capital of France?",
+      "tools": true,
+      "content": "",
+      "thinking": false,
+      "tool_calls": [
+        {
+          "index": 0,
+          "name": "web_fetch",
+          "arguments": {
+            "url": "https://en.wikipedia.org/wiki/Capital_of_France",
+            "timeout": "10"
+          }
+        }
+      ],
+      "done_reason": "stop"
+    },
+    "read": {
+      "prompt": "Read pyproject.toml and tell me the project name",
+      "tools": true,
+      "content": "",
+      "thinking": false,
+      "tool_calls": [
+        {
+          "index": 0,
+          "name": "read_file",
+          "arguments": {
+            "file_path": "/workspace/pyproject.toml",
+            "start_line": "1",
+            "end_line": "None"
+          }
+        }
+      ],
+      "done_reason": "stop"
+    },
+    "code": {
+      "prompt": "Show me a Python function that reverses a string. Do not create a file.",
+      "tools": true,
+      "content": "",
+      "thinking": false,
+      "tool_calls": [
+        {
+          "index": 0,
+          "name": "write_file",
+          "arguments": {
+            "expected_sha256": "null",
+            "content": "def reverse_string(s):\n    return s[::-1]\n",
+            "file_path": "/workspace"
+          }
+        }
+      ],
+      "done_reason": "stop"
+    },
+    "json": {
+      "prompt": "Give me a JSON object with the name and age of a made-up person.",
+      "tools": true,
+      "content": "",
+      "thinking": false,
+      "tool_calls": [
+        {
+          "index": 0,
+          "name": "create_file",
+          "arguments": {
+            "file_path": "person.json"
+          }
+        }
+      ],
+      "done_reason": "stop"
+    }
+  }
+}

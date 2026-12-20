@@ -138,7 +138,7 @@ class RetrievedMemory:
         self.attribution = attribution
 
 
-def _format_age(seconds: float) -> str:
+def format_age(seconds: float) -> str:
     """Return a human-readable relative age string for *seconds* elapsed."""
     minutes = seconds / 60
     hours = minutes / 60
@@ -212,7 +212,7 @@ class SemanticMemory:
                     trust_score=r.trust_score,
                     session_id=r.session_id,
                     age_seconds=age,
-                    attribution=_format_age(age),
+                    attribution=format_age(age),
                 )
             )
         return memories

@@ -14,12 +14,12 @@ from velune.providers.adapters.cohere import (
 )
 from velune.providers.adapters.deepseek import DeepSeekProvider
 from velune.providers.adapters.google import (
+    GoogleProvider,
     _build_contents,
     _parse_gemini_tool_calls,
     _to_gemini_tool_config,
     _to_gemini_tools,
 )
-from velune.providers.adapters.google import GoogleProvider
 from velune.providers.adapters.mistral import MistralProvider
 
 _OPENAI_TOOLS = [

@@ -44,6 +44,9 @@ logger = logging.getLogger("velune.providers.retrying")
 RETRYABLE_EXCEPTIONS: tuple[type[BaseException], ...] = (InferenceError, ProviderConnectionError)
 
 
+DEFAULT_FIRST_CHUNK_TIMEOUT_S = 30.0
+
+
 class RetryingProvider(ModelProvider):
     """Delegates every :class:`ModelProvider` method to *inner*.
 
@@ -58,7 +61,7 @@ class RetryingProvider(ModelProvider):
         *,
         max_attempts: int = 3,
         max_concurrent: int = 4,
-        first_chunk_timeout_s: float = 30.0,
+        first_chunk_timeout_s: float | None = None,
     ) -> None:
         self._inner = inner
         # Bounds how long stream() will wait for the *first* chunk before
@@ -69,6 +72,11 @@ class RetryingProvider(ModelProvider):
         # terminal state (ProviderTimeoutError, which the caller renders as a
         # clean error) rather than sit at its "thinking" indicator forever if
         # a provider genuinely never responds.
+        # A provider that loads large models itself may need longer than the default.
+        if first_chunk_timeout_s is None:
+            first_chunk_timeout_s = getattr(
+                inner, "FIRST_CHUNK_TIMEOUT_S", DEFAULT_FIRST_CHUNK_TIMEOUT_S
+            )
         self._first_chunk_timeout_s = first_chunk_timeout_s
         # Adapters that support streamed tool-call turns advertise it as a
         # class attribute the tool loop checks via getattr(provider, ...) —

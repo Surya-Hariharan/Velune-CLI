@@ -12,11 +12,11 @@ from types import SimpleNamespace
 import pytest
 
 from velune.cli.model_palette import (
-    model_palette_styles,
     ModelPalette,
     ModelPaletteModel,
     connected_models,
     has_any_registered_model,
+    model_palette_styles,
 )
 
 

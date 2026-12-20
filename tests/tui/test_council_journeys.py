@@ -43,12 +43,12 @@ def council_repl(launch, tmp_path, backend: FakeBackend):
     backend.outage = False
 
 
-def _finished(s, timeout: float = 120.0) -> str:
-    """Wait for the council to end (answer or failure) and the composer to come back."""
+def _finished(s, timeout: float = 120.0, answer: str = "Council Result") -> str:
+    """Wait for the council to end (*answer* or failure) and the composer to come back."""
     deadline = time.time() + timeout
     while time.time() < deadline:
         t = s.text()
-        if "Council Result" in t or "Council Failed" in t:
+        if answer in t or "Council Failed" in t:
             break
         time.sleep(0.2)
     else:
@@ -105,10 +105,11 @@ def test_council_run_leaves_a_usable_composer(council_repl):
 def test_repeated_council_runs_do_not_accumulate_output_or_requests(council_repl, backend):
     s = council_repl
     spent: list[int] = []
-    for _ in range(2):
+    for tag in ("TAG-1", "TAG-2"):
         before = len(backend.requests)
-        flows.run_command(s, TASK)
-        _finished(s)
+        flows.run_command(s, f"{TASK} {tag}")
+        # The first run's result is still on screen during the second, so wait for this one's.
+        _finished(s, answer=f"FAKE-REPLY-OK {tag}")
         spent.append(len(backend.requests) - before)
         assert_terminal_intact(s)
     assert spent[0] == spent[1] > 0, f"second run made a different number of calls: {spent}"

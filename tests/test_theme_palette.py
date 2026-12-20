@@ -271,10 +271,9 @@ def test_palette_reuses_the_shared_float_geometry():
     container = palette.container()
     assert isinstance(container, ConditionalContainer)
 
-    theme_src = Path("velune/cli/theme_palette.py").read_text(encoding="utf-8")
-    command_src = Path("velune/cli/command_palette.py").read_text(encoding="utf-8")
-    for marker in ("left=2,", "right=2,", "top=1,", "height=18,", "z_index="):
-        assert marker in theme_src and marker in command_src, marker
+    from velune.cli import command_palette, palette_overlay, theme_palette
+
+    assert theme_palette.overlay is command_palette.overlay is palette_overlay.overlay
     assert hasattr(CommandPalette, "attach") and hasattr(ThemePalette, "attach")
 
 

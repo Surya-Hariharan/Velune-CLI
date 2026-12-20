@@ -184,3 +184,32 @@ def test_auto_compact_never_raises():
     repl, model = _repl(_conv(20, size=200))
     repl._conversation = None  # garbage state
     asyncio.run(c.maybe_auto_compact(repl, model, None))  # must not raise
+
+
+def test_auto_compact_uses_what_the_mode_can_send():
+    """A 32K model in normal mode sends 16K at most: compact before history is dropped."""
+    from velune.cli.modes import SessionMode
+
+    conv = _conv(40, size=800)
+    assert 10_000 < c.conversation_tokens(conv) < 32_768 * c.AUTO_THRESHOLD
+    provider = _Provider(GOOD)
+    repl, model = _repl(conv, provider)
+    model.context_length = 32_768
+    repl._mode_manager = SimpleNamespace(current=SessionMode.NORMAL)
+    asyncio.run(c.maybe_auto_compact(repl, model, provider))
+    assert provider.calls == 1
+
+
+def test_summary_request_fits_a_small_window():
+    requests = []
+
+    class Recorder(_Provider):
+        async def infer(self, request):
+            requests.append(request)
+            return await super().infer(request)
+
+    conv = [{"role": "user", "content": f"{i} " + "word " * 390} for i in range(60)]
+    asyncio.run(c.compact_conversation(conv, Recorder(GOOD), "m", window=8_192))
+    prompt = requests[0].messages[0]["content"]
+    assert len(prompt) / 3 + requests[0].max_tokens < 8_192
+    assert "53 word" in prompt  # the newest of the summarised messages is kept

@@ -8,12 +8,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Security
+
+- **Pressing Esc on a high-risk or outside-the-project request now refuses it.** It was treated as "allow once",
+  so the action ran although the screen said "Esc cancel". The highlighted "No" and Ctrl+C always refused.
+- **Auto mode now asks before commands that change things outside the project.** `find -delete`,
+  `npm unpublish`, `cargo yank` and, if you added them to `allowed_executables`, tools such as `terraform`,
+  `kubectl` and `aws` were treated like an ordinary edit and ran without asking. Read-only uses such as
+  `terraform plan` and `kubectl get` are unchanged.
+
 ### Changed
 
 - **Indexing a repository is three to four times faster.** On Velune's own code (868 files), a first index
   went from 31 to 8 seconds (34 to 11 with the `[parsing]` extra), the background refresh after an edit from
   about 4 to 1 second, and reading the repository summary for a prompt from about 400 to 10 milliseconds when
   nothing has changed. The prompt-injection scan of indexed files makes exactly the same decisions as before.
+- **Long tool results keep every field.** A long result used to be cut at a fixed length, so a noisy `stdout` could
+  hide `stderr`. Structured results now keep all their fields and only the long ones are shortened.
 
 ### Removed
 
@@ -33,6 +44,32 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **Ollama models no longer answer in raw JSON, tags or `<think>` text.** Velune now recognises every tool-call
+  format found in the Ollama library (Qwen, Hermes, Mistral, Llama, Granite, Phi, Command R, DeepSeek and more),
+  whatever the model is called, and runs the call instead of printing it. Answers wrapped in a made-up tool
+  (`{"name": "answer", ...}`) are unwrapped, and thinking and stray end tokens are hidden.
+- **Local models answer simple questions instead of calling a tool.** They are told to reply in plain text unless
+  the request needs the workspace, and a bare greeting offers no tools. Models without tool support are told so,
+  rather than inventing file contents.
+- **Ollama models are no longer limited to 4,096 tokens of context.** Velune picks the largest window, from 8,192
+  to 32,768 tokens, that keeps the model on the GPU, and asks Ollama for it; before, Ollama silently dropped the
+  start of longer conversations. On an 8 GB card `qwen2.5-coder:7b` gets 24,576 and `mistral:7b` 12,288. `num_ctx`
+  in a Modelfile or `OLLAMA_CONTEXT_LENGTH` overrides it. The prompt budget now also counts the tool definitions.
+- **`/compact` works on small context windows.** The text sent to be summarized now fits the model's window, and
+  the summary records which files are being edited and what was already tried. Automatic compaction also counts
+  the session mode's limit, so older messages are summarized before they would be dropped.
+- **Approval questions no longer cover what they ask about.** They floated over the top of the conversation, which
+  could hide the diff or command you were approving. They now open below it, with their full text.
+- A command typed within a second of pressing Esc keeps its `/` instead of being sent to the model as a message.
+- `velune ask` with no provider set up shows how to fix it once, not a second "Council Failed" panel as well.
+- **Models with a 4,096-token window work again.** Velune's 27 tool definitions nearly filled it, and recent Ollama
+  versions refuse a prompt that is too long, so every message failed. Windows under 8,192 tokens now get the seven
+  basic tools (read, edit, write, search, list, run a command, write a plan), and under 4,096 plain chat.
+- **Large local models get time to load.** Velune gave up on Ollama, LM Studio and llama.cpp after 30 seconds without
+  a token, and each retry restarted the load, so a big model on a slow drive could never answer. It now waits up to
+  5 minutes. Ctrl+C still stops it at once.
+- A blank reply caused by Ollama discarding a call to an unknown tool is asked once more without tools.
+- Code blocks and JSON answers from Ollama models appear as they are written, not only when the reply ends.
 - **Wrong symbols in files with non-ASCII text, with the `[parsing]` extra.** One accented letter, arrow or emoji
   shifted the names of every class and function after it, and dropped imports from the dependency graph.
   Indexes built by earlier versions are rebuilt once, automatically.

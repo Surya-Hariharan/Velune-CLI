@@ -19,7 +19,7 @@ from prompt_toolkit.auto_suggest import AutoSuggestFromHistory, ConditionalAutoS
 from prompt_toolkit.buffer import Buffer
 from prompt_toolkit.completion import Completer
 from prompt_toolkit.document import Document
-from prompt_toolkit.filters import Condition
+from prompt_toolkit.filters import Condition, emacs_mode
 from prompt_toolkit.formatted_text import ANSI, AnyFormattedText, FormattedText, to_formatted_text
 from prompt_toolkit.history import History
 from prompt_toolkit.key_binding import KeyBindings
@@ -783,6 +783,12 @@ class FullscreenREPLUI:
             # layer; Esc+Enter and Ctrl+J remain explicit newline fallbacks.
             pass
 
+        # Esc then "/" reads as Alt+/, prompt_toolkit's completion shortcut, which swallowed the
+        # slash of a command typed right after Esc.
+        @kb.add("escape", "/", filter=emacs_mode, eager=True)
+        def _(event) -> None:
+            event.current_buffer.insert_text("/")
+
         @kb.add("c-c", eager=True)
         def _(event) -> None:
             # Ordering note: two eager bindings on the same key resolve to the
@@ -906,6 +912,7 @@ class FullscreenREPLUI:
             content=HSplit(
                 [
                     self._conversation_window,
+                    *([inline_flow.docked_container()] if inline_flow is not None else []),
                     Window(
                         FormattedTextControl(self._render_status),
                         height=1,

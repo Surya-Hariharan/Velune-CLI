@@ -42,7 +42,7 @@ async def ask_choice(
     initial = next((i for i, (cid, _) in enumerate(choices) if cid == default), 0)
     try:
         answer = await asyncio.wait_for(
-            single_select(title, options, palette=True, initial_index=initial),
+            single_select(title, options, palette=True, initial_index=initial, docked=True),
             timeout=timeout,
         )
     except asyncio.CancelledError:

@@ -15,6 +15,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+
 from velune.cli.handlers.prompt_context import (
     _repository_snapshot_chunks,
     _retrieve_hybrid,
@@ -457,3 +459,23 @@ async def test_working_memory_excludes_duplicate_current_turn():
     messages, report, _, _ = await build_turn_context(repl, "current turn", _model())
     assembled = messages[0]["content"]
     assert assembled.count("current turn") == 1
+
+
+@pytest.mark.parametrize(
+    ("local", "text", "mode_text", "guidance"),
+    [
+        (True, "fix main.py", True, True),
+        (True, "Hello", False, True),  # no tools are offered, so none are described
+        (False, "Hello", True, False),
+    ],
+)
+async def test_local_models_are_told_to_answer_in_plain_text(local, text, mode_text, guidance):
+    from velune.permissions import ExecutionMode
+
+    repl = _make_repl({}, conversation=[{"role": "user", "content": text}])
+    repl._execution_mode = ExecutionMode.MANUAL
+    model = _model()
+    model.is_local = local
+    messages, *_ = await build_turn_context(repl, text, model)
+    assert ("Execution mode: MANUAL" in messages[0]["content"]) is mode_text
+    assert ("Reply to the user in plain text" in messages[0]["content"]) is guidance

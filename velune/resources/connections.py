@@ -128,6 +128,25 @@ class NamedConnections:
             return names[0]
         return None
 
+    async def connect(self) -> ResourceResult:
+        """Connect the default connection (or every configured one when ambiguous)."""
+        names = self.connection_names()
+        default = self._default_name(names)
+        if default is not None or len(names) <= 1:
+            return await self._connect_named(default)
+        results = [await self._connect_named(n) for n in names]
+        bad = [n for n, r in zip(names, results, strict=True) if not r.ok]
+        if bad:
+            return ResourceResult.failure(
+                f"Could not connect: {', '.join(bad)}.",
+                action="connect",
+                code=ErrorCode.CONNECTION_FAILED,
+            )
+        return ResourceResult.success("connect", {"connections": names})
+
+    async def _connect_named(self, name: str | None) -> ResourceResult:
+        raise NotImplementedError
+
     def _build_profile(self, name: str) -> tuple[Profile | None, str]:
         """Resolve *name* to a profile. ``(None, reason)`` when it cannot be used."""
         entry = self.settings.connections.get(name)

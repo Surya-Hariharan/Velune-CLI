@@ -66,14 +66,24 @@ _RETRIEVAL_BUDGET_BIAS: dict[IntentType, float] = {
 }
 
 
+# Small local models treat a list of tools as a demand to use one, and some wrap
+# their answer in a made-up tool call.
+_LOCAL_MODEL_INSTRUCTIONS = (
+    "\nReply to the user in plain text. Call a tool only when the request needs the "
+    "workspace, a command or the web; answer greetings, questions about yourself and "
+    "general questions directly. Never write your reply as JSON unless asked for JSON."
+)
+
+
 async def build_turn_context(
-    repl: VeluneREPL, text: str, model: ModelDescriptor
+    repl: VeluneREPL, text: str, model: ModelDescriptor, reserved_tokens: int = 0
 ) -> tuple[list[dict], ContextAssemblyReport, IntentType, float]:
     """Assemble the message list for one chat turn via ``ContextAssembler``.
 
     ``text`` is the already mention-resolved, hook-transformed user prompt,
     and ``repl._conversation`` already has that turn appended (see
-    ``_handle_prompt``). Returns ``(messages, report, intent, confidence)``.
+    ``_handle_prompt``). *reserved_tokens* is the part of the window the tool
+    definitions take. Returns ``(messages, report, intent, confidence)``.
     """
     intent, confidence = IntentClassifier().classify_with_confidence(text)
     mode_config = repl._mode_manager.config
@@ -83,7 +93,10 @@ async def build_turn_context(
 
     retrieval_bias = _RETRIEVAL_BUDGET_BIAS.get(intent, 0.55)
     budget = ContextBudget.for_chat(
-        repl._mode_manager.current, model.context_length, retrieval_bias=retrieval_bias
+        repl._mode_manager.current,
+        model.context_length,
+        retrieval_bias=retrieval_bias,
+        reserved_tokens=reserved_tokens,
     )
     repo_snapshot_budget = (
         _REPO_SNAPSHOT_BIASED_TOKENS
@@ -97,10 +110,18 @@ async def build_turn_context(
     chunks: list[ContextChunk] = []
 
     # ── SYSTEM_PROMPT (always present, never trimmed) ────────────────────
+    from velune.cli.handlers.tool_chat import is_small_talk
+
     system_text = (
         f"Velune session — mode: {repl._mode_manager.current.value}, model: {model.model_id}."
-        + _execution_mode_instructions(repl, workspace)
     )
+    # A local model gets no tools for a bare greeting (see run_tool_chat), so it is
+    # not told about them either: it would describe them instead of saying hello.
+    local = bool(getattr(model, "is_local", False))
+    if not (local and is_small_talk(text)):
+        system_text += _execution_mode_instructions(repl, workspace)
+    if local:
+        system_text += _LOCAL_MODEL_INSTRUCTIONS
     # Project instructions (VELUNE.md / AGENTS.md / CLAUDE.md) ride in the
     # system prompt: never trimmed, and present on the plain streaming path too.
     from velune.context.instructions import load_project_instructions

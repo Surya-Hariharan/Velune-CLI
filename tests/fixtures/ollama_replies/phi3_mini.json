@@ -1,0 +1,53 @@
+{
+  "model": "phi3:mini",
+  "replies": {
+    "greeting": {
+      "prompt": "Hello",
+      "tools": false,
+      "content": "Hi there! How can I help you today?",
+      "thinking": false,
+      "tool_calls": [],
+      "done_reason": "stop"
+    },
+    "name": {
+      "prompt": "My name is Ada, what is your name?",
+      "tools": false,
+      "content": "Hello, I'm Phi, an AI developed to assist you. How can I help you today?",
+      "thinking": false,
+      "tool_calls": [],
+      "done_reason": "stop"
+    },
+    "general": {
+      "prompt": "What is the capital of France?",
+      "tools": false,
+      "content": "Paris",
+      "thinking": false,
+      "tool_calls": [],
+      "done_reason": "stop"
+    },
+    "read": {
+      "prompt": "Read pyproject.toml and tell me the project name",
+      "tools": false,
+      "content": "```toml\n[tool.poetry]\nname = \"MyProject\"\nversion = \"0.1.0\"\ndescription = \"A Python project for demonstration purposes.\"\n\n[tool.poetry.packages]\npython = \"^3.8\"\n\n[tool.poetry.scripts]\nmy_script = \"my_project.scripts:main\"\n```\n\nBased on the `pyproject.toml` file you've provided, the project name is \"MyProject\".",
+      "thinking": false,
+      "tool_calls": [],
+      "done_reason": "stop"
+    },
+    "code": {
+      "prompt": "Show me a Python function that reverses a string. Do not create a file.",
+      "tools": false,
+      "content": "```python\n\ndef reverse_string(s):\n\n    return s[::-1]\n\n\n# Example usage:\n\ninput_string = \"hello\"\n\nreversed_string = reverse_string(input end_string)\n\nprint(f\"The reversed string is: {reversed_string}\")\n\n```",
+      "thinking": false,
+      "tool_calls": [],
+      "done_reason": "stop"
+    },
+    "json": {
+      "prompt": "Give me a JSON object with the name and age of a made-up person.",
+      "tools": false,
+      "content": "```json\n\n{\n\n  \"name\": \"Alex Smith\",\n\n  \"age\": 28\n\n}\n\n```",
+      "thinking": false,
+      "tool_calls": [],
+      "done_reason": "stop"
+    }
+  }
+}

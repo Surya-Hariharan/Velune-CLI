@@ -205,6 +205,17 @@ async def test_stream_raises_provider_timeout_instead_of_hanging_forever():
             pass
 
 
+def test_local_servers_get_time_to_load_a_model():
+    """A 19 GB model took longer than 30 seconds to load, and every retry restarted the load."""
+    from velune.providers.adapters.llamacpp import LlamaCppProvider
+    from velune.providers.adapters.lmstudio import LMStudioProvider
+    from velune.providers.adapters.ollama import OllamaProvider
+
+    for local in (OllamaProvider("http://localhost:1"), LMStudioProvider(), LlamaCppProvider()):
+        assert RetryingProvider(local)._first_chunk_timeout_s == 300.0
+    assert RetryingProvider(_HangingProvider())._first_chunk_timeout_s == 30.0
+
+
 async def test_stream_retries_after_a_timeout_then_succeeds(monkeypatch):
     async def fake_sleep(seconds):
         return None

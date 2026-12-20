@@ -22,7 +22,7 @@ import pytest
 
 from velune.core.errors.provider import InvalidRequestError
 from velune.core.types.inference import InferenceRequest
-from velune.providers.adapters._toolcalls import parse_text_tool_calls, text_call_may_start
+from velune.providers.adapters._local_output import parse_text_tool_calls
 from velune.providers.adapters.ollama import OllamaProvider, ollama_messages
 from velune.providers.retrying import RETRYABLE_EXCEPTIONS
 
@@ -268,7 +268,11 @@ def test_tool_call_tags_and_fences_are_recognised():
         assert remaining == ""
 
 
-def test_text_call_may_start_only_at_a_line_start():
-    assert text_call_may_start("Sure.\n\n{") == 7
-    assert text_call_may_start("a dict {x}") == -1
-    assert text_call_may_start("  <tool_call>") == 2
+async def test_a_model_without_tools_is_told_it_has_none():
+    fake = FakeOllama()
+    req = request("phi3:mini")
+    await provider(fake).infer(req)
+    sent = fake.requests[1]["messages"]
+    assert [m["role"] for m in sent] == ["system", "user"]
+    assert "no tools" in sent[0]["content"]
+    assert len(req.messages) == 1  # the caller's history is not changed

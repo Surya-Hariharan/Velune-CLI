@@ -704,16 +704,16 @@ def test_cli_maps_results_to_exit_codes_and_streams(monkeypatch):
 
 
 def test_failures_go_to_stderr_and_successes_to_stdout(capsys):
-    from velune.cli.commands.update import _emit
+    from velune.cli.commands._result import emit_result
     from velune.lifecycle.errors import LifecycleResult
 
     with pytest.raises(typer.Exit) as failed:
-        _emit(LifecycleResult("update", exit_code=ExitCode.NETWORK, message="offline"), False)
+        emit_result(LifecycleResult("update", exit_code=ExitCode.NETWORK, message="offline"), False)
     out = capsys.readouterr()
     assert failed.value.exit_code == 4 and "offline" in out.err and "offline" not in out.out
 
     with pytest.raises(typer.Exit) as fine:
-        _emit(LifecycleResult("update", message="all good"), False)
+        emit_result(LifecycleResult("update", message="all good"), False)
     out = capsys.readouterr()
     assert fine.value.exit_code == 0 and "all good" in out.out and not out.err
 

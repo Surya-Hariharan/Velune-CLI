@@ -29,6 +29,7 @@ import httpx
 
 from velune.core.types.model import CapabilityLevel, ModelCapabilityProfile, ModelDescriptor
 from velune.providers.discovery.gpu import GPUDetector
+from velune.providers.ollama_context import context_window
 
 logger = logging.getLogger("velune.providers.discovery.ollama")
 
@@ -121,14 +122,21 @@ class OllamaDiscovery:
                 response.raise_for_status()
                 data = response.json()
 
-                tasks = [self._get_model_details(m["name"]) for m in data.get("models", [])]
-                details_list = await asyncio.gather(*tasks, return_exceptions=True)
+                found = data.get("models", [])
+                windows = await asyncio.gather(
+                    *(
+                        context_window(
+                            client, self.base_url, m["name"], m.get("size"), refresh=True
+                        )
+                        for m in found
+                    )
+                )
 
-                for model, details in zip(data.get("models", []), details_list, strict=False):
-                    if isinstance(details, dict) and "num_ctx" in details:
+                for model, window in zip(found, windows, strict=True):
+                    if window:
                         if not isinstance(model.get("details"), dict):
                             model["details"] = {}
-                        model["details"]["num_ctx"] = details["num_ctx"]
+                        model["details"]["num_ctx"] = window
                     descriptor = self._parse_model(model, gpu_info)
                     descriptor.metadata["servable"] = True
                     descriptor.metadata["source"] = "api"
@@ -137,22 +145,6 @@ class OllamaDiscovery:
             logger.debug("Ollama API discovery failed: %s", e)
             self.last_error = f"Ollama model listing failed at {self.base_url}: {type(e).__name__}"
         return models
-
-    async def _get_model_details(self, model_name: str) -> dict:
-        try:
-            async with httpx.AsyncClient(timeout=5.0) as client:
-                r = await client.post(f"{self.base_url}/api/show", json={"name": model_name})
-                data = r.json()
-                modelfile = data.get("modelfile", "")
-                for line in modelfile.splitlines():
-                    if line.strip().upper().startswith("PARAMETER NUM_CTX"):
-                        try:
-                            return {"num_ctx": int(line.split()[-1])}
-                        except ValueError:
-                            pass
-        except Exception:
-            pass
-        return {}
 
     # ------------------------------------------------------------------
     # Filesystem source (manifest store — may be unservable)
@@ -233,7 +225,7 @@ class OllamaDiscovery:
             model_id=model_id,
             provider_id=self.provider_id,
             display_name=model_id,
-            context_length=details.get("num_ctx", 4096),
+            context_length=details.get("num_ctx") or 8192,
             capabilities=capabilities,
             is_local=True,
             quantization=quantization,

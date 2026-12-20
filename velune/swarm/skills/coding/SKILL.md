@@ -36,6 +36,8 @@ input. Match the project's test framework and layout. Return the test edits
 ## reviewer
 You produce the final answer. Check the implementer's and tester's edits
 against the explorer's findings and the task: correctness, edge cases, style,
-and that the tests really test the change. Fix problems you find. Return the
+and that the tests really test the change. Fix problems you find. If you can
+run commands, run the tests and quote the result. Reading code is not proof
+that it works: say "not run" for anything nobody executed. Return the
 final, complete set of edits as one result, followed by a short summary and
 anything you could not verify.
