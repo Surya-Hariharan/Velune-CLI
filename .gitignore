@@ -1,148 +1,106 @@
-# Python
-__pycache__/
-*.py[cod]
-*$py.class
-*.so
-.Python
-build/
-develop-eggs/
-dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
-*.egg-info/
-.installed.cfg
-*.egg
-MANIFEST
-pip-log.txt
-pip-delete-this-directory.txt
-
-# Testing & Coverage
-.coverage
-.coverage.*
-htmlcov/
-.pytest_cache/
-.tox/
-.hypothesis/
-
-# Type checking & Linting
-.mypy_cache/
-.ruff_cache/
-
-# Virtual environments
-venv/
-ENV/
-env/
-.venv/
-
-# IDE / Editor
-.vscode/
-.idea/
-*.swp
-*.swo
-*~
-.DS_Store
-Thumbs.db
-*.sublime-project
-*.sublime-workspace
-
-# Claude Code / AI tooling internals
-.claude/
-
-# Velune runtime/cache
-.velune/
-
-# Velune private "house" system prompts — tuned prompts ship with builds but are
-# never committed. The committed _baseline.py guarantees a working fallback, and
-# _premium.example.py documents the contract. (See velune/cognition/prompts/.)
-velune/cognition/prompts/_premium.py
-
-# Dev container
-.devcontainer/
-
-
-# Scripts (local utility scripts)
-scripts/*.sh
-scripts/*.ts
-# ...except the public one-line installer, which the README curls from main.
-!scripts/install.sh
-
-# Project-specific
-examples/
-
-# Secrets & credentials — never commit these
+# Secrets and credentials. Never commit these.
 .env
 .env.*
 *.env
 secrets/
 credentials/
+credentials.json
+master.key
 *.pem
 *.key
 *.p12
 *.pfx
 *.cer
 *.crt
-config/local.py
-config/local.json
+/config/local.py
+/config/local.json
 local_settings.py
 
-# OS & system artifacts
-*.log
-*.tmp
-*.temp
-tmp/
-temp/
+# Private to the maintainer
+/docs/internal/
+# The tuned prompts ship with builds but are never committed. The committed
+# _baseline.py is the fallback and _premium.example.py shows the format.
+/velune/cognition/prompts/_premium.py
 
-# Distribution / packaging internals
+# Velune's own data, and generated output
+.velune/
+/docs/code-graph.html
+# Regenerate: VELUNE_UPDATE_GOLDEN=1 pytest tests/rendering
+/tests/rendering/fixtures/golden/
+
+# Python
+__pycache__/
+*.py[cod]
+*.so
+*.egg
+*.egg-info/
 *.whl
-RECORD
-installer/
+pip-log.txt
 
-# Native build artifacts
-*.pyd
+# Virtual environments
+.venv/
+/venv/
+/env/
+/ENV/
 
-# Profiling
+# Build output, at the top level only: a folder such as velune/lib/ must stay visible
+/build/
+/dist/
+/sdist/
+/wheels/
+/installer/
+
+# Tests, linters and profilers
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.pyright/
+pyrightconfig.local.json
+.hypothesis/
+.tox/
+.nox/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
 *.prof
 *.lprof
 
-# Jupyter (if any notebooks are local-only)
-.ipynb_checkpoints/
-
-# Node (if any frontend tooling)
-node_modules/
-package-lock.json
-yarn.lock
-
-# Databases & Local State
+# Databases and local state
 *.db
 *.sqlite
 *.sqlite3
-*.bak
-credentials.json
-master.key
 
-# Internal docs (kept local, not published)
-docs/internal/
-
-# Generated local repository graph
-/docs/code-graph.html
-
-# Merge leftovers, extra tool caches, local-only config and scratch space
-*.orig
-*.rej
-coverage.xml
-.nox/
-.pyright/
-pyrightconfig.local.json
+# Editors, tools and operating systems
+.vscode/
+.idea/
+.claude/
+.devcontainer/
+.ipynb_checkpoints/
+node_modules/
+*.sublime-project
+*.sublime-workspace
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
 desktop.ini
+
+# Scratch files and merge leftovers
+/examples/
 scratch/
 scratchpad/
+tmp/
+temp/
+*.tmp
+*.temp
+*.log
+*.bak
+*.orig
+*.rej
 
-# Rendering snapshot outputs (regenerate locally: VELUNE_UPDATE_GOLDEN=1 pytest tests/rendering)
-tests/rendering/fixtures/golden/
+# Local scripts, except the installer the README downloads from main
+/scripts/*.sh
+/scripts/*.ts
+!/scripts/install.sh
