@@ -149,8 +149,9 @@ In a test with Velune's tools on small models, `qwen2.5-coder:7b`, `qwen3:4b`, `
 `phi4-mini` read a file when asked. `mistral:7b` described the tool instead of using it, and `hermes3:3b` called it
 incorrectly. Chat-only models cannot read your files; they ask you to paste the content.
 
-**Context size.** For Ollama models, Velune picks the largest context window that still fits on your GPU, between
-8,192 and 32,768 tokens and never more than the model supports. Larger windows would push part of the model onto
+**Context size.** For Ollama models, Velune picks the largest context window that still fits on your GPU, from
+8,192 up to 131,072 tokens and never more than the model supports. A normal chat uses all of it; with a cloud
+model it sends at most 16,384 tokens per request, because those are billed (`/mode max` lifts that). Larger windows would push part of the model onto
 the CPU and slow it down. Without a GPU, or with Ollama on another machine, it uses 8,192. To choose yourself, set
 `OLLAMA_CONTEXT_LENGTH` before starting Velune, or give one model its own value with `PARAMETER num_ctx 16384` in a
 Modelfile. `/model` shows the size in use.

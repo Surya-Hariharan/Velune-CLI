@@ -31,9 +31,21 @@ async def _set_session_mode(repl: VeluneREPL, mode_enum, label: str, color: str)
     repl.console.print(
         f"[{color}]{label}[/{color}] — {config.description}\n"
         f"[dim]Model: {repl.active_model.model_id if repl.active_model else 'none'} · "
-        f"Context cap: {config.max_context_tokens:,} tokens · "
+        f"Context: {_context_label(repl)} · "
         f"Retrieval depth: {config.retrieval_depth}[/dim]"
     )
+
+
+def _context_label(repl: VeluneREPL) -> str:
+    """How much of the active model's window a turn in this mode uses."""
+    from velune.context.budget import ContextBudget
+
+    model = repl.active_model
+    if model is None:
+        return "no model selected"
+    window = int(model.context_length or 0)
+    budget = ContextBudget.for_chat(repl._mode_manager.current, window, local=bool(model.is_local))
+    return f"up to {budget.total_tokens:,} of the model's {window:,} tokens"
 
 
 async def _fast(repl: VeluneREPL) -> None:
@@ -84,7 +96,7 @@ async def cmd_mode(repl: VeluneREPL, args: str) -> None:
             f"{repl._runtime_profile.label} [dim]— {repl._runtime_profile.description}[/dim]",
         )
     table.add_row("Description", config.description)
-    table.add_row("Max context", f"{config.max_context_tokens:,} tokens")
+    table.add_row("Context per request", _context_label(repl))
     table.add_row("Compression", "on" if config.context_compression else "off")
     table.add_row("Retrieval depth", str(config.retrieval_depth))
     table.add_row("Current model", repl.active_model.model_id if repl.active_model else "none")

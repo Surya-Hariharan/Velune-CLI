@@ -237,14 +237,14 @@ async def cmd_compact(repl: VeluneREPL, args: str) -> None:
         repl._autosave(force=True)
 
 
-def _conversation_limit(repl: VeluneREPL, window: int) -> int:
+def _conversation_limit(repl: VeluneREPL, window: int, *, local: bool) -> int:
     """Tokens a turn can really send: the session mode may allow less than the window."""
     from velune.context.budget import ContextBudget
 
     modes = getattr(repl, "_mode_manager", None)
     if modes is None or window <= 0:
         return window
-    return ContextBudget.for_chat(modes.current, window).usable_tokens
+    return ContextBudget.for_chat(modes.current, window, local=local).usable_tokens
 
 
 async def maybe_auto_compact(repl: VeluneREPL, model: Any, provider: Any) -> None:
@@ -258,7 +258,7 @@ async def maybe_auto_compact(repl: VeluneREPL, model: Any, provider: Any) -> Non
     """
     try:
         window = int(getattr(model, "context_length", 0) or 0)
-        limit = _conversation_limit(repl, window)
+        limit = _conversation_limit(repl, window, local=bool(getattr(model, "is_local", False)))
         conversation = repl._conversation
         if limit <= 0 or len(conversation) <= KEEP_TAIL + 1:
             return

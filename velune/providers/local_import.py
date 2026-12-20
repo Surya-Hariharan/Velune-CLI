@@ -346,7 +346,7 @@ def _size(entry_or_path) -> int:
 
 def inspect_path(raw: str | os.PathLike[str]) -> PathInspection:
     """Classify *raw* as one of :class:`PathKind`. Bounded; never loads a model."""
-    from velune.providers.ollama_store import OllamaModelStore
+    from velune.providers.ollama_store import MANIFEST_DIRS, OllamaModelStore
 
     path = Path(raw).expanduser()
     try:
@@ -426,7 +426,7 @@ def inspect_path(raw: str | os.PathLike[str]) -> PathInspection:
     if not OllamaModelStore.is_valid_root(path):
         if OllamaModelStore.is_valid_root(path / "models"):
             store_root = path / "models"
-        elif path.name in ("manifests", "blobs") and OllamaModelStore.is_valid_root(path.parent):
+        elif path.name in (*MANIFEST_DIRS, "blobs") and OllamaModelStore.is_valid_root(path.parent):
             store_root = path.parent
         if store_root != path:
             note = f" at {store_root}"
@@ -434,6 +434,12 @@ def inspect_path(raw: str | os.PathLike[str]) -> PathInspection:
     if OllamaModelStore.is_valid_root(store_root):
         try:
             names = [m.name for m in OllamaModelStore(store_root).list_models()]
+            if not names and OllamaModelStore.is_valid_root(store_root / "models"):
+                # Ollama was once pointed here and later at the subfolder, which has the models.
+                inner = [m.name for m in OllamaModelStore(store_root / "models").list_models()]
+                if inner:
+                    store_root, names = store_root / "models", inner
+                    note = f" at {store_root}"
         except OSError as exc:
             return PathInspection(
                 store_root, PathKind.NOT_ACCESSIBLE, f"Could not read the store: {exc}"

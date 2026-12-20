@@ -1659,7 +1659,10 @@ class VeluneREPL:
         )
 
         budget = ContextBudget.for_chat(
-            self._mode_manager.current, model.context_length, reserved_tokens=tool_tokens
+            self._mode_manager.current,
+            model.context_length,
+            reserved_tokens=tool_tokens,
+            local=bool(model.is_local),
         )
 
         request = InferenceRequest(

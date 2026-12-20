@@ -100,3 +100,59 @@ def test_exists_false_for_missing_root(tmp_path):
     store = OllamaModelStore(tmp_path / "nope")
     assert store.exists() is False
     assert store.list_models() == []
+
+
+def test_a_store_with_only_the_newer_manifest_folder_is_read(tmp_path):
+    """Ollama 0.40+ names a list of formats; only the pulled one is on disk."""
+    _write_blob(tmp_path, "sha256:cfg", {"model_type": "26.1B"})
+    _write_blob(
+        tmp_path,
+        "sha256:gguf",
+        {
+            "config": {"digest": "sha256:cfg"},
+            "layers": [
+                {
+                    "mediaType": "application/vnd.ollama.image.model",
+                    "digest": "sha256:weights",
+                    "size": 7,
+                }
+            ],
+        },
+    )
+    tag = tmp_path / "manifests-v2" / "ollama.com" / "library" / "moe"
+    tag.mkdir(parents=True)
+    entries = [
+        {"digest": "sha256:absent", "format": "safetensors"},
+        {"digest": "sha256:gguf", "format": "gguf"},
+    ]
+    (tag / "latest").write_text(json.dumps({"manifests": entries}), encoding="utf-8")
+
+    assert OllamaModelStore.is_valid_root(tmp_path)
+    (model,) = OllamaModelStore(tmp_path).list_models()
+    assert (model.name, model.size_bytes) == ("moe:latest", 7)
+    assert model.model_path == tmp_path / "blobs" / "sha256-weights"
+
+
+def test_a_model_in_both_manifest_folders_is_listed_once(tmp_path):
+    _write_blob(tmp_path, "sha256:cfg", {"model_type": "7B"})
+    _write_manifest(
+        tmp_path, ("registry.ollama.ai", "library", "m", "latest"), "sha256:cfg", None, size=1
+    )
+    tag = tmp_path / "manifests-v2" / "ollama.com" / "library" / "m"
+    tag.mkdir(parents=True)
+    (tag / "latest").write_text(json.dumps({"layers": []}), encoding="utf-8")
+    assert [m.name for m in OllamaModelStore(tmp_path).list_models()] == ["m:latest"]
+
+
+def test_an_empty_store_gives_way_to_the_models_folder_inside_it(tmp_path):
+    from velune.providers.local_import import inspect_path
+
+    for folder in ("manifests", "blobs"):
+        (tmp_path / folder).mkdir()
+    inner = tmp_path / "models"
+    _write_blob(inner, "sha256:cfg", {"model_type": "7B"})
+    _write_manifest(
+        inner, ("registry.ollama.ai", "library", "m", "latest"), "sha256:cfg", None, size=1
+    )
+    found = inspect_path(tmp_path)
+    assert (found.path, found.store_models) == (inner, ["m:latest"])
