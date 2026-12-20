@@ -30,6 +30,7 @@ SUMMARY_TAG = "[CONVERSATION SUMMARY]"
 _MAX_MESSAGE_CHARS = 2_000
 _MAX_TRANSCRIPT_CHARS = 60_000
 _MAX_EXTRACT_CHARS = 6_000
+_SUMMARY_TOKENS = 1_200
 _REFUSALS = ("i cannot", "i can't", "i'm unable", "i am unable", "i don't have access")
 
 
@@ -59,7 +60,7 @@ def _split(conversation: list[dict], keep_tail: int) -> tuple[list[dict], list[d
     return list(conversation[:-keep]), list(conversation[-keep:])
 
 
-def _transcript(messages: list[dict]) -> str:
+def _transcript(messages: list[dict], max_chars: int = _MAX_TRANSCRIPT_CHARS) -> str:
     lines: list[str] = []
     for m in messages:
         content = " ".join(str(m.get("content") or "").split())
@@ -69,8 +70,8 @@ def _transcript(messages: list[dict]) -> str:
             content = content[:_MAX_MESSAGE_CHARS] + " …"
         lines.append(f"{str(m.get('role') or 'unknown').capitalize()}: {content}")
     text = "\n".join(lines)
-    if len(text) > _MAX_TRANSCRIPT_CHARS:  # keep the most recent part
-        text = "… [earlier messages omitted]\n" + text[-_MAX_TRANSCRIPT_CHARS:]
+    if len(text) > max_chars:  # keep the most recent part
+        text = "… [earlier messages omitted]\n" + text[-max_chars:]
     return text
 
 
@@ -82,7 +83,9 @@ def _prompt(transcript: str, focus: str) -> str:
         "Write a structured bullet summary that preserves:\n"
         "- the user's goals and requests, and what is still open\n"
         "- files, functions and commands that were discussed or changed\n"
+        "- the files being edited now, by path, so they can be read again\n"
         "- decisions made and why, bugs found, errors seen\n"
+        "- what was tried and failed, so it is not repeated\n"
         "- anything the user asked the assistant to remember or avoid\n"
         f"{focus_line}"
         "Omit pleasantries. Do not invent anything that is not in the conversation.\n\n"
@@ -120,15 +123,20 @@ def extractive_summary(messages: list[dict]) -> str:
 
 
 async def _model_summary(
-    provider: Any, model_id: str, messages: list[dict], focus: str, timeout: float
+    provider: Any, model_id: str, messages: list[dict], focus: str, timeout: float, window: int
 ) -> str | None:
     from velune.core.types.inference import InferenceRequest
 
+    max_chars = _MAX_TRANSCRIPT_CHARS
+    if window > 0:
+        # A small window must hold the transcript, the instructions and the summary. Three
+        # characters per token is a cautious estimate for code.
+        max_chars = min(max_chars, max(2_000, (window - _SUMMARY_TOKENS - 500) * 3))
     request = InferenceRequest(
         model_id=model_id,
-        messages=[{"role": "user", "content": _prompt(_transcript(messages), focus)}],
+        messages=[{"role": "user", "content": _prompt(_transcript(messages, max_chars), focus)}],
         temperature=0.2,
-        max_tokens=1_200,
+        max_tokens=_SUMMARY_TOKENS,
     )
     try:
         response = await asyncio.wait_for(provider.infer(request), timeout=timeout)
@@ -149,8 +157,12 @@ async def compact_conversation(
     focus: str = "",
     keep_tail: int = KEEP_TAIL,
     timeout: float = SUMMARY_TIMEOUT_S,
+    window: int = 0,
 ) -> CompactResult:
-    """Replace all but the last *keep_tail* messages with a summary, in place."""
+    """Replace all but the last *keep_tail* messages with a summary, in place.
+
+    *window* is the model's context length, or 0 when it is unknown.
+    """
     before = conversation_tokens(conversation)
     head, tail = _split(conversation, keep_tail)
     if len(head) < 2:
@@ -159,7 +171,7 @@ async def compact_conversation(
     summary: str | None = None
     method = "extractive"
     if provider is not None and model_id:
-        summary = await _model_summary(provider, model_id, head, focus, timeout)
+        summary = await _model_summary(provider, model_id, head, focus, timeout, window)
         if summary:
             method = "model"
     if not summary:
@@ -201,16 +213,23 @@ async def cmd_compact(repl: VeluneREPL, args: str) -> None:
         repl.console.print("[dim]No conversation to compact yet.[/dim]")
         return
     provider = model_id = None
+    window = 0
     try:
         model, provider = await repl._resolve_active_model_and_provider()
-        model_id = model.model_id if model is not None else None
+        if model is not None:
+            model_id = model.model_id
+            window = int(getattr(model, "context_length", 0) or 0)
     except Exception as exc:
         _log.debug("No model for /compact, using the local digest: %s", exc)
     repl.console.print("[dim]Compacting the conversation…[/dim]")
     result = await _interruptible(
         repl,
         compact_conversation(
-            repl._conversation, provider if model_id else None, model_id or "", focus=focus
+            repl._conversation,
+            provider if model_id else None,
+            model_id or "",
+            focus=focus,
+            window=window,
         ),
     )
     _render(repl, result)
@@ -218,15 +237,28 @@ async def cmd_compact(repl: VeluneREPL, args: str) -> None:
         repl._autosave(force=True)
 
 
+def _conversation_limit(repl: VeluneREPL, window: int) -> int:
+    """Tokens a turn can really send: the session mode may allow less than the window."""
+    from velune.context.budget import ContextBudget
+
+    modes = getattr(repl, "_mode_manager", None)
+    if modes is None or window <= 0:
+        return window
+    return ContextBudget.for_chat(modes.current, window).usable_tokens
+
+
 async def maybe_auto_compact(repl: VeluneREPL, model: Any, provider: Any) -> None:
-    """Compact before a turn when the conversation fills most of the window.
+    """Compact before a turn when the conversation fills most of what a turn can send.
+
+    Past that point older messages would be dropped without ever being summarised.
 
     Never raises (except a user interrupt): a failure only costs this turn its
     compaction. Retries only once the conversation has grown again, so a tail
     that alone exceeds the threshold does not cost a model call every turn.
     """
     try:
-        limit = int(getattr(model, "context_length", 0) or 0)
+        window = int(getattr(model, "context_length", 0) or 0)
+        limit = _conversation_limit(repl, window)
         conversation = repl._conversation
         if limit <= 0 or len(conversation) <= KEEP_TAIL + 1:
             return
@@ -240,7 +272,7 @@ async def maybe_auto_compact(repl: VeluneREPL, model: Any, provider: Any) -> Non
             f"[dim]Context {used / limit:.0%} full — compacting older messages…[/dim]"
         )
         result = await _interruptible(
-            repl, compact_conversation(conversation, provider, model.model_id)
+            repl, compact_conversation(conversation, provider, model.model_id, window=window)
         )
         repl._auto_compact_tokens = result.after_tokens
         _render(repl, result, auto=True)

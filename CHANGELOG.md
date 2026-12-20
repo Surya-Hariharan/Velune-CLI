@@ -51,6 +51,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   to 32,768 tokens, that keeps the model on the GPU, and asks Ollama for it; before, Ollama silently dropped the
   start of longer conversations. On an 8 GB card `qwen2.5-coder:7b` gets 24,576 and `mistral:7b` 12,288. `num_ctx`
   in a Modelfile or `OLLAMA_CONTEXT_LENGTH` overrides it. The prompt budget now also counts the tool definitions.
+- **`/compact` works on small context windows.** The text sent to be summarized now fits the model's window, and
+  the summary records which files are being edited and what was already tried. Automatic compaction also counts
+  the session mode's limit, so older messages are summarized before they would be dropped.
 - A blank reply caused by Ollama discarding a call to an unknown tool is asked once more without tools.
 - Code blocks and JSON answers from Ollama models appear as they are written, not only when the reply ends.
 - **Wrong symbols in files with non-ASCII text, with the `[parsing]` extra.** One accented letter, arrow or emoji
