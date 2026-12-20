@@ -355,7 +355,7 @@ See [docs/mcp.md](https://github.com/Surya-Hariharan/Velune-CLI/blob/main/docs/m
 `~/.velune/velune.toml`. A value in the file takes precedence over a `VELUNE_*` environment variable (nested keys use
 `__`, for example `VELUNE_EXECUTION__MODE=plan`), and both override the built-in defaults. Read and change values with
 `velune config show|get|set`. The repository's
-[velune.toml](https://github.com/Surya-Hariharan/Velune-CLI/blob/main/velune.toml) shows the common settings at their
+[velune.example.toml](velune.example.toml) shows the common settings at their
 defaults, with explanations; integration settings are documented in the [Docker](docker.md), [database](database.md) and
 [HTTP](http.md) guides.
 
