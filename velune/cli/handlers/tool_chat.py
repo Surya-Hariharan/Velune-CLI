@@ -791,6 +791,7 @@ async def _prompt_batch(repl: VeluneREPL, ui: _ToolActivityUI, items: list) -> b
         answer = await single_select(
             "Approve all?",
             [Option(id="n", label="No — reject all"), Option(id="y", label="Yes — approve all")],
+            docked=True,
         )
     except KeyboardInterrupt:
         raise
@@ -841,7 +842,7 @@ async def _prompt_sensitive(
     if not is_interactive_tty():
         return Approval.DENY
     try:
-        answer = await single_select("Proceed?", options, subtitle=tool_name)
+        answer = await single_select("Proceed?", options, subtitle=tool_name, docked=True)
     except KeyboardInterrupt:
         raise
     except Exception as exc:
@@ -929,6 +930,7 @@ async def _prompt_approval(
                 Option(id="a", label=f"Always — allow {name} for this session"),
             ],
             subtitle=name,
+            docked=True,
         )
     except KeyboardInterrupt:
         # A real interrupt must abort the turn, not read as a silent denial.

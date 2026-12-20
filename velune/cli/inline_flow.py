@@ -37,7 +37,8 @@ from prompt_toolkit.document import Document
 from prompt_toolkit.filters import Condition
 from prompt_toolkit.formatted_text import StyleAndTextTuples
 from prompt_toolkit.key_binding import KeyBindings
-from prompt_toolkit.layout.containers import ConditionalContainer
+from prompt_toolkit.layout.containers import ConditionalContainer, Window
+from prompt_toolkit.layout.controls import FormattedTextControl
 
 from velune.cli import design
 from velune.cli.interactive import panel
@@ -83,6 +84,8 @@ class _Stage:
     # than a navigation filter — drives masking and the prompt caret label.
     entry: bool = False
     masked: bool = False
+    # Drawn below the conversation instead of floating over it.
+    docked: bool = False
 
     def initial_text(self) -> str:
         """Text the prompt box is seeded with when this step opens."""
@@ -114,8 +117,9 @@ class _Stage:
 class _SelectStage(_Stage):
     """Pick one row. The prompt buffer is the palette's search query."""
 
-    def __init__(self, widget: PaletteSelectWidget) -> None:
+    def __init__(self, widget: PaletteSelectWidget, docked: bool = False) -> None:
         self._widget = widget
+        self.docked = docked
         self.frame_title = widget.frame_title or widget.title
         # Seeded with the widget's starting filter, not None: sync() resets the
         # highlight whenever the query changes, so treating the very first sync
@@ -142,7 +146,7 @@ class _SelectStage(_Stage):
         self._widget.move(delta)
 
     def results(self) -> StyleAndTextTuples:
-        return self._widget.render_results()
+        return self._widget.render_rows() if self.docked else self._widget.render_results()
 
     def details(self) -> StyleAndTextTuples:
         return self._widget.render_details()
@@ -326,6 +330,7 @@ class InlineFlow:
         filterable: bool = False,
         initial_index: int = 0,
         frame_title: str = "",
+        docked: bool = False,
     ) -> WidgetResult:
         widget = PaletteSelectWidget(
             title=title,
@@ -341,9 +346,11 @@ class InlineFlow:
             initial_index=initial_index,
             frame_title=frame_title,
         )
-        return await self._run(_SelectStage(widget))
+        return await self._run(_SelectStage(widget, docked))
 
-    async def confirm(self, question: str, *, hint: str = "", default: bool = True) -> WidgetResult:
+    async def confirm(
+        self, question: str, *, hint: str = "", default: bool = True, docked: bool = False
+    ) -> WidgetResult:
         """Yes/No, as a two-row palette step so it matches the steps around it."""
         options = [
             Option("yes", "Yes", hint or "Confirm and continue"),
@@ -354,6 +361,7 @@ class InlineFlow:
             options,
             initial_index=0 if default else 1,
             frame_title=question,
+            docked=docked,
         )
         if chosen in (BACK, CANCEL):
             return chosen
@@ -510,6 +518,20 @@ class InlineFlow:
         self._stage.sync(self._text())
         return self._stage.details()
 
+    def is_docked(self) -> bool:
+        return self._stage is not None and self._stage.docked
+
+    def docked_container(self) -> ConditionalContainer:
+        """The panel as a layout row: the conversation above it shrinks and stays readable."""
+        rows = Window(
+            FormattedTextControl(self._render_results),
+            dont_extend_height=True,
+            style=panel.PANEL_STYLE,
+        )
+        return ConditionalContainer(
+            panel.framed(rows, self.frame_title), filter=Condition(self.is_docked)
+        )
+
     def container(self) -> ConditionalContainer:
         # Same chrome as the standalone palette (interactive.panel) and the
         # same geometry as the `/` command palette float, so a flow reached
@@ -521,7 +543,7 @@ class InlineFlow:
                 # on screen ("CONNECT PROVIDER" → "ANTHROPIC KEY").
                 self.frame_title,
             ),
-            filter=Condition(self.is_active),
+            filter=Condition(lambda: self.is_active() and not self.is_docked()),
         )
 
     # ── keys ─────────────────────────────────────────────────────────

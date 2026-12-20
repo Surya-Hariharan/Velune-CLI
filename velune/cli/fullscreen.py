@@ -906,6 +906,7 @@ class FullscreenREPLUI:
             content=HSplit(
                 [
                     self._conversation_window,
+                    *([inline_flow.docked_container()] if inline_flow is not None else []),
                     Window(
                         FormattedTextControl(self._render_status),
                         height=1,

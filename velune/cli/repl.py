@@ -198,7 +198,10 @@ class VeluneREPL:
             "that can run local commands and redirect API traffic.[/dim]"
         )
         try:
-            decision = await interactive.confirm("Trust this directory?", default=False) is True
+            decision = (
+                await interactive.confirm("Trust this directory?", default=False, docked=True)
+                is True
+            )
         except Exception:
             decision = False
 

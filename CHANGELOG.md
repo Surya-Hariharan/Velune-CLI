@@ -56,6 +56,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **`/compact` works on small context windows.** The text sent to be summarized now fits the model's window, and
   the summary records which files are being edited and what was already tried. Automatic compaction also counts
   the session mode's limit, so older messages are summarized before they would be dropped.
+- **Approval questions no longer cover what they ask about.** They floated over the top of the conversation, which
+  could hide the diff or command you were approving. They now open below it, with their full text.
 - A blank reply caused by Ollama discarding a call to an unknown tool is asked once more without tools.
 - Code blocks and JSON answers from Ollama models appear as they are written, not only when the reply ends.
 - **Wrong symbols in files with non-ASCII text, with the `[parsing]` extra.** One accented letter, arrow or emoji

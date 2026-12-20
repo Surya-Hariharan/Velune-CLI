@@ -37,7 +37,7 @@ def relaunch(launch, **kw):
     deadline = time.time() + flows.STARTUP_TIMEOUT
     while time.time() < deadline:
         t = s.text()
-        if "Trust this directory?" in t and "trust" not in handled:
+        if "TRUST THIS DIRECTORY?" in t and "trust" not in handled:
             handled.add("trust")
             s.type("n")
             s.key("enter")

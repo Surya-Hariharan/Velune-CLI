@@ -36,7 +36,7 @@ async def confirm_destructive(repl: VeluneREPL, prompt: str, *, default: bool = 
         return False
 
     try:
-        answer = await confirm(prompt.strip(), default=default)
+        answer = await confirm(prompt.strip(), default=default, docked=True)
     except Exception:
         return False
 
