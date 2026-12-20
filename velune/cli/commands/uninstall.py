@@ -5,20 +5,11 @@ Thin CLI surface over :mod:`velune.lifecycle.uninstall`. No purge option exists.
 
 from __future__ import annotations
 
-import json
 import sys
 
 import typer
 
-from velune.lifecycle.errors import LifecycleResult
-
-
-def _emit(result: LifecycleResult, as_json: bool) -> None:
-    if as_json:
-        typer.echo(json.dumps(result.to_dict(), indent=2))
-    else:
-        typer.echo(result.render_text(), err=not result.ok)
-    raise typer.Exit(int(result.exit_code))
+from velune.cli.commands._result import emit_result
 
 
 def _ask(text: str) -> bool:
@@ -51,4 +42,4 @@ def uninstall_cmd(
     from velune.lifecycle.uninstall import run_uninstall
 
     interactive = sys.stdin.isatty() and sys.stdout.isatty() and not json_output
-    _emit(run_uninstall(confirm=_ask if interactive else None, assume_yes=yes), json_output)
+    emit_result(run_uninstall(confirm=_ask if interactive else None, assume_yes=yes), json_output)

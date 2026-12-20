@@ -7,20 +7,11 @@ confirmation phrase. See ``docs/data-inventory.md``.
 
 from __future__ import annotations
 
-import json
 import sys
 
 import typer
 
-from velune.lifecycle.errors import LifecycleResult
-
-
-def _emit(result: LifecycleResult, as_json: bool) -> None:
-    if as_json:
-        typer.echo(json.dumps(result.to_dict(), indent=2))
-    else:
-        typer.echo(result.render_text(), err=not result.ok)
-    raise typer.Exit(int(result.exit_code))
+from velune.cli.commands._result import emit_result
 
 
 def _ask(preview: str) -> str:
@@ -67,7 +58,7 @@ def purge_data_cmd(
     from velune.lifecycle.purge import run_purge
 
     interactive = sys.stdin.isatty() and sys.stdout.isatty() and not json_output
-    _emit(
+    emit_result(
         run_purge(
             tuple(category),
             execute=execute,

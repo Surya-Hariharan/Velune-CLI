@@ -142,16 +142,6 @@ class PaletteSelectWidget(SelectWidget):
             )
         return self._container
 
-    def footer_hint(self) -> str:
-        parts = ["↑↓ navigate"]
-        if self.multiple:
-            parts.append("Space toggle")
-        parts.append("Enter " + ("continue" if self.multiple else "select"))
-        parts.append("Esc back")
-        if self.filterable:
-            parts.append("type to filter")
-        return "  ·  ".join(parts)
-
 
 def _clip(text: str, width: int) -> str:
     if len(text) <= width:

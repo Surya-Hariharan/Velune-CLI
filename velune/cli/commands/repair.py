@@ -7,19 +7,9 @@ tool installation before changing anything.
 
 from __future__ import annotations
 
-import json
-
 import typer
 
-from velune.lifecycle.errors import LifecycleResult
-
-
-def _emit(result: LifecycleResult, as_json: bool) -> None:
-    if as_json:
-        typer.echo(json.dumps(result.to_dict(), indent=2))
-    else:
-        typer.echo(result.render_text(), err=not result.ok)
-    raise typer.Exit(int(result.exit_code))
+from velune.cli.commands._result import emit_result
 
 
 def repair_cmd(
@@ -38,4 +28,4 @@ def repair_cmd(
     """
     from velune.lifecycle.repair import run_repair
 
-    _emit(run_repair(), json_output)
+    emit_result(run_repair(), json_output)
