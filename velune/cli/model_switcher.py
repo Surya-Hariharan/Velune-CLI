@@ -143,6 +143,7 @@ class ModelSwitcher:
             return
         model = st.models[st.index]
         st.visible = False
+        self._repl.active_model = st.original  # only a preview until the switch succeeds
         from velune.cli.handlers.model import activate_model
 
         asyncio.create_task(activate_model(self._repl, model))

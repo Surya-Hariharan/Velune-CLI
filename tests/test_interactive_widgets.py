@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
+
 from velune.cli.interactive.widgets import ConfirmWidget, Option, SelectWidget, TextInputWidget
 from velune.providers import catalog
 
@@ -175,3 +177,24 @@ def test_catalog_recommended_free_start_never_reorders_list():
     names = [p.display_name for p in catalog.list_providers_alphabetical()]
     assert names == sorted(names, key=str.lower)
     assert isinstance(catalog.RECOMMENDED_FREE_START, tuple)
+
+
+async def test_the_repl_redraws_after_a_second_application_closes():
+    from types import SimpleNamespace
+
+    from velune.cli.interactive import host
+
+    events: list[str] = []
+
+    async def run_async() -> None:
+        events.append("picker")
+        raise KeyboardInterrupt
+
+    owner = object()
+    host.install(owner, repaint=lambda: events.append("repaint"))
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            await host.run_over(SimpleNamespace(run_async=run_async))
+    finally:
+        host.uninstall(owner)
+    assert events == ["picker", "repaint"]

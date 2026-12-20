@@ -89,7 +89,7 @@ def _render_quick_summary(repl: VeluneREPL, summary: dict) -> None:
     tech = summary.get("tech_stack")
     if isinstance(tech, dict):
         for key, val in tech.items():
-            if not val:
+            if not val or str(key).endswith("_claims"):  # only the evidence for the values
                 continue
             if isinstance(val, list | tuple):
                 val = ", ".join(map(str, val))
@@ -345,8 +345,8 @@ def _render_repo_detected_banner(repl: VeluneREPL, summary: dict) -> list[str]:
         badges.append(str(summary["project_type"]))
     tech = summary.get("tech_stack")
     if isinstance(tech, dict):
-        for val in tech.values():
-            if not val:
+        for key, val in tech.items():
+            if not val or str(key).endswith("_claims"):
                 continue
             if isinstance(val, list | tuple):
                 badges.extend(str(v) for v in val)

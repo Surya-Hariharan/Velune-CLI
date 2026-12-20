@@ -619,7 +619,9 @@ async def _show_model_picker(
         mouse_support=True,
     )
 
-    await app.run_async()
+    from velune.cli.interactive import host
+
+    await host.run_over(app)
     return result[0]
 
 

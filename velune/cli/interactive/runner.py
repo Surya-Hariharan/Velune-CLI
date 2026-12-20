@@ -20,6 +20,7 @@ from prompt_toolkit.layout.containers import HSplit, Window
 from prompt_toolkit.layout.controls import FormattedTextControl
 
 from velune.cli import design
+from velune.cli.interactive import host
 from velune.cli.interactive.keys import common_bindings
 from velune.cli.interactive.result import BACK, CANCEL
 from velune.cli.interactive.tty import is_interactive_tty
@@ -131,7 +132,7 @@ async def run_standalone(
         input=input,
         output=output,
     )
-    await app.run_async()
+    await host.run_over(app)
     return result.get("value", CANCEL)
 
 
@@ -227,7 +228,7 @@ async def run_with_status(
 
     driver = asyncio.ensure_future(_drive())
     try:
-        await app.run_async()
+        await host.run_over(app)
     finally:
         # The driver owns the outcome; awaiting it here propagates a failure or
         # a cancellation to our caller instead of leaving a detached task.

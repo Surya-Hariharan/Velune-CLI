@@ -820,7 +820,7 @@ class VeluneREPL:
             # is no Application for a flow to draw into, so it falls back to
             # its own standalone-Application path automatically (see
             # velune.cli.interactive.host's module docstring).
-            interactive_host.install(self._inline_flow)
+            interactive_host.install(self._inline_flow, repaint=ui.repaint)
 
         restore_active_model(self)
         self._warn_if_credentials_unreadable()
