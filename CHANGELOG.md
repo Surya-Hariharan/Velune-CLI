@@ -21,6 +21,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   went from 31 to 8 seconds (34 to 11 with the `[parsing]` extra), the background refresh after an edit from
   about 4 to 1 second, and reading the repository summary for a prompt from about 400 to 10 milliseconds when
   nothing has changed. The prompt-injection scan of indexed files makes exactly the same decisions as before.
+- **Long tool results keep every field.** A long result used to be cut at a fixed length, so a noisy `stdout` could
+  hide `stderr`. Structured results now keep all their fields and only the long ones are shortened.
 
 ### Removed
 

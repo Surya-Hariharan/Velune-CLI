@@ -37,6 +37,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
 from velune.core.types.inference import InferenceRequest, InferenceResponse, ToolCall
+from velune.orchestration.result_fit import fit_result
 from velune.tools.base.tool import (
     BaseTool,
     ToolBlockedError,
@@ -623,11 +624,8 @@ class ToolLoopRunner:
         from velune.core.redaction import redact_secrets
 
         text = redact_secrets(text)
-        if len(text) > self._max_result_chars:
-            text = (
-                text[: self._max_result_chars]
-                + f"\n… [truncated {len(text) - self._max_result_chars} characters]"
-            )
+        # After redaction, so a cut can never split a secret past the redactor.
+        text = fit_result(text, self._max_result_chars)
         duration = (time.perf_counter() - start) * 1000.0
         self._emit(
             "tool_end",
