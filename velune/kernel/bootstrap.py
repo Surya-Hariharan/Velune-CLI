@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from velune.core.background import stop_requested
 from velune.kernel.config import VeluneConfig
 from velune.kernel.lifecycle import LifecycleCoordinator
 from velune.kernel.registry import ServiceContainer
@@ -65,6 +66,9 @@ class RuntimeBootstrapper:
 
         resolved = self._topological_sort()
         for module in resolved:
+            if stop_requested():
+                _logger.debug("Closing: the remaining subsystems are not started.")
+                return
             try:
                 instance = module.factory(env)
                 mark(f"module: {module.name}")

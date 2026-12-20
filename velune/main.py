@@ -281,6 +281,9 @@ def main() -> None:
         # command *runs* are handled by Typer and intentionally not caught here.
         _fatal_environment_error(exc)
 
+    from velune.core.background import claim_process
+
+    claim_process()
     cli()
 
 

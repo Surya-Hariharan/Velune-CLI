@@ -147,11 +147,11 @@ class SQLiteConnectionPool:
         if self._write_conn is not None:
             try:
                 await self._write_conn.commit()
-                await self._write_conn.close()
             except Exception as exc:
-                logger.error("Error closing write connection: %s", exc)
+                logger.error("Error committing pending writes: %s", exc)
             finally:
-                self._write_conn = None
+                # Closed even when the commit failed: an open connection keeps its thread alive.
+                await self._close_quietly()
         logger.info("SQLiteConnectionPool shut down.")
 
     # Lifecycle protocol aliases (used by LifecycleCoordinator)
@@ -191,11 +191,13 @@ class SQLiteConnectionPool:
         single writer, so there is no lock here.
         """
         conn = await aiosqlite.connect(str(self._db_path))
-        conn.row_factory = sqlite3.Row
-        await conn.execute("PRAGMA journal_mode=WAL")
-        await conn.execute("PRAGMA foreign_keys=ON")
-        await conn.execute("PRAGMA busy_timeout=5000")
+        # Everything after the connect is inside the try: a connection left open by a
+        # cancelled PRAGMA keeps its (non-daemon) thread, and so the process, alive.
         try:
+            conn.row_factory = sqlite3.Row
+            await conn.execute("PRAGMA journal_mode=WAL")
+            await conn.execute("PRAGMA foreign_keys=ON")
+            await conn.execute("PRAGMA busy_timeout=5000")
             yield conn
         finally:
             await conn.close()

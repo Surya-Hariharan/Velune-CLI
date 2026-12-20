@@ -7,6 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from velune.cognition.firewall import CognitiveFirewall
+from velune.core.background import raise_if_stopping
 from velune.core.pyast import parse_or_none
 from velune.repository.file_scan import sha256_file as _sha256_file
 from velune.repository.parser import RepositorySnapshotParser
@@ -143,6 +144,8 @@ class RepositoryIndexer:
         _processed = 0
 
         for file_path in code_files:
+            # Before the cache is written, so the last complete one stays in place.
+            raise_if_stopping()
             rel_path = str(file_path.relative_to(self.root_path)).replace("\\", "/")
 
             # SECURITY: hard gate — never index secret/credential files, even if

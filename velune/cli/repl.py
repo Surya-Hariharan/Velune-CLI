@@ -16,6 +16,7 @@ import asyncio
 import logging
 import time
 import uuid
+from collections.abc import Awaitable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -967,6 +968,9 @@ class VeluneREPL:
                     else:
                         self.console.print(render_unexpected_error(e))
         finally:
+            from velune.core.background import request_stop
+
+            request_stop()  # indexing and warm-up stop at their next safe point
             interactive_host.uninstall(self._inline_flow)  # no-op if never installed
             self._interrupts.uninstall()
             try:
@@ -992,6 +996,15 @@ class VeluneREPL:
     def _print_interrupted_frame(self) -> None:
         self.console.print("[dim]╭─[/dim] [yellow]Generation interrupted[/yellow]")
         self.console.print("[dim]╰─[/dim] [dim]Ready for next command[/dim]")
+
+    async def _within(self, seconds: float, step: str, work: Awaitable[Any]) -> None:
+        """Await one shutdown step for at most *seconds*; a slow one never blocks the exit."""
+        try:
+            await asyncio.wait_for(work, seconds)
+        except (asyncio.TimeoutError, TimeoutError):  # distinct classes before 3.11
+            _log.warning("%s did not finish within %.0fs at exit; continuing.", step, seconds)
+        except Exception as exc:
+            _log.debug("%s failed at exit (non-fatal): %s", step, exc)
 
     async def _shutdown_repl(self) -> None:
         try:
@@ -1032,24 +1045,14 @@ class VeluneREPL:
             self._archive_current_session()
         except Exception as exc:
             _log.warning("Session archive on exit failed: %s", exc)
-        await self._end_episodic_session()
+        await self._within(5.0, "Closing the session record", self._end_episodic_session())
 
         if self._mcp_watch_task is not None and not self._mcp_watch_task.done():
             self._mcp_watch_task.cancel()
-            try:
-                await self._mcp_watch_task
-            except (asyncio.CancelledError, Exception):
-                pass
+            await asyncio.wait([self._mcp_watch_task], timeout=5.0)
 
-        try:
-            await self._mcp_registry.disconnect_all()
-        except Exception as exc:
-            _log.debug("MCP disconnect error (non-fatal): %s", exc)
-
-        try:
-            await self._resource_manager.disconnect_all()
-        except Exception as exc:
-            _log.debug("Resource disconnect error (non-fatal): %s", exc)
+        await self._within(10.0, "MCP disconnect", self._mcp_registry.disconnect_all())
+        await self._within(10.0, "Resource disconnect", self._resource_manager.disconnect_all())
 
         self.console.print("[dim]Stopping background tasks...[/dim]")
 
