@@ -1008,12 +1008,14 @@ fn batch_mem_op_peer_context_teardown_survives_alloc_churn() {
         .unwrap();
     keep0.stream_synchronize(&s0).unwrap();
     keep1.stream_synchronize(&s1).unwrap();
+    let host =
+        std::ptr::NonNull::new(flags.host_ptr()).expect("mapped flags must have a host address");
+    assert!(host.as_ptr().cast::<u32>().is_aligned());
+    assert!(flags.bytes() >= 64 + std::mem::size_of::<u32>());
+    // SAFETY: both streams have completed and both aligned words lie in the live allocation.
     unsafe {
-        assert_eq!(std::ptr::read_volatile(flags.host_ptr().cast::<u32>()), 7);
-        assert_eq!(
-            std::ptr::read_volatile(flags.host_ptr().add(64).cast::<u32>()),
-            7
-        );
+        assert_eq!(std::ptr::read_volatile(host.cast::<u32>().as_ptr()), 7);
+        assert_eq!(std::ptr::read_volatile(host.add(64).cast::<u32>().as_ptr()), 7);
     }
     drop(s1);
     drop(s0);

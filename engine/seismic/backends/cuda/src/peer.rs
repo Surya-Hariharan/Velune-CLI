@@ -11,6 +11,7 @@ use crate::driver::{
     WordOperation,
 };
 use std::ffi::{c_int, c_uint, c_void, CString};
+use std::ptr::NonNull;
 use std::sync::{Arc, Mutex};
 
 /// `CU_STREAM_NON_BLOCKING`.
@@ -373,12 +374,16 @@ impl PeerContext {
             if let Some(mapping) =
                 seismic_memory::SharedHostMapping::allocate(alloc_bytes, self.host_numa_node())
             {
-                let ptr = mapping.as_ptr();
+                let ptr = NonNull::new(mapping.as_ptr()).ok_or_else(|| DriverError {
+                    operation: "portable mapped host allocation",
+                    code: 0,
+                    description: "shared host mapping returned a null pointer".into(),
+                })?;
                 let map_len = mapping.mapped_len();
                 let reg = unsafe {
                     self.context.driver.check(
                         (self.context.driver.host_register)(
-                            ptr.cast(),
+                            ptr.as_ptr().cast(),
                             map_len,
                             CU_MEMHOSTREGISTER_PORTABLE_DEVICEMAP,
                         ),
@@ -411,10 +416,16 @@ impl PeerContext {
                 (self.context.driver.host_alloc)(&mut host, alloc_bytes, flags),
                 "portable mapped host allocation",
             )?;
-            std::ptr::write_bytes(host.cast::<u8>(), 0, alloc_bytes);
         }
+        let host = NonNull::new(host.cast::<u8>()).ok_or_else(|| DriverError {
+            operation: "portable mapped host allocation",
+            code: 0,
+            description: "CUDA returned a null host pointer after successful allocation".into(),
+        })?;
+        // SAFETY: CUDA successfully allocated alloc_bytes writable bytes at host.
+        unsafe { std::ptr::write_bytes(host.as_ptr(), 0, alloc_bytes) };
         Ok(PortableMapped {
-            host: host.cast(),
+            host,
             bytes: alloc_bytes,
             peer_views: Mutex::new(Vec::new()),
             backing: PortableMappedBacking::CudaHostAlloc,
@@ -809,7 +820,7 @@ impl Drop for PeerDeviceBuffer {
 
 /// Portable, device-mapped pinned host memory (`CU_MEMHOSTALLOC_PORTABLE | CU_MEMHOSTALLOC_DEVICEMAP`).
 pub struct PortableMapped {
-    host: *mut u8,
+    host: NonNull<u8>,
     bytes: usize,
     peer_views: Mutex<Vec<PeerMappedView>>,
     backing: PortableMappedBacking,
@@ -822,7 +833,7 @@ unsafe impl Sync for PortableMapped {}
 impl PortableMapped {
     /// Host pointer to the start of the allocation.
     pub fn host_ptr(&self) -> *mut u8 {
-        self.host
+        self.host.as_ptr()
     }
 
     /// Allocation size in bytes.
@@ -919,7 +930,7 @@ impl PortableMapped {
         let mut dev_ptr = 0u64;
         unsafe {
             ctx.context.driver.check(
-                (ctx.context.driver.host_device_pointer)(&mut dev_ptr, self.host.cast(), 0),
+                (ctx.context.driver.host_device_pointer)(&mut dev_ptr, self.host_ptr().cast(), 0),
                 "portable mapped device pointer",
             )?;
         }
@@ -940,12 +951,12 @@ impl Drop for PortableMapped {
                 if let Ok(_current) = self.context.enter() {
                     let _changing = self.context.changing_memory();
                     unsafe {
-                        (self.context.driver.free_host)(self.host.cast());
+                        (self.context.driver.free_host)(self.host_ptr().cast());
                     }
                 }
             }
             PortableMappedBacking::SharedRegistered(mapping) => {
-                let host = self.host;
+                let host = self.host_ptr();
                 let driver = &self.context.driver;
                 let context = &self.context;
                 let mut mapping = Some(mapping);

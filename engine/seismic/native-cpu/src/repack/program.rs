@@ -38,6 +38,7 @@
 use seismic_lang::registry::{self, ExternalPacketLayout, RepresentationConversion};
 use seismic_lang::repack::{slot, PacketBit, PacketValues, RepackOp, RepackShape, STACK};
 use std::num::NonZeroU32;
+use std::ptr::NonNull;
 
 /// Bytes of a vector step: an output block, a term's input window, a
 /// span's least length.
@@ -843,16 +844,18 @@ impl ByteMoves {
                 take_packed::<S, VECS, SEGMENTED>(&mut bytes, shifted, inputs, origin, step, Taking::Shifted);
             }
             // SAFETY: (all below) the block lies in its segment.
-            let output = |origin: Origin| unsafe {
-                outputs[block.segment as usize + origin.output_segment]
-                    .add(block.output as usize + origin.output)
+            let output = |origin: Origin| {
+                let segment = NonNull::new(outputs[block.segment as usize + origin.output_segment])
+                    .expect("repack output segment must be present");
+                unsafe { segment.add(block.output as usize + origin.output) }
             };
-            let mut next = output(origin);
+            let mut next = output(origin).as_ptr();
             for (vec_idx, vec_bytes) in bytes.into_iter().enumerate() {
                 if SEGMENTED {
-                    let mut ptrs = [std::ptr::null_mut(); 4];
-                    for lane in 0..S::PACK {
-                        ptrs[lane] = output(origin.then(step, vec_idx * S::PACK + lane));
+                    let first = vec_idx * S::PACK;
+                    let mut ptrs = [output(origin.then(step, first)); 4];
+                    for (lane, ptr) in ptrs[..S::PACK].iter_mut().enumerate().skip(1) {
+                        *ptr = output(origin.then(step, first + lane));
                     }
                     unsafe { S::store_packed(&ptrs, vec_bytes) };
                 } else if contiguous_out {
@@ -860,11 +863,13 @@ impl ByteMoves {
                     next = ptr.wrapping_add(S::PACK * BLOCK);
                     unsafe { S::store_contiguous(ptr, vec_bytes) };
                 } else {
-                    let mut ptrs = [std::ptr::null_mut(); 4];
-                    for lane in 0..S::PACK {
-                        ptrs[lane] = next;
-                        next = next.wrapping_add(step.output as usize);
+                    let stride = step.output as usize;
+                    let first = NonNull::new(next).expect("repack output segment must be present");
+                    let mut ptrs = [first; 4];
+                    for (lane, ptr) in ptrs[..S::PACK].iter_mut().enumerate().skip(1) {
+                        *ptr = unsafe { first.add(lane * stride) };
                     }
+                    next = next.wrapping_add(S::PACK * stride);
                     unsafe { S::store_packed(&ptrs, vec_bytes) };
                 }
             }
@@ -1057,7 +1062,7 @@ unsafe fn copy_span<S: vector::Simd, const BLOCKS: usize>(
 /// NEON on aarch64, and runtime-dispatched SSSE3 / AVX2+F16C / AVX-512BW on
 /// x86-64.
 mod vector {
-    use super::CHUNK;
+    use super::{NonNull, CHUNK};
 
     /// Vector backend for [`super::ByteMoves`] and value evaluation.
     /// Each `Self::Vec` packs `Self::PACK` independent 16-byte blocks.
@@ -1081,7 +1086,8 @@ mod vector {
         unsafe fn store_contiguous(at: *mut u8, v: Self::Vec);
         unsafe fn broadcast_16(at: *const u8) -> Self::Vec;
         unsafe fn load_packed(ptrs: &[*const u8; 4]) -> Self::Vec;
-        unsafe fn store_packed(ptrs: &[*mut u8; 4], v: Self::Vec);
+        /// The first PACK pointers each address a writable 16-byte output block.
+        unsafe fn store_packed(ptrs: &[NonNull<u8>; 4], v: Self::Vec);
         unsafe fn or(a: Self::Vec, b: Self::Vec) -> Self::Vec;
         unsafe fn select(mask: Self::Vec, a: Self::Vec, b: Self::Vec) -> Self::Vec;
         unsafe fn pick(table: Self::Vec, indices: Self::Vec) -> Self::Vec;
@@ -1119,7 +1125,7 @@ mod vector {
 
     #[cfg(target_arch = "aarch64")]
     mod neon {
-        use super::{Simd, CHUNK};
+        use super::{NonNull, Simd, CHUNK};
         use std::arch::aarch64::*;
 
         #[derive(Clone, Copy)]
@@ -1174,8 +1180,8 @@ mod vector {
                 unsafe { vld1q_u8(ptrs[0]) }
             }
             #[inline(always)]
-            unsafe fn store_packed(ptrs: &[*mut u8; 4], v: Self::Vec) {
-                unsafe { vst1q_u8(ptrs[0], v) }
+            unsafe fn store_packed(ptrs: &[NonNull<u8>; 4], v: Self::Vec) {
+                unsafe { vst1q_u8(ptrs[0].as_ptr(), v) }
             }
             #[inline(always)]
             unsafe fn or(a: Self::Vec, b: Self::Vec) -> Self::Vec {
@@ -1247,7 +1253,7 @@ mod vector {
 
     #[cfg(target_arch = "x86_64")]
     mod x86 {
-        use super::{Simd, CHUNK};
+        use super::{NonNull, Simd, CHUNK};
         use std::arch::x86_64::*;
 
         #[derive(Clone, Copy)]
@@ -1312,8 +1318,8 @@ mod vector {
             }
             #[inline]
             #[target_feature(enable = "ssse3")]
-            unsafe fn store_packed(ptrs: &[*mut u8; 4], v: Self::Vec) {
-                unsafe { _mm_storeu_si128(ptrs[0].cast(), v) }
+            unsafe fn store_packed(ptrs: &[NonNull<u8>; 4], v: Self::Vec) {
+                unsafe { _mm_storeu_si128(ptrs[0].as_ptr().cast(), v) }
             }
             #[inline]
             #[target_feature(enable = "ssse3")]
@@ -1490,10 +1496,10 @@ mod vector {
             }
             #[inline]
             #[target_feature(enable = "avx2,f16c")]
-            unsafe fn store_packed(ptrs: &[*mut u8; 4], v: Self::Vec) {
+            unsafe fn store_packed(ptrs: &[NonNull<u8>; 4], v: Self::Vec) {
                 unsafe {
-                    _mm_storeu_si128(ptrs[0].cast(), _mm256_castsi256_si128(v));
-                    _mm_storeu_si128(ptrs[1].cast(), _mm256_extracti128_si256::<1>(v));
+                    _mm_storeu_si128(ptrs[0].as_ptr().cast(), _mm256_castsi256_si128(v));
+                    _mm_storeu_si128(ptrs[1].as_ptr().cast(), _mm256_extracti128_si256::<1>(v));
                 }
             }
             #[inline]
@@ -1652,14 +1658,14 @@ mod vector {
             }
             #[inline]
             #[target_feature(enable = "avx512bw,avx512vl,avx2,f16c")]
-            unsafe fn store_packed(ptrs: &[*mut u8; 4], v: Self::Vec) {
+            unsafe fn store_packed(ptrs: &[NonNull<u8>; 4], v: Self::Vec) {
                 unsafe {
                     let lo = _mm512_castsi512_si256(v);
                     let hi = _mm512_extracti64x4_epi64::<1>(v);
-                    _mm_storeu_si128(ptrs[0].cast(), _mm256_castsi256_si128(lo));
-                    _mm_storeu_si128(ptrs[1].cast(), _mm256_extracti128_si256::<1>(lo));
-                    _mm_storeu_si128(ptrs[2].cast(), _mm256_castsi256_si128(hi));
-                    _mm_storeu_si128(ptrs[3].cast(), _mm256_extracti128_si256::<1>(hi));
+                    _mm_storeu_si128(ptrs[0].as_ptr().cast(), _mm256_castsi256_si128(lo));
+                    _mm_storeu_si128(ptrs[1].as_ptr().cast(), _mm256_extracti128_si256::<1>(lo));
+                    _mm_storeu_si128(ptrs[2].as_ptr().cast(), _mm256_castsi256_si128(hi));
+                    _mm_storeu_si128(ptrs[3].as_ptr().cast(), _mm256_extracti128_si256::<1>(hi));
                 }
             }
             #[inline]
