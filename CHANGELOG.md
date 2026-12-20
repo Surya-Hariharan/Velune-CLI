@@ -42,6 +42,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Removed
 
+- **Commands that did the same as another one.** Typing an old name tells you what to use.
+
+  | Removed | Use |
+  | --- | --- |
+  | `health`, `doctor network`, `doctor providers`, `provider test all` | `provider status` |
+  | `doctor check` | `doctor` (its `--json` is now always the full report) |
+  | `logs recent` | `logs` |
+  | `quota` | `usage --budget <usd>` |
+  | `onboard` | `setup`, which now also continues an unfinished setup |
+  | `provider edit`, `provider api` | `provider add`, `provider inspect` |
+  | `provider backup`, `provider restore` | `backup --include providers --with-secrets`, `restore` |
+  | `models refresh` | `models scan`, which now saves the list |
+  | `models health`, `models scan --probe` | `models benchmark` |
+
+  `provider backup` never worked: it crashed before writing the file. `/delete` lost its aliases `/remove` and `/rm`,
+  which were easy to confuse with `/model remove` (that one keeps the files).
+- The question after `velune models benchmark` that saved role assignments nothing read.
 - Code that nothing ran: unused type modules (`core/types/agent`, `task`, `memory`), the old orchestration
   schemas, the unused JSON log formatter and trace logger, the write-only council-era analytics store
   (`telemetry/cognition.py`) with the SQLite manager only it used, and about 70 unused functions and methods.
@@ -58,6 +75,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **`/exit` ends Velune even when the network is unresponsive.** After "Goodbye", the process could stay for ten
+  seconds or more, waiting for a DNS lookup made by the update check or the saved-key check.
+- **Saved API keys stay readable on systems without a keyring.** Where Python cannot read a network card's address
+  (containers, some virtual machines), the encryption key was different in every process, so a key was saved and
+  then lost. Velune now keeps a random key in `master.key` next to the store. Older stores still open and move over on
+  the next save. A store whose key is already lost can be moved aside with `velune provider repair`.
+- Saving a key from a script on Windows no longer waits for a passphrase nobody can type.
+- **An OpenAI-compatible server is no longer mistaken for vLLM or Docker, or listed twice.** An error page counted as
+  proof of the server's kind, and the guessed names (`vllm`, `docker`, ...) had no adapter, so the model could not be used.
+- **Chat goes to the server a model was found on.** Every OpenAI-compatible model was sent to the configured address
+  (port 8000 by default). The same model on two servers is now two models, named `openai-compat/<model>@<address>`.
+- **A model name that several providers share is not guessed any more.** `velune models use`, `/model` and `/retry` list
+  the full names (`ollama/<model>`) to choose from. A saved model is never swapped for one with the same name from
+  another provider, and an id that is not a provider is never saved as the default.
+- `velune provider add` for a local server that does not answer, `velune provider repair` when the keyring is locked, and
+  `velune init --provider` with an unknown provider now exit with code 1.
+- **SOCKS proxies work in a default install** (it now includes `socksio`), and requests to models on your own computer
+  no longer go through the proxy.
+- `velune init` and `velune workspace init` create a `.gitignore` with `.velune/` when the project has none.
 - **Ollama models no longer answer in raw JSON, tags or `<think>` text.** Velune now recognises every tool-call
   format found in the Ollama library (Qwen, Hermes, Mistral, Llama, Granite, Phi, Command R, DeepSeek and more),
   whatever the model is called, and runs the call instead of printing it. Answers wrapped in a made-up tool
@@ -66,9 +102,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   the request needs the workspace, and a bare greeting offers no tools. Models without tool support are told so,
   rather than inventing file contents.
 - **Ollama models are no longer limited to 4,096 tokens of context.** Velune picks the largest window, from 8,192
-  to 32,768 tokens, that keeps the model on the GPU, and asks Ollama for it; before, Ollama silently dropped the
+  to 131,072 tokens, that keeps the model on the GPU, and asks Ollama for it; before, Ollama silently dropped the
   start of longer conversations. On an 8 GB card `qwen2.5-coder:7b` gets 24,576 and `mistral:7b` 12,288. `num_ctx`
   in a Modelfile or `OLLAMA_CONTEXT_LENGTH` overrides it. The prompt budget now also counts the tool definitions.
+- **Local models use their whole context window in normal chats.** Normal mode stopped at 16,384 tokens even when
+  the model ran with more. Cloud models keep that limit, since every token is billed; `/mode status` shows the
+  real number. Models with sliding-window attention also get larger windows, because their memory use was overestimated.
+- **Setup no longer starts again on every launch** for people who use only local models and have not started the
+  server yet. It also checks llama.cpp, OpenAI-compatible servers and the Velune engine, which always showed
+  "not detected", and no longer asks whether to index the project and then ignores a "No".
+- Ollama model folders written only in Ollama 0.40's newer format are found, and picking a folder such as
+  `D:\Ollama` uses the `models` folder inside it when that is where the models are.
+- Messages for a missing Google or OpenRouter key named a command that does not exist.
+- The installers warn when another copy of Velune comes first on your `PATH`.
+- **`/history` and the grey suggestions from earlier messages work in the normal full-screen view.** Nothing you
+  typed there was ever saved. Messages that contain a key or token are not written to the history file.
+- **Scans no longer report Ollama as offline on a busy computer**, which hid every local model. `models scan`, `ask`
+  and `provider status` are also faster: local server ports are checked at once instead of one after another.
+- `velune doctor --fix` on a uv install no longer adds uv's private folder to your `PATH`, and the hint for a missing
+  `velune` command is the right one for uv.
+- Closing the `/pull` or `/model` picker no longer leaves parts of it on screen.
+- `/websearch`, `/theme` and `/crashreports` show their options, `/index quick` no longer prints raw data, and cancelling
+  an Alt+Up/Down model switch that cannot work keeps the model you had.
+- `velune backup --with-secrets` without a terminal stops with a message instead of waiting forever.
 - **`/compact` works on small context windows.** The text sent to be summarized now fits the model's window, and
   the summary records which files are being edited and what was already tried. Automatic compaction also counts
   the session mode's limit, so older messages are summarized before they would be dropped.
