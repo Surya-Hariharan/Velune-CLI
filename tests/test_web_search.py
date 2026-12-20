@@ -88,6 +88,19 @@ def _mock_client(monkeypatch, handler):
     monkeypatch.setattr(httpx, "AsyncClient", factory)
 
 
+def test_only_duckduckgo_links_are_unwrapped():
+    path = "/l/?uddg=https%3A%2F%2Fa.example%2F"
+    assert ws._ddg_target("//duckduckgo.com" + path) == "https://a.example/"
+    assert ws._ddg_target("https://html.duckduckgo.com" + path) == "https://a.example/"
+    for host in (
+        "evilduckduckgo.com",
+        "duckduckgo.com.evil.example",
+        "duckduckgo.com@evil.example",
+    ):
+        assert ws._ddg_target(f"https://{host}{path}") == f"https://{host}{path}"
+    assert ws._ddg_target("https://[broken") == ""
+
+
 def test_duckduckgo_end_to_end_with_mock(monkeypatch):
     _mock_client(monkeypatch, lambda request: httpx.Response(200, text=DDG_PAGE))
     out = asyncio.run(ws.WebSearch().execute(query="python asyncio", max_results=1))

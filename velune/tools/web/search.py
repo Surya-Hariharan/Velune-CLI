@@ -53,8 +53,13 @@ def _ddg_target(href: str) -> str:
     """DuckDuckGo wraps result links in a redirect; unwrap it."""
     if href.startswith("//"):
         href = "https:" + href
-    parsed = urlparse(href)
-    if parsed.netloc.endswith("duckduckgo.com") and parsed.path.startswith("/l/"):
+    try:
+        parsed = urlparse(href)
+        host = parsed.hostname or ""
+    except ValueError:  # a malformed link, such as an unclosed IPv6 address
+        return ""
+    ours = host == "duckduckgo.com" or host.endswith(".duckduckgo.com")
+    if ours and parsed.path.startswith("/l/"):
         target = parse_qs(parsed.query).get("uddg", [""])[0]
         return unquote(target) if target else ""
     return href

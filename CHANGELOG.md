@@ -12,6 +12,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - **Pressing Esc on a high-risk or outside-the-project request now refuses it.** It was treated as "allow once",
   so the action ran although the screen said "Esc cancel". The highlighted "No" and Ctrl+C always refused.
+- `web_search` unwraps redirect links only from DuckDuckGo itself. It also accepted lookalike hosts such as
+  `evilduckduckgo.com`.
 - **Auto mode now asks before commands that change things outside the project.** `find -delete`,
   `npm unpublish`, `cargo yank` and, if you added them to `allowed_executables`, tools such as `terraform`,
   `kubectl` and `aws` were treated like an ordinary edit and ran without asking. Read-only uses such as
