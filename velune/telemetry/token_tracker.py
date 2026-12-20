@@ -60,6 +60,7 @@ PROVIDER_COSTS: dict[str, dict[str, float]] = {
     "ollama": {},  # Always free (local)
     "lmstudio": {},  # Always free (local)
     "llamacpp": {},  # Always free (local)
+    "velune-engine": {},  # Always free (local)
 }
 
 

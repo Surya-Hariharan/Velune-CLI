@@ -236,7 +236,7 @@ class _TextStage(_Stage):
 class _StatusStage(_Stage):
     """Spinner → ✓/✗, for the awaited work between two input steps."""
 
-    def __init__(self, pending: str, frame_title: str = "") -> None:
+    def __init__(self, pending: str | Callable[[], str], frame_title: str = "") -> None:
         self.frame_title = frame_title or "Working"
         self._pending = pending
         self._tick = 0
@@ -253,10 +253,11 @@ class _StatusStage(_Stage):
     def results(self) -> StyleAndTextTuples:
         if self._ok is None:
             frame = SPINNER_FRAMES[self._tick % len(SPINNER_FRAMES)]
+            pending = self._pending() if callable(self._pending) else self._pending
             return [
                 (panel.LABEL, "  IN PROGRESS\n\n"),
                 (f"bg:{design.SURFACE} fg:{design.ACCENT}", f"  {frame} "),
-                (panel.TEXT, f"{self._pending}\n"),
+                (panel.TEXT, f"{pending}\n"),
             ]
         colour = design.OK if self._ok else design.DANGER
         icon = design.ICON_SUCCESS if self._ok else design.ICON_ERROR
@@ -394,7 +395,7 @@ class InlineFlow:
         self,
         coro: Awaitable[T],
         *,
-        pending: str,
+        pending: str | Callable[[], str],
         ok: str | Callable[[T], str],
         fail: str | Callable[[T], str],
         is_ok: Callable[[T], bool] | None = None,

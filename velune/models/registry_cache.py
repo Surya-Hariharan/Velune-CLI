@@ -39,6 +39,7 @@ _LOCAL_PROVIDER_PREFIXES = (
     "vllm",
     "tgi",
     "localai",
+    "velune-engine",
 )
 
 

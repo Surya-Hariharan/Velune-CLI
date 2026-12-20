@@ -29,6 +29,7 @@ _LOCAL_PROVIDERS: frozenset[str] = frozenset(
         "tgi",
         "localai",
         "docker",
+        "velune-engine",
         # "nvidia" is deliberately absent: NVIDIANIMDiscovery is hosted-only and
         # gated on a key like every other cloud provider. Self-hosted NIM
         # containers are OpenAI-compatible servers and come from
@@ -85,11 +86,13 @@ class ModelDiscoveryScanner:
         from velune.providers.discovery.openai_compat import OpenAICompatDiscovery
         from velune.providers.discovery.openrouter import OpenRouterDiscovery
         from velune.providers.discovery.together import TogetherDiscovery
+        from velune.providers.discovery.velune_engine import VeluneEngineDiscovery
         from velune.providers.discovery.xai import XAIDiscovery
 
         return [
             OllamaDiscovery(),
             LMStudioDiscovery(),
+            VeluneEngineDiscovery(),
             OpenAICompatDiscovery(),
             DockerDiscovery(),  # Docker containers on local ports
             NVIDIANIMDiscovery(),  # NVIDIA NIM cloud + local containers

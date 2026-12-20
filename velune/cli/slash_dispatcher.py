@@ -121,6 +121,11 @@ _BUILTIN_SUBCOMMANDS: dict[str, tuple[Subcommand, ...]] = {
             search_terms=("local model", "vllm", "localai", "self-hosted"),
         ),
         _S(
+            "velune-engine",
+            "Local models: large models on a small GPU",
+            search_terms=("local model", "moe", "mixture of experts", "low vram"),
+        ),
+        _S(
             "<provider>",
             "Cloud: paste an API key (anthropic, openai, google, groq, ...)",
             args_hint="<provider-id>",
@@ -356,7 +361,7 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
             aliases=["login", "auth"],
             category="Providers",
             description="Connect a provider or find local models — cloud keys, Ollama, LM Studio, external drives",
-            usage="/connect [ollama|lmstudio|llamacpp|openai-compat|<provider-id>] [path]",
+            usage="/connect [ollama|lmstudio|llamacpp|velune-engine|openai-compat|<provider-id>] [path]",
             handler=repl._cmd_login,
             examples=(
                 "/connect",

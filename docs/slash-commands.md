@@ -127,7 +127,7 @@ Connecting and managing cloud/local AI providers.
 
 | Command | Aliases | Usage | Description |
 | --- | --- | --- | --- |
-| `connect` | `login`, `auth` | `/connect [ollama\|lmstudio\|llamacpp\|openai-compat\|<provider-id>] [path]` | Connect a provider or find local models — cloud keys, Ollama, LM Studio, external drives |
+| `connect` | `login`, `auth` | `/connect [ollama\|lmstudio\|llamacpp\|velune-engine\|openai-compat\|<provider-id>] [path]` | Connect a provider or find local models — cloud keys, Ollama, LM Studio, external drives |
 
 > **Subcommands are visible in the palette.** Type `/` and every command shows
 > `▸N` when it has subcommands; type a command and a space (`/connect `) to list

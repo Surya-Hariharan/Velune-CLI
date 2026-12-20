@@ -104,6 +104,7 @@ PROVIDER_COSTS: dict[str, dict[str, dict[str, float]]] = {
     "meta": {},  # Preview pricing not yet finalized publicly — treat as unknown, not free
     "ollama": {},  # Local — always free
     "lmstudio": {},  # Local — always free
+    "velune-engine": {},  # Local — always free
     "huggingface": {},  # Inference API — complex pricing, treat as $0 for tracking
 }
 
@@ -193,7 +194,7 @@ def _estimate_cost(
     provider_id: str, model_id: str, input_tokens: int, output_tokens: int
 ) -> float | None:
     """Return estimated USD cost or None for free/unknown providers."""
-    if provider_id in ("ollama", "lmstudio", "llamacpp"):
+    if provider_id in ("ollama", "lmstudio", "llamacpp", "velune-engine"):
         return 0.0
 
     # Exact match first

@@ -1,0 +1,155 @@
+"""Models for the Velune engine: which fit this computer, and downloading one."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+import httpx
+
+from velune.core.errors.provider import InferenceError, ProviderConnectionError
+from velune.providers import engine_manager
+
+#: Sizing up the catalog runs short GPU tests the first time.
+_ASSESS_TIMEOUT_S = 180.0
+_POLL_S = 1.0
+_FAILURES = {
+    "InsufficientDiskSpace": "there is not enough disk space",
+    "NetworkUnavailable": "the network is not available",
+    "ProxyAuthenticationRequired": "the proxy asks for a sign-in",
+    "SourceUnavailable": "Hugging Face is not responding",
+    "LocalStorageFailure": "the files could not be saved",
+    "CorruptDownload": "the files arrived damaged",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class EngineModel:
+    """One version of a model, judged against this computer."""
+
+    model_id: str
+    name: str
+    download_bytes: int
+    context_length: int
+    tokens_per_second: float | None
+    #: Larger than GPU memory: parts of it stay in RAM and on disk.
+    streamed: bool
+    installed: bool
+    source: dict[str, str] = field(repr=False)
+
+
+class EngineModels:
+    """Client for the engine's model catalog and downloads."""
+
+    def __init__(self, connection: engine_manager.EngineConnection) -> None:
+        self._client = httpx.AsyncClient(
+            base_url=f"{connection.origin}/api/v1",
+            headers=connection.headers,
+            timeout=60.0,
+            trust_env=False,
+        )
+
+    async def __aenter__(self) -> EngineModels:
+        return self
+
+    async def __aexit__(self, *_exc: object) -> None:
+        await self._client.aclose()
+
+    async def _call(self, method: str, path: str, body: Any = None) -> Any:
+        try:
+            response = await self._client.request(method, path, json=body)
+            data = response.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise ProviderConnectionError(f"Velune engine connection error: {exc}") from exc
+        if response.is_error:
+            error = data.get("error") if isinstance(data, dict) else None
+            message = error.get("message") if isinstance(error, dict) else None
+            raise InferenceError(message or f"The Velune engine returned {response.status_code}.")
+        return data
+
+    async def fitting(self) -> list[EngineModel]:
+        """Every catalog model this computer can run, in the engine's own order."""
+        verdicts = await self._verdicts()
+        installed = {
+            model["modelId"]
+            for model in (await self._call("GET", "/local-models"))["models"]
+            if model["state"]["_tag"] == "Ready"
+        }
+        found = []
+        for item in (await self._call("GET", "/explore"))["models"]:
+            fit = verdicts.get(item["id"])
+            if fit is None:
+                continue
+            residency = fit["residency"]
+            samples = residency["performance"].get("samples") or [{}]
+            quant = item["quant"]
+            found.append(
+                EngineModel(
+                    model_id=item["id"],
+                    name=f"{item['displayName']} {item['variantLabel']}",
+                    download_bytes=quant["downloadBytes"],
+                    context_length=fit["served"]["contextLength"],
+                    tokens_per_second=samples[0].get("estimatedTokensPerSecond"),
+                    streamed=residency["_tag"] == "Streamed",
+                    installed=item["id"] in installed,
+                    source={key: quant[key] for key in ("repository", "path", "revision")},
+                )
+            )
+        return found
+
+    async def _verdicts(self) -> dict[str, dict[str, Any]]:
+        """The fitting assessment of each model, once the engine has judged them all."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + _ASSESS_TIMEOUT_S
+        while True:
+            models = (await self._call("GET", "/model-assessments"))["models"]
+            entries = models.get("entries", [])
+            waiting = not entries or any(e["state"]["_tag"] == "Assessing" for e in entries)
+            if not waiting or loop.time() >= deadline:
+                break
+            await asyncio.sleep(_POLL_S)
+        fits = {}
+        for entry in entries:
+            for profile in entry["state"].get("profiles", []):
+                if profile["_tag"] == "Fits":
+                    fits[entry["subject"]["modelId"]] = profile
+        return fits
+
+    async def download(
+        self, model: EngineModel, progress: Callable[[int, int], None] | None = None
+    ) -> None:
+        """Download *model*. If this is cancelled, so is the download; a later one resumes it."""
+        await self._add(model)
+        started = (await self._call("POST", "/downloads", {"modelId": model.model_id})).get(
+            "download"
+        )
+        if started is None:
+            return  # already here
+        try:
+            while True:
+                downloads = (await self._call("GET", "/downloads"))["downloads"]
+                state = next((d["state"] for d in downloads if d["id"] == started["id"]), None)
+                if state is None or state["_tag"] == "Completed":
+                    return
+                if state["_tag"] == "Failed":
+                    reason = _FAILURES.get(state["failure"]["_tag"], "try again")
+                    raise InferenceError(f"The download did not finish: {reason}.")
+                if state["_tag"] == "Cancelled":
+                    raise InferenceError("The download was cancelled.")
+                if progress and state.get("totalBytes"):
+                    progress(state["completedBytes"], state["totalBytes"])
+                await asyncio.sleep(_POLL_S)
+        except asyncio.CancelledError:
+            await asyncio.shield(self._call("POST", f"/downloads/{started['id']}/cancel"))
+            raise
+
+    async def _add(self, model: EngineModel) -> None:
+        """Tell the engine about *model*, and remember it for the next start."""
+        config = await self._call("GET", "/local-models/configuration")
+        if model.source in config["added"]:
+            return
+        config["added"].append(model.source)
+        await self._call("PUT", "/local-models/configuration", config)
+        engine_manager.write_json(engine_manager.models_config_path(), config)

@@ -31,6 +31,10 @@ async def connect_local(repl: VeluneREPL, provider_id: str, arg: str = "") -> No
     """Connect a keyless local provider. *arg* is an optional path (Ollama only)."""
     if provider_id == "ollama":
         await _connect_ollama(repl, arg.strip())
+    elif provider_id == "velune-engine":
+        from velune.cli.handlers.engine_connect import connect_engine
+
+        await connect_engine(repl)
     else:
         await _connect_server(repl, provider_id)
 

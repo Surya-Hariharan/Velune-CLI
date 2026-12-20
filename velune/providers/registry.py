@@ -209,6 +209,14 @@ class ProviderRegistry:
             self._provider_factory("velune.providers.adapters.llamacpp", "LlamaCppProvider"),
         )
 
+        # No base_url: Velune starts this server itself, on a port chosen at that moment.
+        self.register_factory(
+            "velune-engine",
+            self._provider_factory(
+                "velune.providers.adapters.velune_engine", "VeluneEngineProvider"
+            ),
+        )
+
         # ── Cloud — key resolved via keystore at instantiation time ───
         openai_url = self._resolve_base_url(
             cfg.openai.base_url if cfg and cfg.openai else None,

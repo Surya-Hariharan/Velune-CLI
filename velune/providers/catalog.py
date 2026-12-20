@@ -210,6 +210,16 @@ _PROVIDERS: tuple[ProviderMeta, ...] = (
         env_var=PROVIDER_ENV_VARS.get("together"),
     ),
     ProviderMeta(
+        id="velune-engine",
+        display_name="Velune Engine",
+        description="Run large mixture-of-experts models on a small GPU, using RAM and disk too.",
+        requires_key=False,
+        free_tier=True,
+        key_label="",
+        get_key_url="",
+        env_var=None,
+    ),
+    ProviderMeta(
         id="xai",
         display_name="xAI",
         description="xAI's Grok models — built for real-time reasoning.",

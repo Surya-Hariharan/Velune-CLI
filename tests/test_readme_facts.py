@@ -36,6 +36,7 @@ LOCAL = {
     "ollama": "Ollama",
     "lmstudio": "LM Studio",
     "llamacpp": "llama.cpp",
+    "velune-engine": "Velune engine",
     "openai-compat": "OpenAI-compatible servers",
 }
 CLOUD = {

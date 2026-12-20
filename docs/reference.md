@@ -231,6 +231,7 @@ Add a provider with `velune setup`, `velune provider add <id>` or `/connect <id>
 | LM Studio | Local | Server must be running | `/connect lmstudio` |
 | OpenAI-compatible | Local server | vLLM, LocalAI, text-generation-webui, and similar | `/connect openai-compat` |
 | llama.cpp | Local, in-process | Needs `llama-cpp-python` installed manually | `/connect llamacpp` |
+| Velune engine | Local | Runs mixture-of-experts models larger than the GPU by streaming them from RAM and SSD. Windows x64; needs a [local build](../engine/README.md) | `/connect velune-engine` |
 | Groq | Cloud | Free tier available | `/connect groq` |
 | OpenRouter | Cloud | Many models through one key | `/connect openrouter` |
 | OpenAI | Cloud | Chat models your key can use | `/connect openai` |
