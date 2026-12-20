@@ -81,6 +81,27 @@ function Get-VeluneRunningProcesses {
     return ,$found
 }
 
+# Another `velune` that a new terminal would find before the one just installed, or
+# $null. Windows searches the machine PATH first, then the user PATH.
+function Get-VeluneShadowingCopy {
+    param(
+        [string]$BinDir,
+        [string[]]$PathDirs
+    )
+    $wanted = $BinDir.Replace('/', '\').TrimEnd('\')
+    foreach ($dir in $PathDirs) {
+        if (-not $dir) { continue }
+        if ([string]::Equals($dir.Replace('/', '\').TrimEnd('\'), $wanted, [System.StringComparison]::OrdinalIgnoreCase)) {
+            return $null
+        }
+        foreach ($name in 'velune.exe', 'velune.cmd') {
+            $candidate = Join-Path $dir $name
+            if (Test-Path -LiteralPath $candidate) { return $candidate }
+        }
+    }
+    return $null
+}
+
 # Everything runs inside a function: under `irm | iex` a top-level `exit`
 # would close the user's terminal, so failures `throw` instead.
 function Install-Velune {
@@ -143,7 +164,10 @@ function Install-Velune {
         Write-Host "==> Installing $package (isolated environment, Python $pythonVersion)..."
         & $uv tool install --force --upgrade --python $pythonVersion $package
         if ($LASTEXITCODE -ne 0) { throw "installing $package failed (output above)" }
+        $oldPath = $env:Path
+        $env:Path = "$binDir;$oldPath"  # only for this check, which else says it is not on PATH
         & $velune --version
+        $env:Path = $oldPath
         if ($LASTEXITCODE -eq 0) { break }
         if ($attempt -eq 2) {
             throw "velune was installed but does not start. Close every Velune window and run: uv tool install --force $package"
@@ -160,6 +184,16 @@ function Install-Velune {
         Write-Host '==> Done. Run: velune'
     } else {
         Write-Host '==> Done. Open a new terminal, then run: velune'
+    }
+
+    $searched = @('Machine', 'User') | ForEach-Object {
+        [Environment]::ExpandEnvironmentVariables([string][Environment]::GetEnvironmentVariable('Path', $_)) -split ';'
+    }
+    $other = Get-VeluneShadowingCopy -BinDir $binDir -PathDirs $searched
+    if ($other) {
+        Write-Warning ("Another Velune comes first on your PATH: $other`n" +
+            "Typing 'velune' will start that one. Remove it with the tool that installed it " +
+            "(for pip: py -m pip uninstall velune-cli), then open a new terminal.")
     }
 }
 

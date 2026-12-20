@@ -17,7 +17,11 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from velune.lifecycle.hints import is_uv_tool_environment
+
 LAUNCHER_STEM = "velune"
+#: uv keeps Velune's own Python private, so `python -m velune` is no way out there.
+_UV_FIX = "run: uv tool update-shell   then open a NEW terminal."
 
 
 def candidate_scripts_dirs() -> list[Path]:
@@ -78,6 +82,8 @@ def dir_on_path(
 
 def path_fix_advice(directory: Path | str, platform: str | None = None) -> str:
     """Copy-paste remediation. Velune prints this; it never runs it."""
+    if is_uv_tool_environment():
+        return f"To fix, {_UV_FIX}"
     plat = platform or sys.platform
     if plat == "win32":
         quoted = str(directory).replace("'", "''")
@@ -108,7 +114,9 @@ def missing_command_hint(platform: str | None = None) -> str | None:
     report = diagnose(platform=plat)
     if not report.launcher_present or report.on_path:
         return None
-    if plat == "win32":
+    if is_uv_tool_environment():
+        fix = _UV_FIX
+    elif plat == "win32":
         fix = "run: python -m velune doctor --fix   then open a NEW terminal."
     else:
         fix = f'add this to your shell profile: export PATH="{report.scripts_dir}:$PATH"'

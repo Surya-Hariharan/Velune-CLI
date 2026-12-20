@@ -311,9 +311,13 @@ def _apply_fixes() -> None:
     # Fix 0: put the pip-generated launcher's directory on the user PATH
     try:
         from velune.lifecycle import scripts_path
+        from velune.lifecycle.hints import is_uv_tool_environment
 
         report = scripts_path.diagnose()
-        if report.launcher_present and not report.on_path and report.scripts_dir:
+        hint = scripts_path.missing_command_hint()  # None when `velune` is already found
+        if hint and is_uv_tool_environment():
+            console.print(f"[yellow]{hint}[/yellow]")  # uv's private folder is not for PATH
+        elif hint and report.scripts_dir:
             _, msg = scripts_path.add_to_user_path(report.scripts_dir)
             console.print(f"[green]{msg}[/green]")
     except Exception as e:

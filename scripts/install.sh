@@ -137,13 +137,19 @@ Nothing was changed."
         "$UV" tool install --force --upgrade --python "$PYTHON_VERSION" "$PACKAGE" \
             || die "installing $PACKAGE failed (output above)"
         BIN_DIR="$("$UV" tool dir --bin)"
-        "$BIN_DIR/velune" --version && break
+        PATH="$BIN_DIR:$PATH" "$BIN_DIR/velune" --version && break
         [ "$ATTEMPT" = 2 ] && die "velune was installed but does not start. Close every Velune session and run: uv tool install --force $PACKAGE"
         say "==> velune did not start; reinstalling once to repair it..."
     done
 
     if [ "${VELUNE_NO_MODIFY_PATH:-0}" != "1" ]; then
         "$UV" tool update-shell >/dev/null 2>&1 || true
+    fi
+
+    OTHER="$(command -v velune 2>/dev/null || true)"
+    if [ -n "$OTHER" ] && [ "$OTHER" != "$BIN_DIR/velune" ]; then
+        say "warning: another Velune comes first on your PATH: $OTHER"
+        say "Typing 'velune' may start that one. Remove it with the tool that installed it (for pip: python3 -m pip uninstall velune-cli), then open a new terminal."
     fi
 
     case ":$PATH:" in
