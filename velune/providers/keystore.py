@@ -54,6 +54,7 @@ from velune.providers.crypto import (
     decrypt_credentials,
     encrypt_credentials,
     keyring_answered,
+    keyring_missing,
 )
 
 logger = logging.getLogger("velune.providers.keystore")
@@ -281,6 +282,18 @@ class CredentialManager:
         # keyring answered and its key still does not open the file, or the
         # decrypted content is not a credential table) means the store itself
         # cannot be used with the keys we have.
+        if isinstance(primary_error, DecryptionError) and keyring_missing():
+            # Not "locked": with no keyring on this system there is nothing to unlock, and
+            # saying so left the user unable to save, read or repair anything.
+            raise CredentialStoreError(
+                "Stored credentials could not be read: the key that protects them is not "
+                "available, and this system has no OS keyring. If they were saved with a "
+                "passphrase, set the same VELUNE_MASTER_PASSPHRASE. If they were saved where a "
+                "keyring exists (a desktop session, say), use Velune there. Otherwise that key "
+                "no longer exists: run `velune provider repair`, which moves the file aside "
+                "(not deleted), and add your keys again. Nothing was changed. "
+                f"File: {self._credentials_file}"
+            )
         if isinstance(primary_error, DecryptionError) and not keyring_answered():
             raise CredentialKeyUnavailable(
                 "Your saved keys are intact but locked: the OS keyring is not "

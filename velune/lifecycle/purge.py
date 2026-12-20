@@ -114,7 +114,7 @@ CATEGORIES: tuple[Category, ...] = (
     Category(
         "credentials",
         CONFIG,
-        ("credentials.json", "credentials.json.bak", "master.passphrase"),
+        ("credentials.json", "credentials.json.bak", "master.key", "master.passphrase"),
         True,
         False,
         "Encrypted API-key store and its passphrase file (secret; contents never shown).",

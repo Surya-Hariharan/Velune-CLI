@@ -36,7 +36,7 @@ def _no_keyring():
 def test_no_prompt_when_stdin_is_not_a_tty(isolated_config_dir):
     with _no_keyring(), patch("sys.stdin.isatty", return_value=False):
         key = crypto.get_or_create_master_key()
-    assert key == crypto._get_fallback_key()
+    assert key == crypto._read_key_file()
     assert not crypto._passphrase_file_path().exists()
 
 
@@ -69,14 +69,14 @@ def test_second_call_reuses_persisted_passphrase_without_reprompting(isolated_co
     mock_getpass.assert_called_once()
 
 
-def test_skipping_the_prompt_falls_back_to_machine_key(isolated_config_dir):
+def test_skipping_the_prompt_falls_back_to_the_key_file(isolated_config_dir):
     with (
         _no_keyring(),
         patch("sys.stdin.isatty", return_value=True),
         patch("getpass.getpass", return_value=""),
     ):
         key = crypto.get_or_create_master_key()
-    assert key == crypto._get_fallback_key()
+    assert key == crypto._read_key_file()
     assert not crypto._passphrase_file_path().exists()
 
 
@@ -89,7 +89,7 @@ def test_prompt_never_fires_once_credentials_file_exists(isolated_config_dir):
     ):
         key = crypto.get_or_create_master_key()
     mock_getpass.assert_not_called()
-    assert key == crypto._get_fallback_key()
+    assert key == crypto._read_key_file()
 
 
 def test_env_passphrase_takes_priority_over_stored_file(isolated_config_dir, monkeypatch):

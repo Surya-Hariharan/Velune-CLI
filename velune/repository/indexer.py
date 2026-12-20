@@ -46,6 +46,8 @@ class SecretFileDetector:
         ".netrc",
         ".aws/credentials",
         "credentials.json",
+        "master.key",
+        "master.passphrase",
         "service-account.json",
         "gcp-credentials.json",
     ]

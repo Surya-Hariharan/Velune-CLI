@@ -491,10 +491,15 @@ Remaining limitations, stated plainly:
 - **Master key.** The encryption key is taken, in order of preference, from an
   existing OS keyring entry; a newly generated key stored in the keyring; a key
   derived from `VELUNE_MASTER_PASSPHRASE` (PBKDF2-HMAC-SHA256, 390,000
-  iterations, for headless servers, Docker and CI); and, as a last resort, a weak
-  machine-derived key, so that credentials are never written in the clear. The
-  last case logs a one-time warning that recommends setting
-  `VELUNE_MASTER_PASSPHRASE`.
+  iterations, for headless servers, Docker and CI); and, as a last resort, a
+  random key kept in `master.key` next to the store, so that credentials are never
+  written in the clear. That file is private to your user (mode `0600`; on Windows
+  it is also encrypted with DPAPI). **On Linux and macOS, anyone who can copy both
+  `master.key` and `credentials.json` can decrypt your keys**, so this case logs a
+  one-time warning that recommends setting `VELUNE_MASTER_PASSPHRASE`. Stores
+  written by older versions with a machine-derived key still open, and move to
+  `master.key` the next time a key is saved. Velune backups never contain
+  `master.key`.
 - **Credential store integrity.** Writes are atomic, serialised by a
   cross-process lock, and read back and compared before success is reported;
   failure raises an error. An unreadable store (changed keyring or passphrase,
@@ -504,7 +509,7 @@ Remaining limitations, stated plainly:
   deleting it, and does nothing when the file is intact but the keyring is locked
   (the message then says to unlock the keyring, and Velune picks the keys up
   again without a restart). A transient keyring read failure never re-encrypts
-  the store with the weaker machine-derived key and never generates a replacement
+  the store with the weaker key file and never generates a replacement
   master key.
 - **A 403 is not a bad key.** Only a 401 (invalid, expired or revoked) marks a
   stored key invalid. Timeouts, rate limits, outages and permission errors leave

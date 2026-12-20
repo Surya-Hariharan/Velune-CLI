@@ -141,6 +141,8 @@ DEFAULT_IGNORE_RULES: tuple[tuple[str, str], ...] = (
     ("*.p12", _SECRET),
     ("secrets.json", _SECRET),
     ("credentials.json", _SECRET),
+    ("master.key", _SECRET),
+    ("master.passphrase", _SECRET),
     (".secrets/", _SECRET),
     # Everything read_file asks about (velune.permissions.boundary) is hidden from search too:
     # a search result prints file content, so it must not be a way around that question.
