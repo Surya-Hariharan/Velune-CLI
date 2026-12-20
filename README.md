@@ -117,7 +117,7 @@ Every answer points to something in this repository, so you can check it yoursel
 ### You decide what it may do
 
 Manual mode is the default. Plan mode changes nothing until you approve the plan. Auto mode makes ordinary changes by
-itself, asks before high-risk commands, and won't change anything outside your project.
+itself and asks before high-risk commands. Its file tools refuse to change anything outside your project.
 
 <div align="center">
 <img src="https://raw.githubusercontent.com/Surya-Hariharan/Velune-CLI/main/docs/assets/velune-permissions.svg" alt="A matrix of the Manual, Plan and Auto execution modes against reads, ordinary changes, high-risk changes and changes outside the workspace, showing what is allowed, asked or refused. Manual is the default" width="100%">
@@ -160,8 +160,15 @@ These are counted from the code. A test recounts them on every CI run and fails 
 Start with `velune doctor`. It checks your setup and tells you what to fix.
 
 **"velune" is not recognized, or command not found?** The install worked, but your terminal can't find the command.
-Open a new terminal first. If that doesn't help, run `python -m velune doctor --fix`, which adds the folder to your `PATH`
-on Windows and shows you how on macOS and Linux.
+Open a new terminal first. If that doesn't help, do the step that matches how you installed Velune, then open another
+new terminal:
+
+| Installed with | What to do |
+| --- | --- |
+| The installer above | Run it again; it repairs your `PATH` |
+| `uv` | `uv tool update-shell` |
+| `pipx` | `pipx ensurepath` |
+| `pip` | `python -m velune doctor --fix` |
 
 **Updating?** Velune tells you when a release is out and can install it after you quit. To update by hand, close every
 Velune window, then run `velune update` or the installer again.
