@@ -334,6 +334,12 @@ def _join(tokens: list[str]) -> str:
     return " ".join(shlex.quote(t) if not t.isalnum() else t for t in tokens)
 
 
+def _plain_name(token: str) -> str:
+    """``C:\\tools\\npx.cmd`` is ``npx``."""
+    program = program_name(token).replace("\\", "/").rsplit("/", 1)[-1]
+    return program.rsplit(".", 1)[0] if program.endswith((".cmd", ".bat", ".ps1")) else program
+
+
 def _deletes(tokens: list[str]) -> bool:
     """``rm``, also behind starters such as ``env``."""
     for _ in range(_MAX_DEPTH):
@@ -382,6 +388,8 @@ def _package_runner_command(program: str, rest: list[str]) -> str | None:
         token = rest[index]
         if token in ("-c", "--call") and program in ("npx", "npm") and rest[index + 1 :]:
             return rest[index + 1]  # ``npx -c "cdk deploy"``: a whole command line
+        if token.startswith("--call=") and program in ("npx", "npm"):
+            return token.partition("=")[2]
         if token.startswith("-"):
             unsure = unsure or not (
                 "=" in token or token in _RUNNER_VALUED or token in _RUNNER_FLAGS
@@ -403,7 +411,7 @@ def _package_runner_command(program: str, rest: list[str]) -> str | None:
 
 def _inner_command(tokens: list[str]) -> str | None:
     """The command *line* a wrapper (``env``, ``cmd /c``, ``bash -c``, ``timeout``) hands on to."""
-    program = program_name(tokens[0]).replace("\\", "/").rsplit("/", 1)[-1]
+    program = _plain_name(tokens[0])
     rest = tokens[1:]
     if program in _SHELL_RUNNERS:
         flags = _SHELL_RUNNERS[program]
@@ -435,9 +443,7 @@ def _classify_simple(command: str, depth: int) -> _Finding | None:
         tokens = tokens[1:]
     if not tokens:
         return None
-    program = program_name(tokens[0]).replace("\\", "/").rsplit("/", 1)[-1]
-    if program.endswith((".cmd", ".bat", ".ps1")):
-        program = program.rsplit(".", 1)[0]
+    program = _plain_name(tokens[0])
 
     inner = _inner_command(tokens) if depth < _MAX_DEPTH else None
     if inner:
@@ -454,7 +460,9 @@ def _classify_simple(command: str, depth: int) -> _Finding | None:
         return _analyse_find(tokens, depth)
     if program in ("python", "python3", "py") and tokens[1:2] == ["-m"] and tokens[2:]:
         program, tokens = tokens[2].lower(), tokens[2:]  # ``python -m twine upload``
-    if program == "rsync" and any(t.startswith(("--del", "--remove-s")) for t in tokens[1:]):
+    if program == "rsync" and any(
+        t.startswith(("--del", "--remove-s")) and t != "--delay-updates" for t in tokens[1:]
+    ):
         return CommandClass.HIGH_RISK, "deletes files while copying"
     if program == "robocopy" and {"/mir", "/purge", "/mov", "/move"} & {t.lower() for t in tokens}:
         return CommandClass.HIGH_RISK, "deletes files while copying"
@@ -603,9 +611,7 @@ def _simple_write_targets(command: str, depth: int) -> list[str]:
         return []
     if not tokens:
         return []
-    program = program_name(tokens[0]).replace("\\", "/").rsplit("/", 1)[-1]
-    if program.endswith((".cmd", ".bat", ".ps1")):
-        program = program.rsplit(".", 1)[0]
+    program = _plain_name(tokens[0])
     rest = tokens[1:]
 
     inner = _inner_command(tokens) if depth < _MAX_DEPTH else None

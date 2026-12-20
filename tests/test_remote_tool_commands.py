@@ -42,6 +42,12 @@ ASKS = [
     "npx --unknown-flag cdk deploy",
     "npm exec -- aws-cdk deploy",
     "npx firebase-tools deploy",
+    "npx.cmd cdk deploy",
+    "npx --call='cdk deploy'",
+    # Reads that print credentials
+    "kubectl get secret db -o yaml",
+    "kubectl get pods,secrets -o json",
+    "kubectl config view --raw",
     # Words that only look like a harmless command
     "gcloud compute instances delete vm-a list --zone=us-central1-a --quiet",
     "npm unpublish list --force",
@@ -175,6 +181,9 @@ DOES_NOT_ASK = [
     "npm ci",
     "npm exec -- eslint .",
     "npm owner ls pkg",
+    "rsync -a --delay-updates a b",
+    "npx.cmd eslint .",
+    "kubectl config view",
     "npm exec --loglevel silent -- eslint .",
     "npx --unknown-flag eslint .",
     "gcloud run services list",

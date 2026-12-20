@@ -299,6 +299,10 @@ def analyse_remote_tool(program: str, args: list[str]) -> str | None:
     """Why ``program args`` needs approval in every mode, or None when nothing here says so."""
     if _asks_for_help(args):
         return None
+    if program in ("kubectl", "oc") and (
+        "--raw" in args or any("secret" in a.lower() for a in args if not a.startswith("-"))
+    ):
+        return f"{program} may reveal credentials"
     if program in _TOOLS:
         tool = _TOOLS[program]
         return f"{program} may change {tool.changes}" if _tool_changes(tool, args) else None
