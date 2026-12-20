@@ -227,10 +227,13 @@ class ToolLoopRunner:
         max_result_chars: int = 16_000,
         on_event: EventHook | None = None,
         dynamic_tools: DynamicToolSource | None = None,
+        only: frozenset[str] | None = None,
     ) -> None:
         self._provider = provider
         self._registry = registry
-        self._mcp = mcp_registry
+        # With *only*, a model gets just those local tools: no integrations and no MCP.
+        self._only = only
+        self._mcp = mcp_registry if only is None else None
         self._approver = approver or approve_readonly_only
         self._base_ctx = ctx
         self._max_turns = max(1, max_turns)
@@ -250,7 +253,7 @@ class ToolLoopRunner:
         self._route: dict[str, tuple[str, Any]] = {}
         self._executed_invocations: list[ToolInvocation] = []
         # Optional source whose tools can change between turns (see DynamicToolSource).
-        self._dynamic = dynamic_tools
+        self._dynamic = dynamic_tools if only is None else None
         self._dynamic_version: int | None = None
 
     @property
@@ -276,6 +279,8 @@ class ToolLoopRunner:
 
         if self._registry is not None:
             for name in self._registry.list_tools():
+                if self._only is not None and name not in self._only:
+                    continue
                 tool = self._registry.get(name)
                 if tool is None:
                     continue

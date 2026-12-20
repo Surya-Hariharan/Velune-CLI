@@ -256,6 +256,24 @@ def is_small_talk(text: str) -> bool:
     return bool(_SMALL_TALK.fullmatch(" ".join(text.split())))
 
 
+#: All tool definitions take about 3,100 tokens. A window below this gets only the basic ones
+#: (about 1,300), or the server refuses every message as too long.
+_FULL_TOOLS_WINDOW = 8_192
+_BASIC_TOOLS_WINDOW = 4_096
+_BASIC_TOOLS = frozenset(
+    {
+        "read_file", "edit_file", "write_file", "grep_files", "read_directory",
+        "execute_command", "write_plan",
+    }
+)  # fmt: skip
+
+
+def _offered_tools(model: ModelDescriptor) -> frozenset[str] | None:
+    """The tools a small window has room for; None means all of them."""
+    window = int(model.context_length or 0)
+    return _BASIC_TOOLS if 0 < window < _FULL_TOOLS_WINDOW else None
+
+
 def tool_loop_available(repl: VeluneREPL, model: ModelDescriptor, provider: Any) -> bool:
     """Cheap gate: should this chat turn attempt the native tool loop?"""
     config = getattr(repl.runtime, "config", None)
@@ -263,6 +281,8 @@ def tool_loop_available(repl: VeluneREPL, model: ModelDescriptor, provider: Any)
     if execution is not None and not getattr(execution, "native_tools", True):
         return False
     if model.model_id in repl._tools_unsupported_models:
+        return False
+    if 0 < int(model.context_length or 0) < _BASIC_TOOLS_WINDOW:
         return False
     try:
         caps = provider.get_capabilities()
@@ -332,6 +352,7 @@ def tool_definition_tokens(repl: VeluneREPL, model: ModelDescriptor, provider: A
             provider,
             repl.container.get("runtime.tool_registry"),
             mcp_registry=getattr(repl, "_mcp_registry", None),
+            only=_offered_tools(model),
         )
         return len(json.dumps(runner.build_tool_definitions())) // 4
     except Exception as exc:
@@ -346,7 +367,7 @@ def _max_result_chars(model: ModelDescriptor) -> int:
     """
     if not model.is_local:
         return 16_000
-    return min(16_000, max(4_000, int(model.context_length or 0) // 2))
+    return min(16_000, max(2_000, int(model.context_length or 8_192) // 2))
 
 
 def reset_integration_tools(repl: VeluneREPL) -> None:
@@ -515,6 +536,7 @@ async def run_tool_chat(
         max_result_chars=_max_result_chars(model),
         on_event=ui.on_event,
         dynamic_tools=_integration_source(repl, request, Path(workspace) if workspace else None),
+        only=_offered_tools(model),
     )
 
     # Every file change this turn is journaled so /rewind can put it back.

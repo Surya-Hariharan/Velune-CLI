@@ -62,6 +62,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   could hide the diff or command you were approving. They now open below it, with their full text.
 - A command typed within a second of pressing Esc keeps its `/` instead of being sent to the model as a message.
 - `velune ask` with no provider set up shows how to fix it once, not a second "Council Failed" panel as well.
+- **Models with a 4,096-token window work again.** Velune's 27 tool definitions nearly filled it, and recent Ollama
+  versions refuse a prompt that is too long, so every message failed. Windows under 8,192 tokens now get the seven
+  basic tools (read, edit, write, search, list, run a command, write a plan), and under 4,096 plain chat.
 - **Large local models get time to load.** Velune gave up on Ollama, LM Studio and llama.cpp after 30 seconds without
   a token, and each retry restarted the load, so a big model on a slow drive could never answer. It now waits up to
   5 minutes. Ctrl+C still stops it at once.

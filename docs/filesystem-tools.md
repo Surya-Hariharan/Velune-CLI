@@ -28,6 +28,8 @@ model see [SECURITY.md](../SECURITY.md).
 ## The tools
 
 All paths are relative to the workspace root (absolute paths inside it also work).
+A model with a context window under 8,192 tokens is offered only `read_file`, `read_directory`,
+`grep_files`, `edit_file`, `write_file`, `execute_command` and `write_plan`; under 4,096, none.
 
 | Tool | Arguments | What it does |
 | :--- | :--- | :--- |
