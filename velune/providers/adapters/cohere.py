@@ -15,6 +15,7 @@ from velune.core.errors.provider import InferenceError, ProviderAuthenticationEr
 from velune.core.types.inference import InferenceRequest, InferenceResponse, StreamChunk, ToolCall
 from velune.core.types.model import CapabilityLevel, ModelDescriptor
 from velune.core.types.provider import ProviderCapabilities, ProviderHealth
+from velune.providers.adapters._health import models_health
 from velune.providers.base import ModelProvider
 from velune.providers.keystore import get_key
 
@@ -356,17 +357,7 @@ class CohereProvider(ModelProvider):
             raise InferenceError(f"Cohere embed failed: {e}")
 
     async def health_check(self) -> ProviderHealth:
-        try:
-            await self.initialize()
-            assert self.client is not None
-            resp = await self.client.get("/models")
-            if resp.status_code == 200:
-                return ProviderHealth.HEALTHY
-            if resp.status_code == 401:
-                return ProviderHealth.UNAVAILABLE
-            return ProviderHealth.DEGRADED
-        except Exception:
-            return ProviderHealth.UNAVAILABLE
+        return await models_health(self, rejected=ProviderHealth.UNAVAILABLE)
 
     def get_capabilities(self) -> ProviderCapabilities:
         return self._capabilities
