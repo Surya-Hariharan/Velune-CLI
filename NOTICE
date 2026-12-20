@@ -9,6 +9,12 @@ This product is licensed under the Apache License, Version 2.0 (see the
 LICENSE file). Redistributions of this work or derivative works must retain
 this NOTICE file's attribution as required by Section 4 of that license.
 
+The local inference engine in engine/ is based on the Magnitude inference engine,
+Copyright 2026 Magnitude AI Inc., licensed under the Apache License, Version 2.0.
+It has been modified for Velune: see engine/NOTICE, engine/LICENSE and the
+third-party notices listed there. Velune is not affiliated with or endorsed by
+Magnitude AI Inc.
+
 Project name and branding: the Apache License 2.0 applies to the source code.
 In accordance with Section 6 of that license, it does not grant permission to
 use the "Velune" and "Velune CLI" names, wordmark, logo, or other project
