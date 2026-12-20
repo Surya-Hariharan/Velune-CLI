@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -27,6 +28,38 @@ if TYPE_CHECKING:
 
 console = Console()
 workspace_cmd = typer.Typer(help="Detect, index, remember, and resume projects.")
+
+
+#: ``.gitignore`` lines that already say what happens to ``.velune/`` (a project may ignore only
+#: its contents, then re-include a folder it shares, such as ``!.velune/commands/``).
+_VELUNE_IGNORE_RULE = re.compile(r"^!?(\*\*/|/)?\.velune(/|/\*{1,2})?$")
+
+
+def keep_out_of_git(workspace: Path, *, quiet: bool = False) -> None:
+    """Ignore ``.velune/`` in the workspace's ``.gitignore``, creating the file if needed.
+
+    It holds sessions, memory and indexes, which must not be committed by accident. Done even
+    without a repository: ``git init`` may come later. Never fails the command.
+    """
+    gitignore = workspace / ".gitignore"
+    try:
+        text = gitignore.read_text(encoding="utf-8", errors="ignore") if gitignore.exists() else ""
+        if any(_VELUNE_IGNORE_RULE.match(line.strip()) for line in text.splitlines()):
+            return
+        created = not gitignore.exists()
+        gap = "" if not text else ("\n" if text.endswith("\n") else "\n\n")
+        with open(gitignore, "a", encoding="utf-8") as f:
+            f.write(f"{gap}# Velune\n.velune/\n")
+    except OSError as exc:
+        if not quiet:
+            console.print(
+                f"[{design.WARN}]Could not update .gitignore ({exc}). "
+                f"Add .velune/ to it yourself.[/{design.WARN}]"
+            )
+        return
+    if not quiet:
+        action = "Created .gitignore with .velune/" if created else "Added .velune/ to .gitignore"
+        console.print(f"[{design.OK}]{action}[/{design.OK}]")
 
 
 @workspace_cmd.command("init")
@@ -59,6 +92,8 @@ def workspace_init(
 
     if not cli_context.json_mode:
         console.print("[green]Created .velune configuration directory structure.[/green]")
+
+    keep_out_of_git(path, quiet=cli_context.json_mode)
 
     # 2. Write default .veluneignore if one doesn't already exist
     veluneignore_path = path / ".veluneignore"
@@ -738,6 +773,7 @@ def workspace_open(
         velune_dir.mkdir(exist_ok=True)
         for sub in ("memory", "retrieval", "index", "snapshots"):
             (velune_dir / sub).mkdir(exist_ok=True)
+        keep_out_of_git(resolved, quiet=cli_context.json_mode)
 
         from velune.core.event_loop import submit
 

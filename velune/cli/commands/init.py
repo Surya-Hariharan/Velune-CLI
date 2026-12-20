@@ -7,7 +7,7 @@ step it:
 * detects the project type and writes ``.velune/project_profile.json``,
 * scaffolds the ``.velune/`` tree and ``.veluneignore``,
 * writes ``.velune/config.toml`` (read by the runtime config loader),
-* adds ``.velune/`` to ``.gitignore``, and
+* adds ``.velune/`` to ``.gitignore`` (creating it if needed), and
 * builds the repository index so ``velune ask``/``run``/``chat`` work
   immediately.
 
@@ -157,14 +157,9 @@ enabled = true
             f" [{design.MUTED}](provider: {default_provider})[/{design.MUTED}]"
         )
 
-    # .gitignore
-    gitignore = workspace / ".gitignore"
-    if gitignore.exists():
-        content = gitignore.read_text(encoding="utf-8", errors="ignore")
-        if ".velune/" not in content:
-            with open(gitignore, "a", encoding="utf-8") as f:
-                f.write("\n# Velune\n.velune/\n")
-            console.print(f"[{design.OK}]Added .velune/ to .gitignore[/{design.OK}]")
+    from velune.cli.commands.workspace import keep_out_of_git
+
+    keep_out_of_git(workspace)
 
     # Register in the global workspace registry so `velune project list` finds it.
     try:
