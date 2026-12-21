@@ -19,6 +19,7 @@ that reintroduces the defect fails loudly:
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -202,13 +203,22 @@ async def test_resume_snapshot_archives_and_adopts_session_id():
 
 
 class _Resp:
-    def __init__(self, *, is_redirect=False, location=None, text=""):
+    encoding = "utf-8"
+
+    def __init__(self, *, is_redirect=False, location=None, text="", content_encoding=None):
         self.is_redirect = is_redirect
         self.headers = {"location": location} if location else {}
+        if content_encoding:
+            self.headers["content-encoding"] = content_encoding
         self.text = text
 
     def raise_for_status(self):
         pass
+
+    async def aiter_raw(self):
+        yield self.text.encode(self.encoding)
+        if len(self.text) > 500_000:
+            pytest.fail("Web fetch kept reading after reaching its byte limit")
 
 
 class _FakeClient:
@@ -221,8 +231,11 @@ class _FakeClient:
     async def __aexit__(self, *exc):
         return False
 
-    async def get(self, url):
-        return self._responses.pop(0)
+    @asynccontextmanager
+    async def stream(self, method, url, *, headers):
+        assert method == "GET"
+        assert headers["Accept-Encoding"] == "identity"
+        yield self._responses.pop(0)
 
 
 def _validator_blocking_metadata(url):
@@ -260,6 +273,30 @@ async def test_web_fetch_follows_allowed_redirect():
     ):
         result = await WebFetch().execute("https://public.example.com")
     assert result == "final content"
+
+
+async def test_web_fetch_stops_reading_at_byte_limit():
+    from velune.tools.web.fetch import WebFetch
+
+    client = _FakeClient([_Resp(text="a" * 500_001)])
+    with (
+        patch("velune.tools.web.fetch.validate_url", return_value=(True, None)),
+        patch("httpx.AsyncClient", return_value=client),
+    ):
+        result = await WebFetch().execute("https://public.example.com")
+    assert result == "a" * 500_000 + "\n... [TRUNCATED: response exceeded 500KB]"
+
+
+async def test_web_fetch_rejects_unrequested_compression():
+    from velune.tools.web.fetch import WebFetch
+
+    client = _FakeClient([_Resp(content_encoding="gzip")])
+    with (
+        patch("velune.tools.web.fetch.validate_url", return_value=(True, None)),
+        patch("httpx.AsyncClient", return_value=client),
+        pytest.raises(ValueError, match="unexpected content encoding"),
+    ):
+        await WebFetch().execute("https://public.example.com")
 
 
 # ── R5: credential master-key hardening ─────────────────────────────────────

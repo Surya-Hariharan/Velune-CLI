@@ -7,6 +7,7 @@ from velune.tools.base.tool import BaseTool, ToolPermission
 from velune.tools.web.validator import validate_url
 
 _PROXY_VARIABLES = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")
+_MAX_RESPONSE_BYTES = 500_000
 
 
 def _pinned_client_options() -> dict[str, Any]:
@@ -74,22 +75,28 @@ class WebFetch(BaseTool):
                 if not is_valid:
                     raise ValueError(f"URL validation failed: {error}")
 
-                response = await client.get(current)
-                if response.is_redirect:
-                    location = response.headers.get("location")
-                    if not location:
-                        break
-                    # Resolve relative redirects, then loop to re-validate the
-                    # destination before the next request is issued.
-                    current = urljoin(current, location)
-                    continue
+                async with client.stream(
+                    "GET", current, headers={"Accept-Encoding": "identity"}
+                ) as response:
+                    if response.is_redirect:
+                        location = response.headers.get("location")
+                        if not location:
+                            break
+                        current = urljoin(current, location)
+                        continue
 
-                response.raise_for_status()
-                # Limit response size to prevent memory exhaustion
-                content = response.text
-                if len(content) > 500_000:  # 500KB limit
-                    content = content[:500_000] + "\n... [TRUNCATED: response exceeded 500KB]"
-                return content
+                    response.raise_for_status()
+                    encoding = response.headers.get("content-encoding", "").strip().lower()
+                    if encoding not in {"", "identity"}:
+                        raise ValueError("Web fetch received an unexpected content encoding")
+                    body = bytearray()
+                    async for chunk in response.aiter_raw():
+                        remaining = _MAX_RESPONSE_BYTES - len(body)
+                        body.extend(chunk[:remaining])
+                        if len(chunk) > remaining:
+                            text = body.decode(response.encoding or "utf-8", errors="replace")
+                            return text + "\n... [TRUNCATED: response exceeded 500KB]"
+                    return body.decode(response.encoding or "utf-8", errors="replace")
 
         raise ValueError(f"URL validation failed: too many redirects (>{max_redirects})")
 

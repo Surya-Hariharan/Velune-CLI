@@ -36,12 +36,7 @@ repos:
     hooks:
       - id: pyright
 
-  # Local secret scan, pre-push only — see .githooks/pre-push-secret-scan.sh
-  # for why this runs at push time (not commit time) and how it degrades
-  # gracefully when gitleaks isn't installed. CI's gitleaks step is the real
-  # gate; this just catches a secret before it ever leaves your machine.
-  # Requires `pre-commit install --hook-type pre-push` in addition to the
-  # default `pre-commit install` — see CONTRIBUTING.md.
+  # Local checks complement GitHub push protection and CI scanning.
   - repo: local
     hooks:
       - id: update-code-graph
@@ -58,3 +53,12 @@ repos:
         entry: .githooks/pre-push-secret-scan.sh
         stages: [pre-push]
         pass_filenames: false
+        always_run: true
+
+      - id: gitleaks-staged
+        name: Secret scan (gitleaks, staged changes)
+        language: script
+        entry: .githooks/pre-push-secret-scan.sh --staged
+        stages: [pre-commit]
+        pass_filenames: false
+        always_run: true

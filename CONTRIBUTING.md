@@ -70,19 +70,16 @@ then pyright):
 pre-commit install
 ```
 
-Also install the pre-push hook stage to run a local secret scan
-(`.githooks/pre-push-secret-scan.sh`) before anything leaves your machine —
-`pre-commit install` alone only wires the commit-time hooks above; push-time
-hooks are a separate install:
+The pre-commit hook scans staged changes for secrets when Gitleaks is on your
+`PATH`. Install the pre-push stage as well to scan the outgoing commit range:
 
 ```bash
 pre-commit install --hook-type pre-push
 ```
 
-This needs [gitleaks](https://github.com/gitleaks/gitleaks#installing) on
-your `PATH`; without it, the hook prints a warning and skips itself rather
-than blocking your push — CI's own gitleaks step (`.github/workflows/ci.yml`)
-is the real, always-on gate either way, this is just an earlier local catch.
+Both hooks use [Gitleaks](https://github.com/gitleaks/gitleaks#installing) and
+redact values in their output. When Gitleaks is unavailable, the hooks warn and
+skip. GitHub push protection and the CI secret scan remain enabled.
 
 Verify the install:
 
