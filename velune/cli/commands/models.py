@@ -17,6 +17,106 @@ models_cmd = typer.Typer(
 )
 
 
+@models_cmd.command("resources")
+def models_resources(
+    ctx: typer.Context,
+    profile: str | None = typer.Option(None, help="eco, balanced or performance"),
+    measure_energy: bool | None = typer.Option(
+        None,
+        "--measure-energy/--no-measure-energy",
+        help="Record whole-GPU energy per output token when NVIDIA counters are available.",
+    ),
+    expert_balance: bool | None = typer.Option(
+        None,
+        "--expert-balance/--no-expert-balance",
+        help="Adjust eligible streamed expert placement using GPU and CPU pressure.",
+    ),
+    gpu_target_percent: int | None = typer.Option(
+        None, min=1, max=99, help="Pace active engine rounds toward this NVIDIA activity target."
+    ),
+    gpu_busy_percent: int | None = typer.Option(
+        None, min=1, max=100, help="Stop after three high NVIDIA GPU activity samples."
+    ),
+    ram_limit_mib: int | None = typer.Option(None, min=512),
+    vram_limit_mib: int | None = typer.Option(None, min=512),
+    ram_reserve_mib: int | None = typer.Option(None, min=0),
+    vram_reserve_mib: int | None = typer.Option(None, min=0),
+    idle_minutes: int | None = typer.Option(None, min=1, max=65535),
+    max_concurrent_requests: int | None = typer.Option(None, min=1),
+    save: bool = typer.Option(False, "--save", help="Save settings for this engine home."),
+) -> None:
+    """Preview memory budgets without starting the engine. Existing overrides are preserved."""
+    import json
+
+    from velune.core.errors.provider import ProviderConnectionError
+    from velune.providers import engine_manager, engine_resources
+
+    home = engine_manager.engine_home()
+    path = home / "resources.json"
+    try:
+        current = engine_resources.ResourcePolicy.read(home)
+        values = current.model_dump() if current else {}
+        updates = {
+            "profile": profile,
+            "measure_energy": measure_energy,
+            "expert_balance": expert_balance,
+            "gpu_target_percent": gpu_target_percent,
+            "gpu_busy_percent": gpu_busy_percent,
+            "ram_limit_mib": ram_limit_mib,
+            "vram_limit_mib": vram_limit_mib,
+            "ram_reserve_mib": ram_reserve_mib,
+            "vram_reserve_mib": vram_reserve_mib,
+            "idle_minutes": idle_minutes,
+            "max_concurrent_requests": max_concurrent_requests,
+        }
+        values.update({k: v for k, v in updates.items() if v is not None})
+        policy = engine_resources.ResourcePolicy.model_validate(values)
+        limits = engine_resources.preflight(policy).limits
+        if save:
+            if engine_manager.is_running():
+                raise ProviderConnectionError("Close the running engine before saving settings.")
+            home.mkdir(parents=True, exist_ok=True)
+            engine_manager.write_json(path, policy.model_dump(exclude_none=True))
+    except (ValueError, OSError, ProviderConnectionError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    warning = None
+    if "devices" not in limits and "vram" not in limits:
+        warning = "Only host memory detected. Discrete GPUs require NVML or --vram-limit-mib."
+    if getattr(ctx.obj, "json_mode", False):
+        print(
+            json.dumps(
+                {
+                    "path": str(path),
+                    "saved": save,
+                    "policy": policy.model_dump(),
+                    "limits": limits,
+                    "warning": warning,
+                }
+            )
+        )
+        return
+    console.print(f"{'Saved' if save else 'Preview'} ({policy.profile})  {path}", markup=False)
+    stores = {"Host RAM": limits["host"], **limits.get("devices", {})}
+    if "vram" in limits and "devices" not in limits:
+        stores["Default VRAM"] = limits["vram"]
+    for label, budget in stores.items():
+        maximum = budget["maxBytes"] // engine_resources.MIB
+        reserve = budget.get("reserveBytes", 0) // engine_resources.MIB
+        console.print(f"{label}  maximum {maximum:,} MiB  reserve {reserve:,} MiB", markup=False)
+    if warning:
+        console.print(warning, style="yellow")
+    if policy.gpu_target_percent is not None:
+        console.print(f"GPU activity target {policy.gpu_target_percent}% (best effort)")
+    if policy.expert_balance:
+        console.print("Adaptive placement enabled for eligible streamed expert misses")
+    if policy.measure_energy:
+        console.print("GPU energy measurement enabled where counters are available")
+    if policy.gpu_busy_percent is not None:
+        console.print(f"GPU activity cutoff {policy.gpu_busy_percent}% over three samples")
+    if not save:
+        console.print("Preview only. Use --save to apply these settings on the next engine start.")
+
+
 def _cap_badge(level) -> str:
     """Return a Rich markup checkmark/dash based on CapabilityLevel."""
     try:
@@ -375,6 +475,7 @@ def _find_or_exit(registry: Any, name: str, *, json_mode: bool, hint: str) -> An
 def _pick_server(cli_context: CLIContext | None, model: Any) -> tuple[Any, str]:
     """The engine's version of an Ollama mixture-of-experts model if it can run it, and a note."""
     from velune.core.event_loop import submit
+    from velune.providers import engine_manager
     from velune.providers.engine_select import engine_choice, moe_file
 
     config = getattr(getattr(cli_context, "runtime", None), "config", None)
@@ -385,8 +486,10 @@ def _pick_server(cli_context: CLIContext | None, model: Any) -> tuple[Any, str]:
         return model, ""
     choice = submit(engine_choice(model, path))
     if choice.model is None:
-        return model, f"Mixture-of-experts model, run by Ollama: {choice.reason}."
-    return choice.model, "Mixture-of-experts model, run by the Velune engine."
+        if engine_manager.strict_resources():
+            raise typer.BadParameter(f"{choice.reason}. Strict limits prevent Ollama fallback.")
+        return model, f"Ollama selected for this mixture-of-experts model. {choice.reason}."
+    return choice.model, "Velune engine selected for this mixture-of-experts model."
 
 
 @models_cmd.command("use")
@@ -457,7 +560,7 @@ def models_use(
 
     descriptor, note = _pick_server(cli_context, descriptor)
     if note and not json_mode:
-        console.print(f"[dim]{note}[/dim]")
+        console.print(note, style="dim", markup=False)
     endpoint = model_endpoint(descriptor)
     save_active_model(descriptor.provider_id, descriptor.model_id, endpoint=endpoint or None)
     _persist_default_provider_toml(cli_context, descriptor.provider_id)

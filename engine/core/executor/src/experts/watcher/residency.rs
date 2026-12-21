@@ -1463,6 +1463,7 @@ impl Residency {
     /// from such a step: word by word, some of a layer's words old and
     /// some new. A decode that never idles is repriced so.
     pub(super) fn publish_lines(&mut self) {
+        let cpu_cost = crate::expert_pressure::cpu_cost();
         let priced = self.shared.priced().map(|lines| self.shared.telemetry.refined(&lines));
         let copy = self.shared.copy.lock().expect("a copy's price").clone();
         if let (Some(lines), Some(copy)) = (&priced, &copy) {
@@ -1534,7 +1535,13 @@ impl Residency {
                     (Some(_), None) => SiteLines::Pending,
                     (Some(_), Some(cpu)) => SiteLines::Measured(cpu),
                 };
-                let mut policy_words = ExpertLines::policy(&crate::assessment::POLICY_LAYOUT, site, adjusted.as_ref());
+                let layout = &crate::assessment::POLICY_LAYOUT;
+                let mut policy_words = ExpertLines::policy(layout, site, adjusted.as_ref());
+                if matches!(site, SiteLines::Measured(_)) {
+                    crate::expert_pressure::apply(
+                        &mut policy_words, layout.priced, layout.cpu, layout.cpu_row, cpu_cost,
+                    );
+                }
                 let saved_reads = if dma_mode == DecodeDmaMode::Layer {
                     saved_reads_per_layer[index]
                 } else {

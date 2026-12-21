@@ -16,8 +16,9 @@ import queue
 import secrets
 import subprocess
 import sys
+import tempfile
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -25,6 +26,7 @@ from urllib.parse import urlsplit
 from platformdirs import user_data_dir
 
 from velune.core.errors.provider import ProviderConnectionError
+from velune.providers import engine_resources as resources
 
 _log = logging.getLogger("velune.providers.engine_manager")
 
@@ -32,11 +34,12 @@ _log = logging.getLogger("velune.providers.engine_manager")
 ENGINE_DIR_ENV = "VELUNE_ENGINE_DIR"
 HOW_TO_GET = (
     "The Velune engine is optional and has no download yet. To build it, follow "
-    "https://github.com/Surya-Hariharan/Velune-CLI/tree/main/engine, then set "
-    f"{ENGINE_DIR_ENV} to its folder."
+    "https://github.com/Surya-Hariharan/Velune-CLI/tree/main/engine. "
+    f"Use {ENGINE_DIR_ENV} for a custom folder."
 )
 _TOKEN_ENV = "VELUNE_ENGINE_TOKEN"  # noqa: S105 - the variable's name, not a secret
 _READY_PREFIX = "VELUNE_ENGINE_READY "
+_DUTY_ENV = "VELUNE_ROUND_DUTY_FILE"
 #: The first start reads the hardware and scans for models.
 _READY_TIMEOUT_S = 90.0
 _STOP_TIMEOUT_S = 12.0
@@ -58,10 +61,15 @@ class EngineConnection:
 class _Running:
     process: subprocess.Popen[bytes]
     connection: EngineConnection
+    policy: resources.ResourcePolicy | None = None
+    cancelled: threading.Event = field(default_factory=threading.Event)
+    busy: threading.Event = field(default_factory=threading.Event)
+    failure: str | None = None
 
 
 _running: _Running | None = None
 _start_lock = threading.Lock()
+_resource_failure: str | None = None
 
 
 def engine_home() -> Path:
@@ -114,7 +122,15 @@ def saved_model_list() -> list[dict[str, Any]]:
         items = json.loads((engine_home() / "models.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
-    return items if isinstance(items, list) else []
+    if not isinstance(items, list):
+        return []
+    return [
+        item
+        for item in items
+        if isinstance(item, dict)
+        and isinstance(item.get("id"), str)
+        and isinstance(item.get("context_length"), int)
+    ]
 
 
 def write_json(path: Path, value: Any) -> None:
@@ -129,28 +145,101 @@ def _binary() -> Path:
     return engine_home() / "installation" / "bin" / name
 
 
+def installation_issue() -> str | None:
+    """Check the native layout without starting a process or probing the GPU."""
+    root = engine_home() / "installation"
+    if not root.exists():
+        return f"The Velune engine is not installed at {root}"
+    manifest = root / "installation.json"
+    required = [_binary(), root / "catalog" / "model-planner-inputs.bundle"]
+    runtime = root / "runtime"
+    if sys.platform == "win32":
+        required.extend([runtime / "nvrtc64_120_0.dll", runtime / "nvrtc-builtins64_129.dll"])
+    try:
+        if manifest.is_symlink() or not manifest.is_file() or manifest.stat().st_size > 65536:
+            return f"Missing or invalid engine declaration at {manifest}"
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        if (
+            not isinstance(data, dict)
+            or set(data) != {"schemaVersion", "nativeBuild"}
+            or type(data["schemaVersion"]) is not int
+            or data["schemaVersion"] != 1
+            or not isinstance(data["nativeBuild"], str)
+            or not data["nativeBuild"].strip()
+        ):
+            return f"Invalid engine declaration at {manifest}"
+        if sys.platform in ("win32", "linux") and (runtime.is_symlink() or not runtime.is_dir()):
+            return f"Missing or invalid engine runtime at {runtime}"
+        for path in required:
+            if path.is_symlink() or not path.is_file() or not path.stat().st_size:
+                return f"Missing or invalid engine file at {path}"
+    except ValueError as exc:
+        return f"Invalid engine declaration at {manifest} ({exc})"
+    except OSError as exc:
+        return f"Cannot validate the engine installation at {root} ({exc})"
+    return None
+
+
 def is_installed() -> bool:
-    return _binary().is_file() and (engine_home() / "installation" / "installation.json").is_file()
+    return installation_issue() is None
 
 
 def is_running() -> bool:
     return _running is not None and _running.process.poll() is None
 
 
+def energy_window() -> resources.EnergyWindow | None:
+    running = _running
+    if running and running.policy and running.policy.measure_energy:
+        return resources.EnergyWindow()
+    return None
+
+
+def strict_resources() -> bool:
+    if _resource_failure or (_running and _running.policy and _running.policy.strict):
+        return True
+    try:
+        policy = resources.ResourcePolicy.read(engine_home())
+    except ProviderConnectionError:
+        return True
+    return bool(policy and policy.strict)
+
+
 async def ensure_running() -> EngineConnection:
     """The running engine, started first if needed."""
-    return await asyncio.to_thread(_ensure_running)
+    connection = await asyncio.to_thread(_ensure_running)
+    # Delay new work during a spike without blocking cancellation or shutdown.
+    running = _running
+    if running and running.connection == connection and running.busy.is_set():
+        for _ in range(40):
+            if running.failure or running.cancelled.is_set() or running.process.poll() is not None:
+                raise ProviderConnectionError(running.failure or "The engine stopped.")
+            if not running.busy.is_set():
+                break
+            await asyncio.sleep(0.1)
+        else:
+            raise ProviderConnectionError(
+                "GPU activity has not returned below the configured limit."
+            )
+    return connection
 
 
 def _ensure_running() -> EngineConnection:
     global _running
     with _start_lock:
+        policy = resources.ResourcePolicy.read(engine_home())
+        if _resource_failure:
+            raise ProviderConnectionError(_resource_failure)
         if _running is not None and _running.process.poll() is None:
+            if policy != _running.policy:
+                raise ProviderConnectionError(
+                    "Resource settings changed. Restart Velune to apply them."
+                )
             return _running.connection
         _running = None
-        if not is_installed():
-            raise ProviderConnectionError("The Velune engine is not installed.")
-        _running = _start()
+        if issue := installation_issue():
+            raise ProviderConnectionError(issue)
+        _running = _start(policy)
         atexit.register(stop)
         return _running.connection
 
@@ -166,6 +255,7 @@ def _environment(token: str) -> dict[str, str]:
         if name.upper() not in hidden and "OTEL" not in name.upper()
     }
     env[_TOKEN_ENV] = token
+    env.pop(_DUTY_ENV, None)
     return env
 
 
@@ -184,7 +274,76 @@ def _command(home: Path) -> list[str]:
     return command
 
 
-def _start() -> _Running:
+def _require_pacing(*, balance: bool = False) -> None:
+    try:
+        result = subprocess.run(
+            [str(_binary()), "version", "--json"],
+            check=True,
+            capture_output=True,
+            stdin=subprocess.DEVNULL,
+            timeout=30,
+            env=_environment(""),
+        )
+        capabilities = json.loads(result.stdout)["capabilities"]
+        if balance and "expert_balance_v1" not in capabilities:
+            raise ProviderConnectionError(
+                "This engine lacks expert balancing. Rebuild it with scripts/build_engine.py."
+            )
+        if "round_pacing_v1" in capabilities:
+            return
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
+        raise ProviderConnectionError("Could not verify the engine's pacing support.") from exc
+    raise ProviderConnectionError(
+        "This engine predates GPU pacing. Rebuild it with scripts/build_engine.py."
+    )
+
+
+def _watch(running: _Running, guard: resources.PressureGuard, duty_path: Path | None) -> None:
+    try:
+        _monitor(running, guard, duty_path)
+    finally:
+        if duty_path:
+            duty_path.unlink(missing_ok=True)
+
+
+def _monitor(running: _Running, guard: resources.PressureGuard, duty_path: Path | None) -> None:
+    import psutil
+
+    global _resource_failure
+    primed = False
+    while not running.cancelled.wait(1.0) and running.process.poll() is None:
+        try:
+            devices = (
+                resources.sample_gpus(require_busy=guard.monitor_activity)
+                if guard.limits.get("devices")
+                else {}
+            )
+            previous = guard.feedback()
+            cpu = psutil.cpu_percent(interval=None) if guard.balance else None
+            # The first non-blocking sample on this thread has no history.
+            guard.check(resources.host_memory(), devices, cpu_busy=cpu if primed else None)
+            primed = True
+            feedback = guard.feedback()
+            if duty_path and feedback != previous:
+                # The duty and CPU price bytes are independently bounded by Rust.
+                with duty_path.open("r+b", buffering=0) as output:
+                    if output.write(feedback) != len(feedback):
+                        raise OSError("Incomplete scheduler feedback write")
+            if guard.busy:
+                running.busy.set()
+            else:
+                running.busy.clear()
+        except Exception as exc:
+            if running.cancelled.is_set() or running.process.poll() is not None:
+                return
+            running.failure = f"Engine stopped by resource guard. {exc} Restart Velune to retry."
+            _resource_failure = running.failure
+            _log.warning("%s", running.failure)
+            _kill(running.process)
+            return
+
+
+def _start(policy: resources.ResourcePolicy | None = None) -> _Running:
     home = engine_home()
     home.mkdir(parents=True, exist_ok=True)
     _write_models_config()
@@ -193,11 +352,34 @@ def _start() -> _Running:
     if sys.platform == "win32":
         flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
     log_path = home / "engine.log"
+    command = _command(home)
+    guard = None
+    limits_path = None
+    duty_path = None
+    env = _environment(token)
     try:
+        if policy:
+            if policy.gpu_target_percent:
+                _require_pacing(balance=policy.expert_balance)
+            guard = resources.preflight(policy)
+            if guard.duty is not None:
+                with tempfile.NamedTemporaryFile(dir=home, suffix=".duty", delete=False) as duty:
+                    duty_path = Path(duty.name)
+                    duty.write(guard.feedback())
+                env[_DUTY_ENV] = str(duty_path.resolve())
+            with tempfile.NamedTemporaryFile(dir=home, suffix=".json", mode="w", delete=False) as f:
+                limits_path = Path(f.name)
+                json.dump(guard.limits, f)
+            command.extend(
+                [
+                    f"--memory-limits-config={limits_path}",
+                    f"--model-idle-timeout-minutes={policy.idle_minutes}",
+                ]
+            )
         with log_path.open("wb") as log:
             process = subprocess.Popen(  # noqa: S603 - fixed argv, no shell
-                _command(home),
-                env=_environment(token),
+                command,
+                env=env,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=log,
@@ -206,22 +388,59 @@ def _start() -> _Running:
                 start_new_session=sys.platform != "win32",
             )
     except OSError as exc:
+        if duty_path:
+            duty_path.unlink(missing_ok=True)
+        if limits_path:
+            limits_path.unlink(missing_ok=True)
         raise ProviderConnectionError(f"Could not start the Velune engine: {exc}") from exc
 
+    running = _Running(process, EngineConnection("", token), policy)
     lines: queue.Queue[str | None] = queue.Queue(maxsize=1)
-    threading.Thread(
-        target=_read_output, args=(process, lines), name="velune-engine-output", daemon=True
-    ).start()
     try:
+        threading.Thread(
+            target=_read_output, args=(process, lines), name="velune-engine-output", daemon=True
+        ).start()
+        if guard:
+            threading.Thread(
+                target=_watch,
+                args=(running, guard, duty_path),
+                name="velune-resource-guard",
+                daemon=True,
+            ).start()
         record = lines.get(timeout=_READY_TIMEOUT_S)
         origin = _loopback_origin(record)
-    except (queue.Empty, ValueError) as exc:
+        running.connection = EngineConnection(origin, token)
+        if guard:
+            _verify_resources(running.connection, guard)
+        if running.failure:
+            raise ProviderConnectionError(running.failure)
+    except Exception as exc:
+        running.cancelled.set()
         _kill(process)
+        if running.failure:
+            raise ProviderConnectionError(running.failure) from exc
+        if isinstance(exc, ProviderConnectionError):
+            raise
         raise ProviderConnectionError(
             f"The Velune engine did not start. Details are in {log_path}"
         ) from exc
+    finally:
+        if limits_path:
+            try:
+                limits_path.unlink(missing_ok=True)
+            except OSError:
+                _log.warning("Could not remove temporary memory limits at %s", limits_path)
     _log.info("Engine ready at %s", origin)
-    return _Running(process, EngineConnection(origin, token))
+    return running
+
+
+def _verify_resources(connection: EngineConnection, guard: resources.PressureGuard) -> None:
+    import httpx
+
+    with httpx.Client(base_url=connection.origin, trust_env=False, timeout=10) as client:
+        response = client.get("/api/v1/hardware", headers=connection.headers)
+        response.raise_for_status()
+        resources.verify(guard.limits, response.json(), require_busy=guard.monitor_activity)
 
 
 def _read_output(process: subprocess.Popen[bytes], ready: queue.Queue[str | None]) -> None:
@@ -252,6 +471,8 @@ def stop() -> bool:
     global _running
     with _start_lock:
         running, _running = _running, None
+        if running is not None:
+            running.cancelled.set()
         if running is None or running.process.poll() is not None:
             return False
         process = running.process

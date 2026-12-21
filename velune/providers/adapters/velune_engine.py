@@ -9,6 +9,7 @@ from velune.core.types.model import CapabilityLevel, ModelCapabilityProfile, Mod
 from velune.core.types.provider import ProviderCapabilities, ProviderHealth
 from velune.providers import engine_manager
 from velune.providers.adapters.lmstudio import LMStudioProvider
+from velune.providers.engine_resources import EnergyWindow
 
 PROVIDER_ID = "velune-engine"
 
@@ -37,6 +38,9 @@ class VeluneEngineProvider(LMStudioProvider):
     @property
     def provider_id(self) -> str:
         return PROVIDER_ID
+
+    def _energy_window(self) -> EnergyWindow | None:
+        return engine_manager.energy_window()
 
     async def initialize(self) -> None:
         """Start the engine if needed and point the client at it."""

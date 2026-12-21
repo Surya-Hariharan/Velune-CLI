@@ -5,8 +5,12 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import AsyncIterator
+from typing import TYPE_CHECKING
 
 import httpx
+
+if TYPE_CHECKING:
+    from velune.providers.engine_resources import EnergyWindow
 
 from velune.core.errors.provider import (
     InferenceError,
@@ -111,6 +115,9 @@ class LMStudioProvider(ModelProvider):
         except httpx.HTTPError as e:
             raise ProviderConnectionError(f"{self.LABEL} connection error: {e}")
 
+    def _energy_window(self) -> EnergyWindow | None:
+        return None
+
     async def infer(self, request: InferenceRequest) -> InferenceResponse:
         """Standard chat inference."""
         await self.initialize()
@@ -128,6 +135,9 @@ class LMStudioProvider(ModelProvider):
                 payload["stop"] = request.stop_sequences
             attach_openai_tools(payload, request)
 
+            window = self._energy_window()
+            if window:
+                await window.begin()
             response = await self.client.post("/chat/completions", json=payload)
             response.raise_for_status()
             data = response.json()
@@ -136,13 +146,18 @@ class LMStudioProvider(ModelProvider):
             choice = data["choices"][0]
             message = choice["message"]
             tool_calls = parse_openai_tool_calls(message)
+            usage = data.get("usage") or {}
+            completion = usage.get("completion_tokens") or 0
             return InferenceResponse(
                 content=message.get("content") or "",
                 model_id=request.model_id,
                 finish_reason="tool_calls"
                 if tool_calls
                 else (choice.get("finish_reason") or "stop"),
-                tokens_used=(data.get("usage") or {}).get("total_tokens", 0),
+                tokens_used=usage.get("total_tokens", 0),
+                prompt_tokens=usage.get("prompt_tokens") or 0,
+                completion_tokens=completion,
+                metadata=await window.finish(completion) if window else {},
                 latency_ms=latency,
                 tool_calls=tool_calls,
             )
@@ -172,6 +187,10 @@ class LMStudioProvider(ModelProvider):
             corrupt = False  # a data frame that could not be parsed
             error_event = False  # an ``event: error`` line announced the next frame is an error
 
+            window = self._energy_window()
+            if window:
+                payload["stream_options"] = {"include_usage": True}
+                await window.begin()
             async with self.client.stream("POST", "/chat/completions", json=payload) as response:
                 response.raise_for_status()
                 async for line in response.aiter_lines():
@@ -200,6 +219,12 @@ class LMStudioProvider(ModelProvider):
                         raise StreamInterruptedError(
                             f"{self.LABEL} stream error: {_stream_error_text(data)}"
                         )
+                    if window and isinstance(data.get("usage"), dict) and not data.get("choices"):
+                        count = data["usage"].get("completion_tokens")
+                        metrics = await window.finish(count)
+                        if metrics:
+                            yield StreamChunk(content="", metadata=metrics)
+                        window = None
                     try:
                         choice = data["choices"][0]
                         delta = choice["delta"]

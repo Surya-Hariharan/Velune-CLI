@@ -19,8 +19,8 @@ class VeluneEngineDiscovery:
 
     async def discover(self) -> list[ModelDescriptor]:
         self.last_error = None
-        if not engine_manager.is_installed():
-            self.last_error = "The Velune engine is not installed"
+        if issue := engine_manager.installation_issue():
+            self.last_error = issue
             return []
         from velune.providers.adapters.velune_engine import VeluneEngineProvider, descriptor
 

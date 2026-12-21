@@ -26,6 +26,8 @@ def _model(provider: str, model_id: str) -> ModelDescriptor:
 
 @pytest.fixture
 def repl(monkeypatch, tmp_path):
+    monkeypatch.setenv(engine_manager.ENGINE_DIR_ENV, str(tmp_path))
+    monkeypatch.setattr(engine_manager, "is_installed", lambda: True)
     saved: list[tuple[str, str]] = []
     unloaded: list[str] = []
 
@@ -81,8 +83,25 @@ async def test_a_moe_model_moves_to_the_engine_and_frees_ollama(repl, monkeypatc
 
 
 async def test_ollama_keeps_it_when_the_engine_cannot(repl, monkeypatch):
+    monkeypatch.setattr(engine_manager, "is_installed", lambda: False)
+    repl.active_model = _model("ollama", "plain")
     _choose(monkeypatch, EngineChoice(reason="the Velune engine is not installed"))
     await activate_model(repl, _model("ollama", "moe"))
+    assert repl.saved == [("ollama", "moe")]
+    assert not repl.unloaded
+
+
+async def test_release_precedes_assessment_even_if_model_does_not_fit(repl, monkeypatch):
+    repl.active_model = _model("ollama", "plain")
+    observed = []
+
+    async def check(_model, _path):
+        observed.extend(repl.unloaded)
+        return EngineChoice(reason="insufficient memory")
+
+    monkeypatch.setattr(engine_select, "engine_choice", check)
+    await activate_model(repl, _model("ollama", "moe"))
+    assert observed == repl.unloaded == ["plain"]
     assert repl.saved == [("ollama", "moe")]
 
 
@@ -93,6 +112,27 @@ async def test_a_failing_check_never_blocks_the_switch(repl, monkeypatch):
     monkeypatch.setattr(engine_select, "engine_choice", broken)
     await activate_model(repl, _model("ollama", "moe"))
     assert repl.saved == [("ollama", "moe")]
+
+
+@pytest.mark.parametrize("content", ["{}", "{broken"])
+async def test_protected_selection_keeps_previous_model(repl, monkeypatch, tmp_path, content):
+    (tmp_path / "resources.json").write_text(content)
+    previous = repl.active_model = _model("ollama", "plain")
+    _choose(monkeypatch, EngineChoice(reason="insufficient memory"))
+    await activate_model(repl, _model("ollama", "moe"))
+    assert repl.active_model is previous
+    assert not repl.saved
+
+
+def test_noninteractive_protected_selection_refuses_fallback(repl, monkeypatch, tmp_path):
+    import typer
+
+    from velune.cli.commands.models import _pick_server
+
+    (tmp_path / "resources.json").write_text("{}")
+    _choose(monkeypatch, EngineChoice(reason="insufficient memory"))
+    with pytest.raises(typer.BadParameter, match="Strict limits"):
+        _pick_server(repl, _model("ollama", "moe"))
 
 
 async def test_ordinary_models_and_the_off_switch_never_ask_the_engine(repl, monkeypatch):

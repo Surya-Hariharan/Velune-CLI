@@ -130,10 +130,29 @@ class EngineModels:
             (m for m in listed["models"] if any(_same(f["path"], path) for f in m["files"])), None
         )
         if model is None:
+            for item in listed.get("unsupported", []):
+                if _same(item["path"], path):
+                    return None, f"the engine cannot read this model: {item['detail']}"
+            if any(_same(f["path"], path) for m in listed.get("hidden", []) for f in m["files"]):
+                return None, "this model is hidden in the engine configuration"
             return None, "the engine cannot read this model's file"
-        fit = (await self._verdicts(model["modelId"])).get(model["modelId"])
+        entries = await self._assessments(model["modelId"])
+        profiles = [p for e in entries for p in e["state"].get("profiles", [])]
+        fit = next((p for p in reversed(profiles) if p["_tag"] == "Fits"), None)
         if fit is None:
-            return None, "the engine does not support this model or it does not fit this computer"
+            if not entries or any(e["state"]["_tag"] == "Assessing" for e in entries):
+                return None, f"engine assessment timed out after {_ASSESS_TIMEOUT_S:g} seconds"
+            for profile in profiles:
+                if profile["_tag"] == "DoesNotFit":
+                    resource = profile.get("limitingResource", "memory")
+                    deficit = profile.get("deficitBytes")
+                    short = f" (short by {deficit:,} bytes)" if deficit else ""
+                    return None, f"the model does not fit the available {resource}{short}"
+                if profile["_tag"] == "Unsupported":
+                    detail = profile.get("detail")
+                    reason = "the engine does not support this model"
+                    return None, f"{reason}: {detail}" if detail else reason
+            return None, "the engine returned no serving profile for this model"
         return descriptor(
             {
                 "id": model["modelId"],
@@ -142,8 +161,8 @@ class EngineModels:
             }
         ), ""
 
-    async def _verdicts(self, only: str | None = None) -> dict[str, dict[str, Any]]:
-        """The fitting assessment of each model, once the engine has judged them (or *only* one)."""
+    async def _assessments(self, only: str | None = None) -> list[dict[str, Any]]:
+        """Preserve native rejection details and pending states at the deadline."""
         loop = asyncio.get_running_loop()
         deadline = loop.time() + _ASSESS_TIMEOUT_S
         while True:
@@ -155,10 +174,12 @@ class EngineModels:
             ]
             waiting = not entries or any(e["state"]["_tag"] == "Assessing" for e in entries)
             if not waiting or loop.time() >= deadline:
-                break
+                return entries
             await asyncio.sleep(_POLL_S)
+
+    async def _verdicts(self) -> dict[str, dict[str, Any]]:
         fits = {}
-        for entry in entries:
+        for entry in await self._assessments():
             for profile in entry["state"].get("profiles", []):
                 if profile["_tag"] == "Fits":
                     fits[entry["subject"]["modelId"]] = profile

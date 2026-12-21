@@ -20,6 +20,8 @@ pub fn identity() -> EngineBinaryIdentity {
             "model_downloads",
             "model_residency",
             "chat_streaming",
+            "round_pacing_v1",
+            "expert_balance_v1",
         ]
         .into_iter()
         .map(str::to_owned)

@@ -110,6 +110,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Optional device telemetry for local inference. No GPU driver is needed to install Velune.
+nvml = ["nvidia-ml-py>=12.0"]
 # ── Heavy / feature-specific extras ──────────────────────────────────────────
 # RAG: semantic memory + vector retrieval. Pulls the large compiled wheels
 # (lancedb/pyarrow/qdrant/numpy). Without it, semantic/vector features

@@ -77,8 +77,8 @@ async def engine_choice(model: ModelDescriptor, path: Path) -> EngineChoice:
     """Ask the engine whether it can run the mixture-of-experts *model* stored at *path*."""
     from velune.providers.engine_models import EngineModels
 
-    if not engine_manager.is_installed():
-        return EngineChoice(reason="the Velune engine is not installed")
+    if issue := engine_manager.installation_issue():
+        return EngineChoice(reason=issue)
     try:
         async with EngineModels(await engine_manager.ensure_running()) as engine:
             found, reason = await engine.model_for_file(path)
@@ -87,4 +87,18 @@ async def engine_choice(model: ModelDescriptor, path: Path) -> EngineChoice:
     if found is None:
         return EngineChoice(reason=reason)
     found.display_name = model.model_id
+    # A direct selection can precede the first full /v1/models scan. Make the saved
+    # default discoverable next launch without starting a server just to list it.
+    try:
+        items = engine_manager.saved_model_list()
+        entry = {
+            "id": found.model_id,
+            "name": found.display_name,
+            "context_length": found.context_length,
+        }
+        engine_manager.save_model_list(
+            [item for item in items if item["id"] != found.model_id] + [entry]
+        )
+    except OSError as exc:
+        _log.warning("Could not remember the selected engine model: %s", exc)
     return EngineChoice(found)

@@ -39,7 +39,7 @@ use crate::options::{ExecutionManifest, InputModalities, ReadyInfo, ResolvedMode
 use execution::{ExecutionOwner, ShardedExecutionOwner};
 use velune_artifacts::Package;
 use velune_chat::{
-    artifacts::{gguf_byte_bpe, gguf_templates},
+    artifacts::gguf_byte_bpe,
     ByteBpeTokenizer,
 };
 use velune_grammar::CacheLimits;
@@ -667,10 +667,14 @@ fn load(
         let family = crate::families::recognize(host_package.target().directory())
             .map_err(LoadError::Unsupported)?;
         let chat = ChatIdentity {
-            template_fingerprint: gguf_templates(host_package.templates(), host_package.tokenizer())
-                .and_then(|templates| templates.inspect_cached())
-                .map_err(|detail| LoadError::Unsupported(UnsupportedModel::chat_template(detail)))?
-                .fingerprint,
+            template_fingerprint: crate::host::model_templates(
+                host_package.target().directory(),
+                host_package.templates(),
+                host_package.tokenizer(),
+            )
+            .and_then(|templates| templates.inspect_cached())
+            .map_err(|detail| LoadError::Unsupported(UnsupportedModel::chat_template(detail)))?
+            .fingerprint,
             modalities: InputModalities::of(family, &definition),
         };
         let tokenizer = match shared_tokenizer {

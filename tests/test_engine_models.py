@@ -253,12 +253,63 @@ async def test_a_model_the_engine_cannot_run_says_why(connect, ollama_store):
         assert model is None and "cannot read" in reason
 
 
+async def test_selected_model_survives_restart_without_a_full_scan(
+    connect, ollama_store, monkeypatch
+):
+    from velune.providers import engine_models
+    from velune.providers.discovery.velune_engine import VeluneEngineDiscovery
+    from velune.providers.engine_select import engine_choice
+
+    async def ready():
+        return engine_manager.EngineConnection("http://127.0.0.1:1", "test")
+
+    engine, fake = connect({"_tag": "Completed"})
+    fake.local = [_local("local:abc", ollama_store["moe"])]
+    fake.local_verdicts = [{**_assessed("x", FITS), "subject": {"modelId": "local:abc"}}]
+    monkeypatch.setattr(engine_manager, "installation_issue", lambda: None)
+    monkeypatch.setattr(engine_manager, "ensure_running", ready)
+    monkeypatch.setattr(engine_models, "EngineModels", lambda _connection: engine)
+    engine_manager.save_model_list([{"id": "other", "context_length": 4096}])
+    choice = await engine_choice(_ollama_model("moe"), ollama_store["moe"])
+    assert choice.model.model_id == "local:abc"
+    discovered = await VeluneEngineDiscovery().discover()
+    assert [m.model_id for m in discovered] == ["other", "local:abc"]
+    assert not engine_manager.is_running()
+
+
 async def test_without_the_engine_ollama_keeps_the_model(ollama_store, tmp_path, monkeypatch):
     from velune.providers.engine_select import engine_choice
 
     monkeypatch.setenv(engine_manager.ENGINE_DIR_ENV, str(tmp_path / "none"))
     choice = await engine_choice(_ollama_model("moe"), ollama_store["moe"])
     assert choice.model is None and "not installed" in choice.reason
+
+
+@pytest.mark.parametrize(
+    ("state", "message"),
+    [
+        ({"_tag": "Assessing"}, "timed out"),
+        ({"_tag": "Dropped"}, "no serving profile"),
+        (
+            _assessed("x", {"_tag": "Unsupported", "detail": "unknown tokenizer"})["state"],
+            "unknown tokenizer",
+        ),
+        (
+            _assessed(
+                "x", {"_tag": "DoesNotFit", "limitingResource": "VRAM", "deficitBytes": 4096}
+            )["state"],
+            "VRAM (short by 4,096 bytes)",
+        ),
+    ],
+)
+async def test_engine_explains_local_rejection(connect, ollama_store, monkeypatch, state, message):
+    monkeypatch.setattr("velune.providers.engine_models._ASSESS_TIMEOUT_S", 0)
+    engine, fake = connect({"_tag": "Completed"})
+    fake.local = [_local("local:abc", ollama_store["moe"])]
+    fake.local_verdicts = [{"subject": {"modelId": "local:abc"}, "state": state}]
+    async with engine:
+        model, reason = await engine.model_for_file(ollama_store["moe"])
+    assert model is None and message in reason
 
 
 def test_starting_the_engine_keeps_added_models_and_other_folders(

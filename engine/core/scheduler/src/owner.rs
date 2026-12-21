@@ -1461,6 +1461,7 @@ struct OpenedPrefix {
 /// Everything the owner holds except its pipeline.
 struct Service<F: ProgramFamily> {
     scheduler: Scheduler,
+    pacing: Option<crate::pacing::Pacing>,
     /// Requests outside the pipeline.
     requests: BTreeMap<RequestId, Request>,
     epoch: AvailabilityEpoch,
@@ -1786,6 +1787,7 @@ impl<F: ProgramFamily> Owner<F> {
             service: Service {
                 domain,
                 scheduler: Scheduler::new(limits)?,
+                pacing: crate::pacing::Pacing::managed(),
                 requests: BTreeMap::new(),
                 epoch: AvailabilityEpoch::default(),
                 now: 0,
@@ -2568,6 +2570,33 @@ impl<F: ProgramFamily> Service<F> {
                     self.publish_ready().map_err(|error| (None, error))?;
                     if let (Some(trace), Some(t)) = (&mut self.pre_submit, t_pub) {
                         trace.publish_ready += t.elapsed();
+                    }
+                    // Only defer a new round. Completions, publication and
+                    // shutdown stay responsive through the worker mailbox.
+                    if let Some(pacing) = &mut self.pacing {
+                        pacing.refresh(now);
+                        velune_executor::expert_pressure::set_cpu_cost(pacing.cpu_cost());
+                        if let Some(delay) = pacing.remaining(now).filter(|_| !self.requests.is_empty()) {
+                            if deferred_boundary {
+                                self.step(Some(&mut bindings), true).map_err(|error| (None, error))?;
+                                unload |= std::mem::take(&mut self.unloaded);
+                                if unload {
+                                    self.publish_ready().map_err(|error| (None, error))?;
+                                }
+                            }
+                            let mut ran = self.ran(false, unload).map_err(|error| (None, error))?;
+                            if !unload {
+                                ran.reread = Reread::After(match ran.reread {
+                                    Reread::After(earlier) => earlier.min(delay),
+                                    Reread::Stands { cost, ceiling, .. } => {
+                                        cost.min(ceiling.unwrap_or(delay)).min(delay)
+                                    }
+                                    _ => delay,
+                                });
+                                self.memory.worker_rereading = true;
+                            }
+                            return Ok((Pipeline::Idle(bindings), ran));
+                        }
                     }
                     let t_sel = self.pre_submit.is_some().then(Instant::now);
                     let selected = self.select(&mut bindings)?;
@@ -3454,11 +3483,14 @@ impl<F: ProgramFamily> Service<F> {
         // order. Additional ready requests wait for the next round. For
         // prefill, cap the budget to the largest sealed prefill row bucket
         // whose 1-place `prefill_arena` fits in free + reclaimable device
-        // room (preserving full `prefill_tokens()` whenever headroom suffices).
+        // room within the optional pacing budget.
         let mut budget = match selection.phase() {
-            Phase::Prefill => self
-                .domain
-                .fitting_prefill_rows(self.scheduler.limits().prefill_tokens()),
+            Phase::Prefill => {
+                let rows = self.scheduler.limits().prefill_tokens();
+                self.domain.fitting_prefill_rows(
+                    self.pacing.as_ref().map_or(rows, |pacing| pacing.prefill(rows)),
+                )
+            }
             Phase::Decode if chaining => self.domain.chained_rows(),
             Phase::Decode => self.scheduler.limits().decode_tokens,
         };
@@ -4949,6 +4981,19 @@ impl<F: ProgramFamily> Service<F> {
             ..
         } = round;
         let elapsed = self.now.saturating_sub(started);
+        if let Some(pacing) = &mut self.pacing {
+            let current = match selection.requests() {
+                [id] if selection.phase() == Phase::Decode => members.get(id).and_then(|member| {
+                    let generation = member.state.generation();
+                    (!ended(generation)).then(|| (id.0, generation.generated().len()))
+                }),
+                _ => None,
+            };
+            if pacing.observe_decode(current, elapsed) {
+                tracing::info!("withdrawn CPU expert preference after two slow decode windows");
+            }
+            pacing.completed(self.now, elapsed);
+        }
         self.domain.served_round(selection.phase() == Phase::Decode);
         let count = selection.requests().len() as u64;
         let base = elapsed / count;

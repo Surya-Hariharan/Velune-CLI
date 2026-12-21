@@ -31,7 +31,7 @@ use velune_artifacts::{
     TokenizerPayload,
 };
 use velune_chat::{
-    artifacts::{gguf_templates, gguf_tokenizer_vocabulary},
+    artifacts::gguf_tokenizer_vocabulary,
     TemplateBundle, TemplateInspection, TokenizerError,
 };
 use velune_executor::{
@@ -4200,7 +4200,7 @@ fn parse_tokenizer_and_templates(
     let gt_start = recording.then(std::time::Instant::now);
     let bundle = TemplatePayload::from_directory(target, name)
         .map_err(|error| error.to_string())
-        .and_then(|templates| gguf_templates(&templates, &tokenizer))
+        .and_then(|templates| crate::host::model_templates(target, &templates, &tokenizer))
         .map_err(UnsupportedModel::chat_template);
     let gt_ns = gt_start.map_or(0, |s| {
         u64::try_from(s.elapsed().as_nanos()).unwrap_or(u64::MAX)

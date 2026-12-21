@@ -660,7 +660,8 @@ async def _validate_engine(_api_key: str = "") -> ValidationResult:
     """The engine starts when a model needs it, so being installed is what counts."""
     from velune.providers import engine_manager
 
-    if engine_manager.is_installed():
+    issue = engine_manager.installation_issue()
+    if issue is None:
         return ValidationResult(
             "velune-engine",
             ValidationStatus.OK,
@@ -668,7 +669,7 @@ async def _validate_engine(_api_key: str = "") -> ValidationResult:
             models=[item["id"] for item in engine_manager.saved_model_list()],
         )
     return ValidationResult(
-        "velune-engine", ValidationStatus.UNCONFIRMED, engine_manager.HOW_TO_GET
+        "velune-engine", ValidationStatus.UNCONFIRMED, f"{issue}. {engine_manager.HOW_TO_GET}"
     )
 
 

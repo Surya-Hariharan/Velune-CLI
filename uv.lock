@@ -1352,6 +1352,15 @@ wheels = [
 ]
 
 [[package]]
+name = "nvidia-ml-py"
+version = "13.620.70"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/de/cc/d447db1c75fef213d800a872b82249ba0e4c6b2653cc7204c283954a62ee/nvidia_ml_py-13.620.70.tar.gz", hash = "sha256:47bec673ded939be02a019da44d0fbe241af2f257679e7dbe15b569fb1547ffb", size = 57882, upload-time = "2026-12-10T15:23:08.436Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/06/2d/ed933f51fb38d0a4e72e2fa148aafcb5a0158a96f115639f1693f4af782e/nvidia_ml_py-13.620.70-py3-none-any.whl", hash = "sha256:fc0f62c93a180e6b19ab3f95942aca08d6139ed4208968c95863af499605d201", size = 58480, upload-time = "2026-12-10T15:23:07.567Z" },
+]
+
+[[package]]
 name = "opentelemetry-api"
 version = "1.45.2"
 source = { registry = "https://pypi.org/simple" }
@@ -3344,6 +3353,9 @@ gguf = [
 mysql = [
     { name = "pymysql" },
 ]
+nvml = [
+    { name = "nvidia-ml-py" },
+]
 parsing = [
     { name = "tree-sitter" },
     { name = "tree-sitter-go" },
@@ -3386,6 +3398,7 @@ requires-dist = [
     { name = "numpy", marker = "python_full_version < '3.13'", specifier = ">=1.26.0,<3" },
     { name = "numpy", marker = "python_full_version == '3.13.*'", specifier = ">=2.1.0,<3" },
     { name = "numpy", marker = "python_full_version >= '3.14'", specifier = ">=2.3.2,<3" },
+    { name = "nvidia-ml-py", marker = "extra == 'nvml'", specifier = ">=12.0" },
     { name = "opentelemetry-api", marker = "extra == 'all'", specifier = ">=1.45.1" },
     { name = "opentelemetry-api", marker = "extra == 'telemetry'", specifier = ">=1.45.1" },
     { name = "opentelemetry-exporter-otlp", marker = "extra == 'all'", specifier = ">=1.22.0" },
@@ -3447,7 +3460,7 @@ requires-dist = [
     { name = "twine", marker = "extra == 'dev'", specifier = ">=7.0.0" },
     { name = "typer", specifier = ">=0.16.0" },
 ]
-provides-extras = ["all", "api", "dev", "docker", "gguf", "git", "mysql", "parsing", "postgres", "rag", "telemetry"]
+provides-extras = ["all", "api", "dev", "docker", "gguf", "git", "mysql", "nvml", "parsing", "postgres", "rag", "telemetry"]
 
 [[package]]
 name = "virtualenv"

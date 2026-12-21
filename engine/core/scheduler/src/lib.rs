@@ -6,6 +6,7 @@
 
 pub mod domain;
 pub mod owner;
+mod pacing;
 pub mod policy;
 pub mod prefix_cache;
 pub mod protocol;

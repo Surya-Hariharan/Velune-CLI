@@ -9,7 +9,8 @@ use crate::error::{ArtifactError, RequestError, ResolveError, UnsupportedModel, 
 use crate::families;
 use crate::options::InputModalities;
 use velune_artifacts::{
-    ImageProcessor, InputLayout, Package, PackageIdentity, TokenId, TokenizerPayload,
+    ImageProcessor, InputLayout, Package, PackageIdentity, TemplatePayload, TemplateSource, TokenId,
+    TokenizerPayload,
     gguf::{Directory, Value},
 };
 use velune_chat::{
@@ -23,6 +24,41 @@ use velune_family_contracts::{
     PreparedModelInput, TokenPlan,
 };
 use std::{fmt, ops::Range, path::{Path, PathBuf}, sync::Arc};
+
+/// Ollama's LFM2.5 8B export uses an external renderer. Only supply the
+/// corresponding catalog template when the GGUF carries no templates and
+/// matches this model's geometry and tokenizer. Assessment, host and worker
+/// must all see identical template bytes for the fingerprint check.
+pub(crate) fn model_templates(
+    directory: &Directory,
+    templates: &TemplatePayload,
+    tokenizer: &TokenizerPayload,
+) -> Result<TemplateBundle, String> {
+    let matches_lfm = templates.sources.is_empty()
+        && directory.value("general.architecture").and_then(Value::string) == Some("lfm2moe")
+        && tokenizer.value("tokenizer.ggml.pre").and_then(Value::string) == Some("lfm2")
+        && [
+            ("lfm2moe.block_count", 24),
+            ("lfm2moe.embedding_length", 2048),
+            ("lfm2moe.expert_count", 32),
+            ("lfm2moe.expert_used_count", 4),
+            ("tokenizer.ggml.bos_token_id", 124894),
+            ("tokenizer.ggml.eos_token_id", 124900),
+        ]
+        .iter()
+        .all(|(key, expected)| directory.value(key).and_then(Value::unsigned) == Some(*expected));
+    if !matches_lfm {
+        return gguf_templates(templates, tokenizer);
+    }
+    let fallback = TemplatePayload {
+        sources: vec![TemplateSource {
+            name: "default".into(),
+            source: include_str!("../templates/tests/assets/LFM2.5-8B-A1B.jinja").into(),
+            provenance: "velune:lfm2.5-8b-a1b".into(),
+        }],
+    };
+    gguf_templates(&fallback, tokenizer)
+}
 
 /// The package's chat and input semantics: tokenizer, templates, media
 /// processor and the recognized family's input adapter. Holds only pure
@@ -323,8 +359,12 @@ impl HostArtifacts {
                 package.tokenizer(),
             )));
         }
-        let templates = gguf_templates(package.templates(), package.tokenizer())
-            .map_err(|detail| ResolveError::Unsupported(UnsupportedModel::chat_template(detail)))?;
+        let templates = model_templates(
+            package.target().directory(),
+            package.templates(),
+            package.tokenizer(),
+        )
+        .map_err(|detail| ResolveError::Unsupported(UnsupportedModel::chat_template(detail)))?;
         let inspection = templates
             .inspect_cached()
             .map_err(|detail| ResolveError::Unsupported(UnsupportedModel::chat_template(detail)))?;

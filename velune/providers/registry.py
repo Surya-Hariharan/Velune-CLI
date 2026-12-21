@@ -415,6 +415,13 @@ class ProviderRegistry:
         from velune.providers.retrying import RetryingProvider
 
         max_concurrent = getattr(self._config, "max_concurrent_requests", 4) or 4
+        if provider.provider_id == "velune-engine":
+            from velune.providers.engine_manager import engine_home
+            from velune.providers.engine_resources import ResourcePolicy
+
+            policy = ResourcePolicy.read(engine_home())
+            if policy:
+                max_concurrent = policy.concurrency(max_concurrent)
         return RetryingProvider(provider, max_concurrent=max_concurrent)
 
     def for_model(self, model: Any) -> ModelProvider | None:

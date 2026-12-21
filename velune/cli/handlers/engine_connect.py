@@ -25,9 +25,11 @@ async def connect_engine(repl: VeluneREPL) -> None:
     from velune.cli.interactive import BACK, CANCEL, Option, run_with_status, single_select
     from velune.providers.engine_models import EngineModels
 
-    if not engine_manager.is_installed():
+    if issue := engine_manager.installation_issue():
+        from rich.markup import escape
+
         repl.console.print(
-            f"[{design.WARN}]The Velune engine is not installed.[/{design.WARN}] "
+            f"[{design.WARN}]{escape(issue)}.[/{design.WARN}] "
             f"[{design.FAINT}]{engine_manager.HOW_TO_GET}[/{design.FAINT}]"
         )
         return
