@@ -37,6 +37,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- Default installs keep keyword search without installing NumPy or rank-bm25. Keyword
+  queries score documents containing the requested terms. The optional `[rag]` extra
+  still installs NumPy for vector storage.
 - **Indexing a repository is three to four times faster.** On Velune's own code (868 files), a first index
   went from 31 to 8 seconds (34 to 11 with the `[parsing]` extra), the background refresh after an edit from
   about 4 to 1 second, and reading the repository summary for a prompt from about 400 to 10 milliseconds when

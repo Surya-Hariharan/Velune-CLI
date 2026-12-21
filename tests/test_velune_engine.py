@@ -18,7 +18,8 @@ from velune.providers.retrying import RetryingProvider
 # Stands in for the engine: same ready line, token check and shutdown command.
 FAKE_ENGINE = """
 import json, os, sys, threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler
+from socketserver import TCPServer
 
 limits = {}
 for arg in sys.argv[2:]:
@@ -55,12 +56,14 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-server = HTTPServer(("127.0.0.1", 0), Handler)
+# HTTPServer resolves its FQDN at bind time. The fixture only needs a numeric
+# loopback address and a port, even on workers with slow DNS.
+server = TCPServer(("127.0.0.1", 0), Handler)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 with open(sys.argv[1], "w") as handle:
     json.dump(dict(os.environ), handle)
 print("starting up")
-print("VELUNE_ENGINE_READY " + json.dumps({"origin": ORIGIN % server.server_port}), flush=True)
+print("VELUNE_ENGINE_READY " + json.dumps({"origin": ORIGIN % server.server_address[1]}), flush=True)
 sys.stdin.readline()
 """
 

@@ -90,13 +90,7 @@ dependencies = [
     # Memory metadata store (stdlib-backed; vector store is the [rag] extra)
     "aiosqlite>=0.19.0",
 
-    # Lexical retrieval + repo graph: kept in core so keyword search and the
-    # dependency graph work out of the box. rank-bm25 requires numpy, so numpy
-    # is a core dependency too (it is otherwise only used lazily by [rag]).
-    "rank-bm25>=0.2.2",
-    "numpy>=1.26.0,<3; python_version < '3.13'",
-    "numpy>=2.1.0,<3; python_version == '3.13'",
-    "numpy>=2.3.2,<3; python_version >= '3.14'",
+    # Lexical search uses the standard library. The repo graph uses networkx.
     "networkx>=3.2.0",
 
     # Execution + logging (small)
@@ -121,6 +115,9 @@ nvml = ["nvidia-ml-py>=12.0"]
 # release with a wheel for each Python — older lancedb/pyarrow floors resolved
 # to sdists on newer Pythons (a C++/Rust source build on the user's machine).
 rag = [
+    "numpy>=1.26.0,<3; python_version < '3.13'",
+    "numpy>=2.1.0,<3; python_version == '3.13'",
+    "numpy>=2.3.2,<3; python_version >= '3.14'",
     # 1.10 added QdrantClient.query_points (velune/retrieval/vector.py); with
     # 1.7–1.9 every vector search failed at runtime.
     "qdrant-client>=1.10.0",

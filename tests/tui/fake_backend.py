@@ -231,7 +231,7 @@ class FakeBackend:
         self._srv.requests = []  # type: ignore[attr-defined]
         self._srv.chunk_delay = 0.0  # type: ignore[attr-defined]
         self._srv.outage = False  # type: ignore[attr-defined]
-        self._thread = threading.Thread(target=self._srv.serve_forever, daemon=True)
+        self._thread = threading.Thread(target=self._srv.serve_forever, args=(0.05,), daemon=True)
 
     @property
     def host(self) -> str:

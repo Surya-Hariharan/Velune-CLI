@@ -247,7 +247,7 @@ jobs:
           # Windows only (empty elsewhere, which falls back to the harness default):
           # collect TUI failure reports where the next step can upload them.
           VELUNE_TUI_ARTIFACTS: ${{ runner.os == 'Windows' && format('{0}/tui-artifacts', runner.temp) || '' }}
-        run: pytest ${{ runner.os == 'Windows' && '--durations=15' || '' }}
+        run: pytest --durations=15
 
       - name: Upload TUI artifacts
         if: failure() && runner.os == 'Windows'
@@ -265,8 +265,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          # Full history so SOURCE_DATE_EPOCH can be derived from the commit.
-          fetch-depth: 0
+          # SOURCE_DATE_EPOCH only needs the checked-out commit.
+          fetch-depth: 1
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
@@ -336,7 +336,16 @@ jobs:
           python -m pip install --upgrade pip
           # Install the wheel (not the source tree) to verify the published
           # artifact and its dependency closure resolve on every OS.
-          python -m pip install dist/*.whl
+          python -m pip install --report install-report.json dist/*.whl
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          installed = json.loads(Path("install-report.json").read_text(encoding="utf-8"))["install"]
+          names = {item["metadata"]["name"].lower().replace("_", "-") for item in installed}
+          unexpected = names & {"numpy", "rank-bm25", "pyarrow", "lancedb", "nvidia-ml-py"}
+          assert not unexpected, f"Unexpected base installation dependencies: {unexpected}"
+          print(f"Base install added {len(names)} packages")
+          PY
 
       - name: REPL smoke test (entrypoint resolves, no import-time crash)
         shell: bash
@@ -420,7 +429,7 @@ jobs:
           velune doctor
 
       - name: Test suite at lowest versions
-        run: pytest -m "not integration" --ignore=tests/tui
+        run: pytest -m "not integration" --ignore=tests/tui --durations=15
 
   # Reproduces the most common real-world failure: `pip install velune-cli`
   # into a Python that already holds stale copies of our dependencies from
