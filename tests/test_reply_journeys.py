@@ -16,6 +16,7 @@ import pytest
 
 from tests.test_tool_chat import ScriptedProvider, _fake_repl, _model, _text, _tool_turn
 from velune.cli.handlers.tool_chat import run_tool_chat
+from velune.cli.stream_renderer import RenderResult
 from velune.core.types.inference import InferenceRequest, ToolCall
 from velune.tools.base.registry import ToolRegistry
 from velune.tools.filesystem.read import ReadFile
@@ -178,7 +179,7 @@ def _prompt_repl(ws: Path, model, conversation=None):
 
     async def render(provider, request):
         seen.append(request)
-        return SimpleNamespace(full_content=["plain reply"], tokens_used=3, interrupted=False)
+        return RenderResult(full_content=["plain reply"])
 
     repl._stream_renderer = SimpleNamespace(render=render)
     return repl, seen

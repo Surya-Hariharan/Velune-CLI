@@ -24,7 +24,7 @@ directory name alone.
 | `sessions` | home: `sessions/` | **user content** | no | **protected** |
 | `skills` | home: `commands/`, `plugins/` (not `skills/`, see below) | **user-created** | no | **protected** |
 | `credentials` | config: `credentials.json`, `credentials.json.bak`, `master.key`, `master.passphrase` | **secret** (never printed) | no | **protected** |
-| `memory` | data: `workspaces/<name>-<10 hex>/` → cognitive DB (+`-wal`/`-shm`), `qdrant_local_store/`, `lancedb_semantic_store/`, `.migrated_from_workspace` | **user content** | no | **protected** |
+| `memory` | data: `user_memory.db` (+`-wal`/`-shm`); `workspaces/<name>-<10 hex>/` → cognitive DB (+`-wal`/`-shm`), `qdrant_local_store/`, `lancedb_semantic_store/`, `.migrated_from_workspace` | **user content** | no | **protected** |
 
 Nothing is selected by default. "Protected" means the category is kept even if you
 choose others; there is no "all" option.

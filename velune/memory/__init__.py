@@ -1,29 +1,24 @@
-"""Hierarchical Memory Subsystem for Velune Cognitive OS.
+"""What Velune remembers between turns and sessions.
 
-Includes working (Tier 1), episodic (Tier 2) and semantic (Tier 3) memory
-along with the lifecycle manager.
+* :class:`~velune.memory.store.MemoryStore` — explicit memories, for one project or for all.
+* :class:`~velune.memory.tiers.episodic.EpisodicMemory` — recorded turns of past sessions.
+* :class:`~velune.memory.lifecycle.MemoryLifecycleManager` — records turns, recalls both, and
+  reports on the stores.
 
-The Three-Brain Coordinator provides a unified query interface across all tiers.
+The conversation in progress is not here: it is ``VeluneREPL._conversation``.
 """
 
 from velune.memory.lifecycle import MemoryLifecycleManager
-from velune.memory.three_brain import ThreeBrainCoordinator, ThreeBrainResult
+from velune.memory.store import Memory, MemoryRejected, MemoryStore
 from velune.memory.tiers.episodic import EpisodicMemory
 from velune.memory.tiers.semantic import CodeVectorConnection
-from velune.memory.tiers.working import MemoryTurn, WorkingMemoryTier
 
 __all__ = [
-    "WorkingMemoryTier",
-    "MemoryTurn",
-    "EpisodicMemory",
-    # Qdrant connection for code/repository vector search — not a
-    # conversational memory tier (that's SemanticMemory, LanceDB-backed;
-    # see velune.memory.tiers.semantic for why there's only one of those).
+    # Qdrant connection for code search, not conversational memory (that is SemanticMemory).
     "CodeVectorConnection",
-    # Three-Brain Coordinator — unified interface across all memory tiers
-    "ThreeBrainCoordinator",
-    "ThreeBrainResult",
-    # Lifecycle manager for multi-tier retrieval, vitality-based filtering,
-    # and health reporting.
+    "EpisodicMemory",
+    "Memory",
     "MemoryLifecycleManager",
+    "MemoryRejected",
+    "MemoryStore",
 ]

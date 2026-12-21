@@ -166,6 +166,7 @@ async def test_record_turn_async_calls_memory_lifecycle_record_turn():
         model="m1",
         tokens=5,
         workspace_root="/ws",
+        local=None,
     )
 
 

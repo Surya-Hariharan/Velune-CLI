@@ -20,6 +20,9 @@ class ActionType(StrEnum):
     GIT_WRITE = "GIT_WRITE"
     NETWORK = "NETWORK"
     WRITE_PLAN = "WRITE_PLAN"
+    # Saving to Velune's own private memory. Touches no project file; the memory store
+    # enforces what may be saved.
+    WRITE_MEMORY = "WRITE_MEMORY"
     # Operations on an application integration (Docker, a database, an MCP
     # server, …). Each one carries a dotted ``scope`` such as
     # ``docker.container.start``; an integration action without a valid scope
@@ -122,8 +125,11 @@ class Action:
 
     @property
     def changes_state(self) -> bool:
-        """Anything other than reading — including writing a plan file."""
-        return self.mutating or self.action_type is ActionType.WRITE_PLAN
+        """Anything other than reading — including writing a plan file or a memory."""
+        return self.mutating or self.action_type in (
+            ActionType.WRITE_PLAN,
+            ActionType.WRITE_MEMORY,
+        )
 
     def describe(self) -> str:
         """One-line, human-readable form for previews and the audit log."""

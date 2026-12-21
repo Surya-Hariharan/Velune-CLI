@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import typer
@@ -12,6 +13,7 @@ from velune.core.event_loop import submit
 from velune.core.runtime import build_runtime
 from velune.kernel.config import ConfigLoader
 
+_log = logging.getLogger("velune.cli.commands.mcp")
 console = Console()
 mcp_cmd = typer.Typer(help="Connect to or expose an MCP server.")
 
@@ -84,13 +86,36 @@ def mcp_serve_subcmd(ctx: typer.Context) -> None:
     tool_registry = container.get("runtime.tool_registry")
     from velune.mcp.server import VeluneMCPServer
 
-    server = VeluneMCPServer(tool_registry, council=council_runner(container))
+    server = VeluneMCPServer(tool_registry, council=council_runner(container), container=container)
 
     import logging
 
     logging.getLogger("velune").setLevel(logging.WARNING)
 
-    submit(server.run_stdio())
+    submit(_serve(server, container))
+
+
+async def _serve(server, container) -> None:
+    """Run the server with the memory stores open, so ``velune_search_memory`` can read them."""
+    opened = []
+    try:
+        for key in (
+            "runtime.sqlite_pool",
+            "runtime.lancedb_store",
+            "runtime.episodic_session_memory",
+            "runtime.memory_store",
+        ):
+            try:
+                part = container.get(key)
+                opened.append(part)
+                await part.initialize()
+            except Exception as exc:
+                _log.warning("MCP server: %s is unavailable: %s", key, exc)
+        await server.run_stdio()
+    finally:
+        for part in reversed(opened):
+            if hasattr(part, "shutdown"):
+                await part.shutdown()
 
 
 def mcp_serve(ctx: typer.Context) -> None:

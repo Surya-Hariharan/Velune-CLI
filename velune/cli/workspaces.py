@@ -43,7 +43,7 @@ _WORKSPACE_SCOPED_KEYS = frozenset(
         "runtime.embedding_pipeline",
         "runtime.semantic_memory_lance",
         "runtime.episodic_session_memory",
-        "runtime.three_brain_coordinator",
+        "runtime.memory_store",
         "runtime.memory_lifecycle",
         "runtime.repository_cognition",
         # The tools, the command sandbox, retrieval and the knowledge graph all
@@ -223,6 +223,7 @@ async def switch_workspace(container: Any, new_workspace: Path) -> list[str]:
     #    graph, cognition and stores that are shut down or replaced below.
     for key in (
         "runtime.intelligence_engine",
+        "runtime.memory_store",
         "runtime.embedding_pipeline",
         "runtime.lancedb_store",
         "runtime.sqlite_pool",

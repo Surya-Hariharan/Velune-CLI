@@ -12,6 +12,7 @@ from urllib.parse import urlparse
 from velune.core.errors import ProviderNotFoundError
 from velune.kernel.config import ProvidersConfig
 from velune.providers.base import ModelProvider
+from velune.providers.connections import disconnected
 
 logger = logging.getLogger("velune.providers.registry")
 
@@ -392,6 +393,8 @@ class ProviderRegistry:
         from velune.providers.catalog import canonical_provider_id
 
         name = canonical_provider_id(name)
+        if disconnected(name):
+            return None
         revision = keystore.key_revision(name)
         if name in self._providers:
             # Only factory-built adapters can be rebuilt. An instance handed to
@@ -435,6 +438,8 @@ class ProviderRegistry:
         from velune.models.identity import model_endpoint
         from velune.providers.endpoints import normalize_endpoint
 
+        if disconnected(model.provider_id):
+            return None
         endpoint = model_endpoint(model)
         if not endpoint or endpoint == normalize_endpoint(self._openai_compat_url):
             return self.get(model.provider_id)
@@ -475,13 +480,27 @@ class ProviderRegistry:
         from velune.providers.catalog import canonical_provider_id
         from velune.providers.keystore import has_key
 
-        return has_key(canonical_provider_id(provider_id))
+        return not disconnected(provider_id) and has_key(canonical_provider_id(provider_id))
 
     def list_available_providers(self) -> list[str]:
         """Return registered cloud providers that have a key configured."""
         from velune.providers.keystore import has_key
 
-        return sorted(p for p in self.list_providers() if has_key(p))
+        return sorted(p for p in self.list_providers() if not disconnected(p) and has_key(p))
+
+    async def disconnect(self, name: str) -> None:
+        """Close cached adapters without creating any new connections."""
+        cached = self._providers.get(name)
+        instances = [cached] if cached is not None else []
+        self.invalidate(name)
+        if name == "openai-compat":
+            instances.extend(self._endpoint_providers.values())
+            self._endpoint_providers.clear()
+        for adapter in instances:
+            try:
+                await adapter.shutdown()
+            except Exception:
+                logger.warning("Could not close %s adapter", name, exc_info=True)
 
     async def shutdown_all(self) -> None:
         for provider in (*self._providers.values(), *self._endpoint_providers.values()):

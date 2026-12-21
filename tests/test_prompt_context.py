@@ -192,52 +192,32 @@ async def test_retrieve_hybrid_clips_out_of_range_scores_to_valid_trust_score():
 # ---------------------------------------------------------------------------
 
 
-async def test_memory_lifecycle_drops_working_results_to_avoid_double_count():
-    """repl._conversation already supplies WORKING_MEMORY directly; once
-    record_turn() starts filling runtime.working_memory too, converting a
-    "working" result into a chunk here would double-count the same turns."""
+async def test_only_the_users_own_memories_reach_the_prompt_unmarked():
+    """Past replies and what the model saved can carry text from files or web pages."""
     manager = MagicMock()
     manager.retrieve = AsyncMock(
         return_value=RetrievedContext(
             results=[
-                RetrievedResult(content="should never appear", source_type="working"),
-            ]
-        )
-    )
-    repl = _make_repl({"runtime.memory_lifecycle": manager})
-    chunks = await retrieve_memory_context(
-        repl.container,
-        "q",
-        workspace=MagicMock(__str__=lambda s: "/ws"),
-        depth=5,
-        budget_tokens=2000,
-    )
-    assert chunks == []
-
-
-async def test_memory_lifecycle_converts_semantic_episodic_and_kg_results():
-    manager = MagicMock()
-    manager.retrieve = AsyncMock(
-        return_value=RetrievedContext(
-            results=[
-                RetrievedResult(content="semantic memory", source_type="semantic", trust_score=0.8),
-                RetrievedResult(content="episodic memory", source_type="episodic"),
+                RetrievedResult(content="use pnpm", source_type="memory", trusted=True),
+                RetrievedResult(content="saved by the model", source_type="memory"),
+                RetrievedResult(content="an old reply", source_type="episodic"),
                 RetrievedResult(content="Graph: 10 files", source_type="kg"),
             ]
         )
     )
     repl = _make_repl({"runtime.memory_lifecycle": manager})
     chunks = await retrieve_memory_context(
-        repl.container,
-        "q",
-        workspace=MagicMock(__str__=lambda s: "/ws"),
-        depth=5,
-        budget_tokens=2000,
+        repl.container, "q", workspace=MagicMock(__str__=lambda s: "/ws")
     )
 
-    sources = {c.source for c in chunks}
-    assert sources == {"semantic_memory", "episodic_memory", "knowledge_graph"}
+    assert [c.source for c in chunks] == [
+        "saved_memory",
+        "saved_memory",
+        "past_session",
+        "knowledge_graph",
+    ]
     assert all(c.section == ContextSection.RETRIEVED_CONTEXT for c in chunks)
+    assert ["UNTRUSTED" in c.content for c in chunks] == [False, True, True, True]
 
 
 async def test_memory_lifecycle_carries_vitality_into_chunk_metadata():

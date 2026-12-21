@@ -150,12 +150,33 @@ async def repository_summary(container: Any, max_tokens: int = CONTEXT_TOKENS) -
 
 
 async def agent_context(container: Any) -> str:
-    """Project instructions (VELUNE.md and friends) followed by the repository summary."""
+    """Project instructions, the user's pinned memories, then the repository summary."""
+    from velune.cli.handlers.prompt_context import pinned_memories
     from velune.context.instructions import load_project_instructions
 
     instructions = load_project_instructions(workspace_of(container))
+    pinned = await pinned_memories(container)
     summary = await repository_summary(container)
-    return "\n\n".join(part for part in (instructions.text, summary) if part)
+    return "\n\n".join(part for part in (instructions.text, pinned, summary) if part)
+
+
+def only_local_models(container: Any) -> bool:
+    """True when a council run would use local models alone, whatever role an agent has.
+
+    Turns recorded with a local model may be recalled only then.
+    """
+    try:
+        model, _ = pick_model(container)
+        if model is None or not getattr(model, "is_local", False):
+            return False
+        swarm = getattr(_optional(container, "runtime.config"), "swarm", None)
+        for ref in dict(getattr(swarm, "models", None) or {}).values():
+            role_model, _, _ = find_model(container, ref)
+            if role_model is None or not getattr(role_model, "is_local", False):
+                return False
+    except Exception:
+        return False
+    return True
 
 
 async def repository_texts(container: Any, max_tokens: int) -> tuple[str, str]:

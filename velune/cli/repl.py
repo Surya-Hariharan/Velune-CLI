@@ -26,6 +26,7 @@ from velune._compat import uncancel_task
 from velune.cli.slash_commands import SlashCommandRegistry
 from velune.core.runtime import RuntimeContext
 from velune.core.task_registry import track
+from velune.core.types.inference import UsageTally
 from velune.core.types.model import ModelDescriptor
 from velune.models.registry import model_usable as _model_usable
 
@@ -84,7 +85,10 @@ class VeluneREPL:
         import time as _time
 
         self._session_start_time: float = _time.monotonic()
-        self._tool_call_count: int = 0
+        from velune.cli.session_stats import SessionStats
+
+        # Counters for /stats; replaced together with the conversation.
+        self._stats = SessionStats()
         # Execution mode (MANUAL / PLAN / AUTO) — see velune/cli/execution_modes.py.
         from velune.cli.execution_modes import initial_mode
 
@@ -439,7 +443,7 @@ class VeluneREPL:
         except Exception:
             pass
 
-        return FullscreenREPLUI(
+        screen = FullscreenREPLUI(
             status_state=self._status_state,
             history=FileHistory(str(self._history_file)),
             completer=completer,
@@ -450,6 +454,7 @@ class VeluneREPL:
             style_provider=all_palette_styles,
             key_bindings=kb,
             on_interrupt=_interrupt,
+            on_stop=self._stop_foreground,
             on_status_render=self._refresh_status_state,
             command_palette=palette,
             model_palette=model_palette,
@@ -461,6 +466,29 @@ class VeluneREPL:
             composer_min_lines=composer_min_lines,
             composer_max_lines=composer_max_lines,
         )
+
+        from velune.cli.handlers.model import sync_local_models
+
+        async def follow_store() -> None:
+            while (
+                model_palette.model.query_from_text(screen.buffer.text) is not None
+                and not flow.is_active()
+            ):
+                if await sync_local_models(self):
+                    screen.invalidate()
+                await asyncio.sleep(1)
+
+        def watch_picker(buffer) -> None:
+            task = getattr(self, "_model_watch", None)
+            if model_palette.model.query_from_text(buffer.text) is None or flow.is_active():
+                if task and not task.done():
+                    task.cancel()
+                self._model_watch = None
+            elif task is None or task.done():
+                self._model_watch = asyncio.create_task(follow_store())
+
+        screen.buffer.on_text_changed += watch_picker
+        return screen
 
     def _apply_theme_choice(self, theme) -> None:
         """Apply *theme* to the live UI and persist it for next launch.
@@ -507,7 +535,7 @@ class VeluneREPL:
 
             self.console.print(
                 f"[{design.WARN}]⚠ Your saved API keys could not be read.[/{design.WARN}] "
-                f"[{design.FAINT}]{error}[/{design.FAINT}]"
+                f"[{design.MUTED}]{error}[/{design.MUTED}]"
             )
 
     async def _reverify_stale_keys(self) -> None:
@@ -822,7 +850,11 @@ class VeluneREPL:
             # velune.cli.interactive.host's module docstring).
             interactive_host.install(self._inline_flow, repaint=ui.repaint)
 
+        from velune.cli.handlers.model import sync_local_models
+
         restore_active_model(self)
+        if await sync_local_models(self):
+            restore_active_model(self)
         self._warn_if_credentials_unreadable()
         await self._start_episodic_session()
         if resume_session:
@@ -836,6 +868,15 @@ class VeluneREPL:
         # the first thing that could run them, not after it.
         trusted = await self._ensure_workspace_trust()
         self._hook_dispatcher.set_trusted(trusted)
+        if trusted and not resume_session and self.active_model and not self._conversation:
+            from velune.cli.handlers.session_mgmt import _resume_snapshot
+            from velune.models.identity import model_ref
+
+            workspace = str(self.container.get("runtime.workspace") or "")
+            sid = self._session_store.current(workspace, model_ref(self.active_model))
+            if sid:
+                await _resume_snapshot(self, sid)
+                self._context_tracker.update(self._conversation)
         if trusted:
             # The registry was built before this decision; add the workspace's own
             # slash commands now that the user has trusted it.
@@ -936,7 +977,8 @@ class VeluneREPL:
                     elif _shell.is_bang_input(text):
                         await _shell.run_bang(self, text)
                     else:
-                        await self._handle_prompt(text)
+                        async with self._interrupts.foreground():
+                            await self._handle_prompt(text)
                 except KeyboardInterrupt:
                     self.console.print()
                     break
@@ -971,6 +1013,10 @@ class VeluneREPL:
             from velune.core.background import request_stop
 
             request_stop()  # indexing and warm-up stop at their next safe point
+            watch = getattr(self, "_model_watch", None)
+            if watch:
+                watch.cancel()
+                await asyncio.gather(watch, return_exceptions=True)
             interactive_host.uninstall(self._inline_flow)  # no-op if never installed
             self._interrupts.uninstall()
             try:
@@ -1129,6 +1175,12 @@ class VeluneREPL:
             total_tokens=self.session_tokens,
             session_id=self._session_id,
         )
+        if self.active_model:
+            from velune.models.identity import model_ref
+
+            self._session_store.remember_current(
+                workspace, self._session_id, model_ref(self.active_model)
+            )
         # Clean exit — drop the crash-guard sidecar so it isn't flagged as orphaned.
         self._session_store.clear_autosave(self._session_id)
 
@@ -1358,42 +1410,40 @@ class VeluneREPL:
     def _display_usage(
         self,
         model: ModelDescriptor,
-        tokens: int,
-        *,
-        completion_tokens: int | None = None,
+        usage: UsageTally,
     ) -> None:
-        self.session_tokens += tokens
-        cost_per_token = (model.cost_per_1k_tokens or 0.0) / 1000
-        query_cost = tokens * cost_per_token
-        self.session_cost += query_cost
-        self._record_usage_telemetry(model, tokens, completion_tokens)
+        """Count a finished turn and print what it used."""
+        from velune.cli.session_stats import money
 
-        line = f"{tokens:,} tokens"
-        if query_cost > 0:
-            line += f" · ~${query_cost:.4f}"
+        cost = self._record_usage(model, usage)
+        self._stats.replies += 1
+        mark = "≈" if usage.estimated else ""
+        line = f"{mark}{usage.total_tokens:,} tokens"
+        if cost:
+            line += f" · {money(cost)}"
         self.console.print(f"[dim]{line}[/dim]")
 
-    def _record_usage_telemetry(
-        self,
-        model: ModelDescriptor,
-        tokens: int,
-        completion_tokens: int | None,
-    ) -> None:
+    def _record_usage(self, model: ModelDescriptor, usage: UsageTally | None) -> float | None:
+        """Add *usage* to the session's counters and the usage log; returns its price."""
+        if usage is None or not usage.calls:
+            return None
+        cost = self._stats.record(model, usage)
+        self.session_tokens += usage.total_tokens
+        self.session_cost += cost or 0.0
+        self._record_usage_telemetry(model, usage)
+        return cost
+
+    def _record_usage_telemetry(self, model: ModelDescriptor, usage: UsageTally) -> None:
         """Feed the per-turn token counts into the telemetry stores.
 
         Both stores existed with working schemas and readers — ``/usage`` and
         ``/doctor`` — but nothing ever called their record functions, so both
         reported 0 tokens and $0.00 for the life of the product.
 
-        Providers report a total rather than a split, so the completion side is
-        estimated from the response text and the prompt side is the remainder.
         Best-effort throughout: telemetry must never break a turn.
         """
-        if tokens <= 0:
+        if usage.total_tokens <= 0:
             return
-
-        completion = max(0, min(completion_tokens if completion_tokens is not None else 0, tokens))
-        prompt = max(0, tokens - completion)
 
         try:
             from velune.telemetry.token_tracker import TokenUsage, current_session
@@ -1402,8 +1452,8 @@ class VeluneREPL:
                 TokenUsage.from_response(
                     provider_id=model.provider_id,
                     model_id=model.model_id,
-                    prompt_tokens=prompt,
-                    completion_tokens=completion,
+                    prompt_tokens=usage.input_tokens,
+                    completion_tokens=usage.output_tokens,
                 )
             )
         except Exception as exc:
@@ -1416,8 +1466,10 @@ class VeluneREPL:
                 session_id=self._episodic_session_id or self._session_id,
                 provider_id=model.provider_id,
                 model_id=model.model_id,
-                input_tokens=prompt,
-                output_tokens=completion,
+                input_tokens=usage.input_tokens,
+                output_tokens=usage.output_tokens,
+                latency_ms=usage.seconds * 1000 / usage.calls,
+                cache_read_tokens=usage.cached_tokens,
             )
         except Exception as exc:
             _log.debug("Usage tracker update failed (non-fatal): %s", exc)
@@ -1518,12 +1570,13 @@ class VeluneREPL:
         model_id: str,
         workspace_root: str,
         tokens: int | None = None,
+        local: bool | None = None,
     ) -> None:
         """Fire-and-forget ``MemoryLifecycleManager.record_turn()`` for one turn.
 
         Tracked via the background task registry so a slow SQLite/embedding
-        write never blocks the prompt loop; ``record_turn`` already
-        try/excepts each tier write internally and triggers compaction.
+        write never blocks the prompt loop. *local* marks a turn held with a local model,
+        which is never recalled into a cloud model's prompt.
         """
         try:
             manager = self.container.get("runtime.memory_lifecycle")
@@ -1541,6 +1594,7 @@ class VeluneREPL:
                     model=model_id,
                     tokens=tokens,
                     workspace_root=workspace_root,
+                    local=local,
                 ),
                 name=f"record_turn_{role}",
             )
@@ -1685,7 +1739,11 @@ class VeluneREPL:
 
         turn_workspace = str(self.container.get("runtime.workspace") or "")
         self._record_turn_async(
-            role="user", content=text, model_id=model.model_id, workspace_root=turn_workspace
+            role="user",
+            content=text,
+            model_id=model.model_id,
+            workspace_root=turn_workspace,
+            local=bool(model.is_local),
         )
 
         # Native tool loop first (models that support function calling can act
@@ -1719,6 +1777,8 @@ class VeluneREPL:
                 )
                 if loop_result is not None:
                     if loop_result.stop_reason == "interrupted":
+                        self._record_usage(model, loop_result.usage)
+                        self._stats.interrupted += 1
                         self.console.print()
                         self._print_interrupted_frame()
                         # Tools that already ran changed the workspace. Keep the user
@@ -1740,7 +1800,7 @@ class VeluneREPL:
                             self._conversation.pop()
                         return
                     assistant_text = loop_result.content
-                    tokens_used = loop_result.tokens_used
+                    usage = loop_result.usage
 
                     # Persist what the tools actually did. Previously only the final
                     # assistant text survived the turn, so on the next prompt the model
@@ -1774,10 +1834,12 @@ class VeluneREPL:
                 else:
                     render = await self._stream_renderer.render(provider, request)
                     full_content = render.full_content
-                    tokens_used = render.tokens_used
+                    usage = render.usage
                     interrupted = render.interrupted
 
                     if interrupted:
+                        self._record_usage(model, usage)
+                        self._stats.interrupted += 1
                         self.console.print()
                         self._print_interrupted_frame()
                         partial = "".join(full_content)
@@ -1813,6 +1875,9 @@ class VeluneREPL:
                 # path too, so it is likewise always safe to retry elsewhere.
                 safe = exc.safe_to_retry_elsewhere if isinstance(exc, TurnProviderError) else True
                 original = exc.original if isinstance(exc, TurnProviderError) else exc
+                self._stats.failed_requests += 1
+                if isinstance(exc, TurnProviderError):
+                    self._record_usage(model, exc.usage)
                 if not safe:
                     raise original
                 fallback = self._next_fallback_candidate(tried_provider_ids, local_only=local_only)
@@ -1826,6 +1891,9 @@ class VeluneREPL:
                     f"[yellow]Falling back to {model.model_id} "
                     f"({model.provider_id})...[/yellow]"
                 )
+            except Exception:
+                self._stats.failed_requests += 1
+                raise
 
         try:
             _hook_msg = await self._hook_dispatcher.dispatch_message_display(
@@ -1851,14 +1919,15 @@ class VeluneREPL:
                     del self._conversation[index]
                     break
         self._autosave()
-        effective_tokens = tokens_used or len(assistant_text) // 4
-        self._display_usage(model, effective_tokens, completion_tokens=len(assistant_text) // 4)
+        effective_tokens = usage.total_tokens
+        self._display_usage(model, usage)
         self._record_turn_async(
             role="assistant",
             content=assistant_text,
             model_id=model.model_id,
             workspace_root=turn_workspace,
             tokens=effective_tokens,
+            local=bool(model.is_local),
         )
         from velune.core.task_registry import track
 
@@ -1915,6 +1984,11 @@ class VeluneREPL:
         from velune.cli.handlers.session import cmd_stats
 
         await cmd_stats(self, args)
+
+    async def _cmd_rig(self, args: str) -> None:
+        from velune.cli.handlers.rig import cmd_rig
+
+        await cmd_rig(self, args)
 
     async def _cmd_config(self, args: str) -> None:
         from velune.cli.handlers.settings import cmd_config
@@ -2179,6 +2253,24 @@ class VeluneREPL:
         from velune.cli.handlers.resources import cmd_resource
 
         await cmd_resource(self, args)
+
+    def _stop_foreground(self) -> bool:
+        stopped = self._interrupts.cancel_foreground()
+        self._interrupts.reset_exit_window()
+        return stopped
+
+    async def _cmd_stop(self, args: str) -> None:
+        if args.strip():
+            self.console.print(
+                "Use /stop for current work or /jobs cancel <id> for a background job."
+            )
+        elif not self._stop_foreground():
+            self.console.print("No foreground task is running.")
+
+    async def _cmd_disconnect(self, args: str) -> None:
+        from velune.cli.handlers.providers import cmd_disconnect
+
+        await cmd_disconnect(self, args)
 
     async def _cmd_login(self, args: str) -> None:
         from velune.cli.handlers.providers import cmd_login

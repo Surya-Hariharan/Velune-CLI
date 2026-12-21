@@ -49,7 +49,7 @@ def availability_lines(model: ModelDescriptor) -> list[str]:
         kind = FailureKind.UNKNOWN
     return [
         f"[{design.WARN}]{reason}[/{design.WARN}]",
-        f"[{design.FAINT}]→ {NEXT_ACTIONS[kind]}[/{design.FAINT}]",
+        f"[{design.MUTED}]→ {NEXT_ACTIONS[kind]}[/{design.MUTED}]",
     ]
 
 
@@ -87,7 +87,7 @@ async def cmd_model_recheck(repl: VeluneREPL, args: str) -> None:
     if model is None:
         repl.console.print(
             f"[{design.WARN}]No model to re-check.[/{design.WARN}] "
-            f"[{design.FAINT}](defaults to the active model)[/{design.FAINT}]"
+            f"[{design.MUTED}](defaults to the active model)[/{design.MUTED}]"
         )
         return
 
@@ -124,7 +124,7 @@ async def _recheck_cloud(repl: VeluneREPL, provider_id: str) -> None:
     if source.source == "none":
         repl.console.print(
             f"[{design.WARN}]No credential for {provider_id}.[/{design.WARN}] "
-            f"[{design.FAINT}]→ /connect {provider_id}[/{design.FAINT}]"
+            f"[{design.MUTED}]→ /connect {provider_id}[/{design.MUTED}]"
         )
         return
     result = await run_with_status(
@@ -136,8 +136,8 @@ async def _recheck_cloud(repl: VeluneREPL, provider_id: str) -> None:
     )
     if not result.ok and not result.rejects_key:
         repl.console.print(
-            f"[{design.FAINT}]The saved key was kept; this check was inconclusive and "
-            f"will be retried automatically.[/{design.FAINT}]"
+            f"[{design.MUTED}]The saved key was kept; this check was inconclusive and "
+            f"will be retried automatically.[/{design.MUTED}]"
         )
 
 
@@ -169,7 +169,7 @@ async def cmd_model_register(repl: VeluneREPL, args: str) -> None:
         return
 
     inspection = await asyncio.to_thread(inspect_path, raw_path)
-    repl.console.print(f"[{design.FAINT}]Detected:[/{design.FAINT}] {inspection.summary}")
+    repl.console.print(f"[{design.MUTED}]Detected:[/{design.MUTED}] {inspection.summary}")
 
     if inspection.kind is PathKind.OLLAMA_STORE:
         await _register_store(repl, inspection)
@@ -197,7 +197,7 @@ async def cmd_model_register(repl: VeluneREPL, args: str) -> None:
         return
     else:
         repl.console.print(
-            f"[{design.FAINT}]Nothing was registered. {REGISTER_USAGE}[/{design.FAINT}]"
+            f"[{design.MUTED}]Nothing was registered. {REGISTER_USAGE}[/{design.MUTED}]"
         )
 
 
@@ -232,10 +232,10 @@ async def _offer_nested_stores(repl: VeluneREPL, inspection) -> bool:
         is_ok=lambda s: bool(s.stores),
     )
     if not scan.stores:
-        repl.console.print(f"[{design.FAINT}]{scan.describe()}[/{design.FAINT}]")
+        repl.console.print(f"[{design.MUTED}]{scan.describe()}[/{design.MUTED}]")
         return False
 
-    repl.console.print(f"[{design.FAINT}]{scan.describe()}[/{design.FAINT}]")
+    repl.console.print(f"[{design.MUTED}]{scan.describe()}[/{design.MUTED}]")
     if len(scan.stores) == 1:
         chosen = [scan.stores[0]]
     else:
@@ -263,7 +263,7 @@ async def _offer_nested_stores(repl: VeluneREPL, inspection) -> bool:
         )
     for store in chosen:
         found = await asyncio.to_thread(inspect_path, store)
-        repl.console.print(f"[{design.FAINT}]Detected:[/{design.FAINT}] {found.summary}")
+        repl.console.print(f"[{design.MUTED}]Detected:[/{design.MUTED}] {found.summary}")
         if found.kind is PathKind.OLLAMA_STORE:
             await _register_store(repl, found)
     return True
@@ -315,8 +315,8 @@ async def _register_store(repl: VeluneREPL, inspection) -> None:
             served, unserved = _split()
     if served:
         repl.console.print(
-            f"[{design.FAINT}]Ready to use: {', '.join(m.model_id for m in served[:8])}"
-            f"{' …' if len(served) > 8 else ''}  → /model to switch[/{design.FAINT}]"
+            f"[{design.MUTED}]Ready to use: {', '.join(m.model_id for m in served[:8])}"
+            f"{' …' if len(served) > 8 else ''}  → /model to switch[/{design.MUTED}]"
         )
     if unserved:
         print_unavailable(
@@ -343,7 +343,7 @@ async def _offer_to_serve(repl: VeluneREPL, store_root) -> bool:
 
     def _manual(reason: str) -> None:
         repl.console.print(f"[{design.WARN}]{reason}[/{design.WARN}]")
-        repl.console.print(f"[{design.FAINT}]To serve it yourself: {command}[/{design.FAINT}]")
+        repl.console.print(f"[{design.MUTED}]To serve it yourself: {command}[/{design.MUTED}]")
 
     manager = OllamaManager()
     try:
@@ -367,7 +367,7 @@ async def _offer_to_serve(repl: VeluneREPL, store_root) -> bool:
         )
         if answer is not True:
             repl.console.print(
-                f"[{design.FAINT}]Not started. To serve it yourself: {command}[/{design.FAINT}]"
+                f"[{design.MUTED}]Not started. To serve it yourself: {command}[/{design.MUTED}]"
             )
             return False
         result = await run_with_status(
@@ -410,14 +410,14 @@ async def _import_flow(repl: VeluneREPL, inspection, name: str | None, *, replac
     base = ollama_base_url()
     what = "convert and copy" if inspection.kind is PathKind.SAFETENSORS_DIR else "copy"
     repl.console.print(
-        f"[{design.FAINT}]Importing will {what} {human_size(inspection.total_bytes)} into the "
+        f"[{design.MUTED}]Importing will {what} {human_size(inspection.total_bytes)} into the "
         f"model store of the Ollama server at {base}. Your original files are not moved or "
-        f"changed; make sure that drive has the space.[/{design.FAINT}]"
+        f"changed; make sure that drive has the space.[/{design.MUTED}]"
     )
     answer = await confirm(f"Import as {model_name}?", default=False)
     if answer is not True:
         repl.console.print(
-            f"[{design.FAINT}]Cancelled — nothing was copied or registered.[/{design.FAINT}]"
+            f"[{design.MUTED}]Cancelled — nothing was copied or registered.[/{design.MUTED}]"
         )
         return None
 
@@ -432,7 +432,7 @@ async def _import_flow(repl: VeluneREPL, inspection, name: str | None, *, replac
     except ModelImportError as exc:
         repl.console.print(f"[{design.DANGER}]Import failed:[/{design.DANGER}] {exc}")
         repl.console.print(
-            f"[{design.FAINT}]Nothing was registered; any previous configuration is unchanged.[/{design.FAINT}]"
+            f"[{design.MUTED}]Nothing was registered; any previous configuration is unchanged.[/{design.MUTED}]"
         )
         return None
 
@@ -474,8 +474,8 @@ async def _import_flow(repl: VeluneREPL, inspection, name: str | None, *, replac
         model.capabilities = capabilities_from_ollama(result.metadata)
     repl.console.print(
         f"[{design.OK}]Registered {result.model_name}.[/{design.OK}] "
-        f"[{design.FAINT}]Capabilities: "
-        f"{', '.join(caps) if caps else 'not reported by Ollama — shown as unknown'}[/{design.FAINT}]"
+        f"[{design.MUTED}]Capabilities: "
+        f"{', '.join(caps) if caps else 'not reported by Ollama — shown as unknown'}[/{design.MUTED}]"
     )
     if model is not None and replaces is None:
         if await confirm(f"Switch to {result.model_name} now?", default=True) is True:
@@ -523,7 +523,7 @@ async def cmd_model_relocate(repl: VeluneREPL, args: str) -> None:
     if model is None or not model.is_local:
         repl.console.print(
             f"[{design.WARN}]{model_id} is not a registered local model.[/{design.WARN}] "
-            f"[{design.FAINT}]Use /connect ollama <path> to add one.[/{design.FAINT}]"
+            f"[{design.MUTED}]Use /connect ollama <path> to add one.[/{design.MUTED}]"
         )
         return
     record = registry.registration(model.provider_id, model.model_id) or record_from_descriptor(
@@ -531,14 +531,14 @@ async def cmd_model_relocate(repl: VeluneREPL, args: str) -> None:
     )
 
     inspection = await asyncio.to_thread(inspect_path, raw_path)
-    repl.console.print(f"[{design.FAINT}]Detected:[/{design.FAINT}] {inspection.summary}")
+    repl.console.print(f"[{design.MUTED}]Detected:[/{design.MUTED}] {inspection.summary}")
 
     if inspection.kind is PathKind.OLLAMA_STORE:
         if model.model_id not in inspection.store_models:
             listed = ", ".join(inspection.store_models[:6]) or "no models"
             repl.console.print(
                 f"[{design.WARN}]{model.model_id} is not in that store (it has: {listed}).[/{design.WARN}] "
-                f"[{design.FAINT}]The previous location was kept.[/{design.FAINT}]"
+                f"[{design.MUTED}]The previous location was kept.[/{design.MUTED}]"
             )
             return
         added = OllamaLocationRegistry().add(inspection.path)
@@ -575,5 +575,5 @@ async def cmd_model_relocate(repl: VeluneREPL, args: str) -> None:
         await _import_flow(repl, inspection, model.model_id, replaces=record)
         return
     repl.console.print(
-        f"[{design.FAINT}]The previous configuration was kept. {RELOCATE_USAGE}[/{design.FAINT}]"
+        f"[{design.MUTED}]The previous configuration was kept. {RELOCATE_USAGE}[/{design.MUTED}]"
     )

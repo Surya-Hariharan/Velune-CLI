@@ -293,7 +293,7 @@ class WizardController:
             elif i == self.current_index:
                 marker, style = "❯", f"bold fg:{design.ACCENT}"
             else:
-                marker, style = "○", f"fg:{design.FAINT}"
+                marker, style = "○", f"fg:{design.MUTED}"
             label_style = (
                 f"bold fg:{design.WHITE}" if i == self.current_index else f"fg:{design.MUTED}"
             )
@@ -307,4 +307,4 @@ class WizardController:
         else:
             hint = self._widget.footer_hint() if self._widget is not None else ""
         extra = f"    {self.status_line}" if self.status_line else ""
-        return [(f"fg:{design.FAINT}", f"  {hint}{extra}")]
+        return [(f"fg:{design.MUTED}", f"  {hint}{extra}")]

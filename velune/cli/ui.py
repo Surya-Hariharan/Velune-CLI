@@ -67,8 +67,8 @@ def _state_color(kind: str) -> str:
         "success": design.OK,
         "warning": design.WARN,
         "error": design.DANGER,
-        "default": design.FAINT,
-    }.get(kind, design.FAINT)
+        "default": design.MUTED,
+    }.get(kind, design.MUTED)
 
 
 def _state_icon(kind: str) -> str:
@@ -151,7 +151,7 @@ def header(
     if subtitle:
         line.append(f"  {subtitle}", style=design.MUTED)
     if badge:
-        line.append(f"  [{badge}]", style=design.FAINT)
+        line.append(f"  [{badge}]", style=design.MUTED)
     return line
 
 
@@ -171,7 +171,7 @@ def rule(label: str | None = None) -> RenderableType:
     if label:
         return Rule(
             f"  {label}  ",
-            style=design.FAINT,
+            style=design.MUTED,
             characters="─",
         )
     return Rule(style=design.FAINT, characters="─")
@@ -189,7 +189,7 @@ def footer(hint: str) -> RenderableType:
 
         console.print(footer("Press ? for help  ·  q to quit"))
     """
-    return Text(f"  {hint}", style=design.FAINT)
+    return Text(f"  {hint}", style=design.MUTED)
 
 
 # ---------------------------------------------------------------------------
@@ -324,7 +324,7 @@ def next_steps(
         body.append("  ")
         body.append(command, style=f"bold {design.ACCENT}")
         if why:
-            body.append(f"  {why}", style=design.FAINT)
+            body.append(f"  {why}", style=design.MUTED)
     return Panel(
         body,
         title=f"[bold {color}]{title}[/]",

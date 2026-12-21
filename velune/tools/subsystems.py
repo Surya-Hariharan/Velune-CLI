@@ -95,6 +95,11 @@ def _create_tool_registry(env: RuntimeEnvironment):
     except Exception as exc:
         logger.warning("Web search unavailable: %s", exc)
 
+    from velune.tools.memory import Remember, auto_save_enabled
+
+    if auto_save_enabled(getattr(env, "config", None), ws):
+        default_tools.append(Remember(env.container))
+
     for tool in default_tools:
         tool_registry.register(tool)
 

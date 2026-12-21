@@ -527,7 +527,7 @@ class InlineFlow:
         rows = Window(
             FormattedTextControl(self._render_results),
             dont_extend_height=True,
-            style=panel.PANEL_STYLE,
+            style=lambda: panel.PANEL_STYLE,
         )
         return ConditionalContainer(
             panel.framed(rows, self.frame_title), filter=Condition(self.is_docked)

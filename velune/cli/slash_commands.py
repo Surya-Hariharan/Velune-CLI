@@ -49,7 +49,7 @@ class SlashCommand:
     # interpreted — it asks the user (honoring --yes/auto-accept) before the
     # handler runs. Use this only for commands that are destructive in their
     # entirety; a command whose destructive behavior lives behind one
-    # subcommand (e.g. "/memory clear" vs. "/memory stats") should confirm
+    # subcommand (e.g. "/memory forget" vs. "/memory status") should confirm
     # inline in its handler instead, via velune.cli.handlers.confirm.
     permissions: tuple[str, ...] = ()
     # Who registered the command: "" for a built-in or a user's own command file, a plugin's

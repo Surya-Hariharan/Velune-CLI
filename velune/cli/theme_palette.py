@@ -42,10 +42,14 @@ from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.widgets import Frame
 
 from velune.cli import design, themes
+from velune.cli.interactive.panel import window_start
 from velune.cli.palette_overlay import overlay
 
 if TYPE_CHECKING:
     from prompt_toolkit.shortcuts import PromptSession
+
+#: Themes shown at once; the list scrolls past this, so it fits a short terminal.
+_VISIBLE_ROWS = 9
 
 #: Command head that opens this palette.
 _TRIGGER = "/theme"
@@ -182,7 +186,8 @@ class ThemePalette:
             lines.append(("class:theme-palette.warning", f"  No theme matches “{query}”\n"))
             return FormattedText(lines)
 
-        for index, theme in enumerate(matches):
+        start = window_start(count, self.model.selected_index, _VISIBLE_ROWS)
+        for index, theme in enumerate(matches[start : start + _VISIBLE_ROWS], start):
             selected = index == self.model.selected_index
             marker = ">" if selected else " "
             style = "class:theme-palette.selected" if selected else "class:theme-palette.theme"
@@ -216,16 +221,27 @@ class ThemePalette:
         # Live swatches in the candidate theme's own colours — the point of a
         # preview is to show the colours, so these are intentionally painted
         # from the theme under the cursor rather than the active one.
-        swatches: tuple[tuple[str, str], ...] = (
-            ("primary", theme.primary),
-            ("accent", theme.accent),
-            ("success", theme.success),
-            ("warning", theme.warning),
-            ("error", theme.error),
-        )
-        for label, color in swatches:
-            lines.append((f"bg:{design.SURFACE} fg:{color}", "  ████ "))
-            lines.append(("class:theme-palette.text", f"{label}\n"))
+        for row in (
+            (("primary", theme.primary), ("secondary", theme.secondary)),
+            (("accent", theme.accent), ("accent soft", theme.accent_soft)),
+            (("text", theme.foreground), ("dim text", theme.foreground_dim)),
+            (("muted", theme.muted), ("border", theme.border)),
+            (("success", theme.success), ("warning", theme.warning)),
+            (("error", theme.error), ("info", theme.info)),
+        ):
+            for label, color in row:
+                lines.append((f"bg:{design.SURFACE} fg:{color}", "  ██ "))
+                lines.append(("class:theme-palette.text", f"{label:<12}"))
+            lines.append(("", "\n"))
+        # Surfaces are shown as a row in the candidate's own colours: on their own, three
+        # near-blacks say nothing.
+        for label, surface in (
+            ("background", theme.background),
+            ("surface", theme.panel),
+            ("selection", theme.selection),
+        ):
+            lines.append((f"bg:{surface} fg:{theme.foreground}", f" {label} "))
+        lines.append(("", "\n"))
 
         lines.append(("class:theme-palette.muted", "\n  ↑/↓ navigate   Enter apply   Esc close"))
         return FormattedText(lines)
@@ -307,7 +323,7 @@ def theme_palette_styles() -> dict[str, str]:
         "theme-palette.selected": f"bg:{design.LIGHT_BG} fg:{design.ACCENT} bold",
         "theme-palette.active": f"bg:{design.SURFACE} fg:{design.OK}",
         "theme-palette.text": f"bg:{design.SURFACE} fg:{design.WHITE}",
-        "theme-palette.muted": f"bg:{design.SURFACE} fg:{design.FAINT}",
+        "theme-palette.muted": f"bg:{design.SURFACE} fg:{design.MUTED}",
         "theme-palette.warning": f"bg:{design.SURFACE} fg:{design.WARN}",
     }
 

@@ -131,9 +131,21 @@ def _local_status(pid: str) -> str:
 
 def _row(pid: str) -> Option:
     """One provider row, badged with its live credential or liveness state."""
+    from velune.providers.connections import disconnected
+
     meta = catalog.get(pid)
     label = meta.display_name if meta else pid
     desc = meta.description if meta else ""
+
+    if disconnected(pid):
+        return Option(
+            id=pid,
+            label=label,
+            meta=desc,
+            group="Local" if _is_local(pid) else "Cloud",
+            badge="disconnected",
+            badge_style=design.MUTED,
+        )
 
     if _is_local(pid):
         status = _local_status(pid)
@@ -226,7 +238,15 @@ class ProviderPalette:
 
     async def _connect(self, pid: str, arg: str = "") -> None:
         """Key entry → live verification → persist. The core flow."""
+        from velune.providers.connections import disconnected, set_connected
+        from velune.providers.keystore import has_key
+
         meta = catalog.get(pid)
+        if meta and meta.requires_key and disconnected(pid) and has_key(meta.id):
+            set_connected(meta.id, True)
+            await self._discover_one(meta.id)
+            self.console.print(f"Reconnected {meta.display_name}.", markup=False)
+            return
         if meta is not None and not meta.requires_key:
             await self._connect_local(meta.id, arg)
             return
@@ -270,9 +290,11 @@ class ProviderPalette:
                 self.console.print(f"[{design.DANGER}]{result.summary()}[/{design.DANGER}]")
                 return
 
+            if result.saved and disconnected(pid):
+                set_connected(pid, True)
             note = override_note(pid)
             if note and result.saved:
-                self.console.print(f"[{design.FAINT}]{note}[/{design.FAINT}]")
+                self.console.print(f"[{design.MUTED}]{note}[/{design.MUTED}]")
 
             if result.ok:
                 self._report_saved(meta.display_name)
@@ -285,7 +307,7 @@ class ProviderPalette:
 
             hint = _FAILURE_HINTS.get(result.validation.status) if result.validation else None
             if hint:
-                self.console.print(f"[{design.FAINT}]{hint}[/{design.FAINT}]")
+                self.console.print(f"[{design.MUTED}]{hint}[/{design.MUTED}]")
 
             if result.saved:
                 # Inconclusive: the key is stored (unverified) and the
@@ -382,7 +404,7 @@ class ProviderPalette:
         )
         if not report.models or pid in report.failed:
             # Keep the reason visible; the status frame is transient.
-            self.console.print(f"[{design.FAINT}]{_fail(report)}[/{design.FAINT}]")
+            self.console.print(f"[{design.MUTED}]{_fail(report)}[/{design.MUTED}]")
         self._register(report.models)
 
     def _register(self, models) -> None:

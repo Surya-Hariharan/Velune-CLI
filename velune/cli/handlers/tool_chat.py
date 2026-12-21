@@ -26,6 +26,9 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from velune.cli.session_stats import SessionStats
+from velune.core.types.inference import UsageTally
+
 if TYPE_CHECKING:
     from velune.cli.repl import VeluneREPL
     from velune.core.types.inference import InferenceRequest
@@ -47,10 +50,17 @@ class TurnProviderError(Exception):
     instead of triggering automatic cross-provider fallback.
     """
 
-    def __init__(self, original: Exception, *, safe_to_retry_elsewhere: bool) -> None:
+    def __init__(
+        self,
+        original: Exception,
+        *,
+        safe_to_retry_elsewhere: bool,
+        usage: UsageTally | None = None,
+    ) -> None:
         super().__init__(str(original))
         self.original = original
         self.safe_to_retry_elsewhere = safe_to_retry_elsewhere
+        self.usage = usage  # what the turn had already spent when it failed
 
 
 # Human-readable verbs for tool cards: `● Write(velune/x.py)` instead of
@@ -75,6 +85,7 @@ _TOOL_VERBS: dict[str, str] = {
     "execute_command": "Run",
     "web_fetch": "Fetch",
     "todo_write": "Todos",
+    "remember": "Memory",
     "web_search": "Web search",
     "delegate": "Delegate",
     "terminal_history": "History",
@@ -224,6 +235,8 @@ def _summarize_result(
     if name == "web_search":
         hits = len(re.findall(r"^\d+\. ", result, flags=re.MULTILINE))
         return [(_RESULT_STYLE, f"{hits} results" if hits else (first or "No results")[:160])]
+    if name == "remember":
+        return [(_RESULT_STYLE, first)]  # whole: it ends with how to undo the save
     if name == "todo_write":
         items = _todo_items(data)
         if items is not None:
@@ -496,6 +509,9 @@ async def run_tool_chat(
         request = request.model_copy(update={"tools": []})
 
     registry = repl.container.get("runtime.tool_registry")
+    remember = registry.get("remember") if registry.has("remember") else None
+    if remember is not None:
+        remember.start_turn()
     workspace = repl.container.get("runtime.workspace")
     config = getattr(repl.runtime, "config", None)
     max_turns = getattr(getattr(config, "execution", None), "max_tool_turns", 10)
@@ -525,7 +541,8 @@ async def run_tool_chat(
     # gate. A per-turn copy: the shared registry (council, background jobs) is untouched.
     from velune.tools.delegate import with_delegate
 
-    registry = with_delegate(registry, provider, model.model_id, ctx)
+    delegated = UsageTally()
+    registry = with_delegate(registry, provider, model.model_id, ctx, on_usage=delegated.merge)
     runner = ToolLoopRunner(
         provider,
         registry,
@@ -553,6 +570,7 @@ async def run_tool_chat(
             try:
                 result = await runner.run(request)
             finally:
+                runner.usage.merge(delegated)
                 gate.boundary.clear_grants()
                 reset_active_journal(journal_token)
                 # Always replace the previous turn's journal, even with an empty one: /rewind
@@ -572,12 +590,12 @@ async def run_tool_chat(
         # effects are on disk, so dropping them would leave the transcript
         # claiming the turn never happened.
         executed = runner.executed_invocations
-        repl._tool_call_count += len(executed)
         return ToolLoopResult(
             content="",
             turns=0,
             invocations=executed,
             stop_reason="interrupted",
+            usage=runner.usage,
         )
     except (
         ProviderConnectionError,
@@ -601,8 +619,9 @@ async def run_tool_chat(
         # provider.
         ui.close()
         executed = runner.executed_invocations
-        repl._tool_call_count += len(executed)
-        raise TurnProviderError(exc, safe_to_retry_elsewhere=not executed) from exc
+        raise TurnProviderError(
+            exc, safe_to_retry_elsewhere=not executed, usage=runner.usage
+        ) from exc
     except InferenceError as exc:
         ui.close()
         if ui.any_tool_ran:
@@ -620,7 +639,6 @@ async def run_tool_chat(
     finally:
         ui.close()
 
-    repl._tool_call_count += len(result.invocations)
     # Final answer: already on screen if the last turn streamed; otherwise
     # (non-streaming provider) render it now. The caller never prints.
     if result.content.strip() and not ui.last_turn_streamed:
@@ -1010,6 +1028,7 @@ class _ToolActivityUI:
         self._status: Any | None = None
         self._live: Any | None = None
         self.any_tool_ran = False
+        self._stats = getattr(repl, "_stats", None) or SessionStats()
         self.last_turn_streamed = False
         # Tool-card state, keyed by the provider's tool-call id.
         self._cards: dict[str, Any] = {}
@@ -1113,6 +1132,10 @@ class _ToolActivityUI:
         name = str(data.get("name") or "")
         call_id = str(data.get("id") or "")
         error = bool(data.get("error"))
+        if error:
+            self._stats.tools_failed += 1
+        else:
+            self._stats.tools_ok += 1
         diff = self._pending_diffs.pop(call_id, None)
         target = self._targets.pop(call_id, "")
         summary = _summarize_result(name, data, diff, target)
@@ -1195,6 +1218,7 @@ class _ToolActivityUI:
     def _on_tool_denied(self, data: dict[str, Any]) -> None:
         name = str(data.get("name") or "")
         call_id = str(data.get("id") or "")
+        self._stats.tools_denied += 1
         self._pending_diffs.pop(call_id, None)
         self._targets.pop(call_id, None)
         self._emit_trace("tool.denied", call_id, {"run_id": self._run_id, "name": name})

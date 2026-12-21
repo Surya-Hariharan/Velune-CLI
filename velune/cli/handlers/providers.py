@@ -1,4 +1,4 @@
-"""Provider slash command handler: ``/connect`` — the only provider surface.
+"""Provider slash commands for connecting and disconnecting services.
 
 ``/providers`` (and its ``/provider`` / ``/prov`` aliases) used to live here
 too, wrapping the same palette in a management menu. It was removed because it
@@ -11,6 +11,7 @@ implemented each of them against the same provider subsystem.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import TYPE_CHECKING
 
@@ -66,3 +67,50 @@ async def cmd_login(repl: VeluneREPL, args: str) -> None:
 
     if leftover:
         repl._pending_prompt_text = leftover
+
+
+async def cmd_disconnect(repl: VeluneREPL, args: str) -> None:
+    """Disable one provider, or delegate to the service's own disconnect command."""
+    from velune.cli.model_prefs import clear_active_model, load_active_model
+    from velune.providers import catalog
+    from velune.providers.connections import set_connected
+
+    parts = args.strip().split(None, 1)
+    target = parts[0].lower() if parts else ""
+    rest = parts[1].strip() if len(parts) == 2 else ""
+    if target in {"mcp", "resource"} and rest:
+        handler = repl._cmd_mcp if target == "mcp" else repl._cmd_resource
+        await handler(f"disconnect {rest}")
+        return
+    name = rest.lower() if target == "cloud" else target
+    meta = catalog.get(name)
+    if not meta or (target == "cloud" and not meta.requires_key) or (rest and target != "cloud"):
+        repl.console.print(
+            "Use /disconnect ollama, /disconnect cloud <provider>, "
+            "/disconnect <provider>, /disconnect mcp <name> or /disconnect resource <id>."
+        )
+        return
+    pid = meta.id
+    registry = repl.container.get("runtime.provider_registry")
+    try:
+        set_connected(pid, False)
+    except OSError as exc:
+        repl.console.print(f"Could not save disconnect preference: {exc}", markup=False)
+        return
+    if getattr(repl.active_model, "provider_id", None) == pid:
+        repl.active_model = None
+    pref = load_active_model()
+    if pref and pref.provider_id == pid:
+        clear_active_model()
+    await registry.disconnect(pid)
+    if pid == "ollama":
+        from velune.providers.ollama_manager import stop_started_server
+
+        await asyncio.to_thread(stop_started_server)
+    elif pid == "velune-engine":
+        from velune.providers.engine_manager import stop
+
+        await asyncio.to_thread(stop)
+    repl.console.print(
+        f"Disconnected {meta.display_name}. Reconnect with /connect {pid}.", markup=False
+    )

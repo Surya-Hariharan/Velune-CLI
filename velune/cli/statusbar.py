@@ -36,7 +36,7 @@ def status_bar_styles() -> dict[str, str]:
     bg = design.BACKGROUND
     return {
         "bottom-toolbar": f"noinherit bg:{bg} {design.MUTED}",
-        "bottom-toolbar.key": f"bg:{bg} {design.FAINT}",
+        "bottom-toolbar.key": f"bg:{bg} {design.MUTED}",
         "bottom-toolbar.model": f"bg:{bg} {design.MUTED}",
         "bottom-toolbar.mode": f"bg:{bg} {design.MUTED}",
         "bottom-toolbar.exec-auto": f"bg:{bg} {design.WARN} bold",
@@ -47,9 +47,9 @@ def status_bar_styles() -> dict[str, str]:
         "bottom-toolbar.warn": f"bg:{bg} {design.WARN}",
         "bottom-toolbar.danger": f"bg:{bg} {design.DANGER}",
         "bottom-toolbar.hint": f"bg:{bg} {design.MUTED} italic",
-        "bottom-toolbar.speed": f"bg:{bg} {design.FAINT}",
-        "bottom-toolbar.privacy": f"bg:{bg} {design.FAINT}",
-        "bottom-toolbar.project": f"bg:{bg} {design.FAINT}",
+        "bottom-toolbar.speed": f"bg:{bg} {design.MUTED}",
+        "bottom-toolbar.privacy": f"bg:{bg} {design.MUTED}",
+        "bottom-toolbar.project": f"bg:{bg} {design.MUTED}",
     }
 
 

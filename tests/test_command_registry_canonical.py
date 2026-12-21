@@ -83,9 +83,9 @@ def test_connect_keeps_its_aliases(registry, alias):
     assert command is not None and command.name == "connect"
 
 
-def test_only_one_command_lives_in_the_providers_category(registry):
+def test_provider_commands_are_a_connect_disconnect_pair(registry):
     providers = [c for c in registry.all_unique() if c.category == "Providers"]
-    assert [c.name for c in providers] == ["connect"]
+    assert [c.name for c in providers] == ["connect", "disconnect"]
 
 
 def test_searching_for_provider_words_finds_connect(registry):

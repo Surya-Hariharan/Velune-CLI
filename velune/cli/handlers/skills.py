@@ -49,23 +49,23 @@ async def cmd_skills(repl: VeluneREPL, args: str) -> None:
         skills.add_row(
             skill.slug,
             f"{_flow_text(skill.flow)}\n"
-            f"[{design.FAINT}]{skill.output} · {skill.default_permission} · {skill.source}[/]",
+            f"[{design.MUTED}]{skill.output} · {skill.default_permission} · {skill.source}[/]",
         )
     profiles = _table("Permission profiles", "Tools · writes · commands · MCP")
     for profile in library.profiles.values():
         profiles.add_row(
             profile.slug,
             f"{', '.join(sorted(profile.tools)) or 'no tools'}\n"
-            f"[{design.FAINT}]writes {profile.write} · commands {profile.commands} · "
+            f"[{design.MUTED}]writes {profile.write} · commands {profile.commands} · "
             f"mcp {', '.join(profile.mcp) or 'none'} · {profile.source}[/]",
         )
     repl.console.print(skills)
     repl.console.print()
     repl.console.print(profiles)
     for warning in library.warnings:
-        repl.console.print(f"[{design.WARN}]Skipped:[/] [{design.FAINT}]{warning}[/]")
+        repl.console.print(f"[{design.WARN}]Skipped:[/] [{design.MUTED}]{warning}[/]")
     repl.console.print(
-        f"[{design.FAINT}]/skills show <name> for details · add your own in ~/.velune/skills/ "
+        f"[{design.MUTED}]/skills show <name> for details · add your own in ~/.velune/skills/ "
         "and ~/.velune/permissions/[/]"
     )
 

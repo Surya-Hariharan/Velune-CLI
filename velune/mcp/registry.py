@@ -24,7 +24,9 @@ Usage::
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -284,6 +286,23 @@ class MCPServerRegistry:
         entry.resources = []
         self._rebuild_tool_index()
 
+    def _opt_out_path(self, name: str) -> Path:
+        workspace = os.path.normcase(str(self.workspace.resolve()))
+        key = hashlib.sha256(f"{workspace}\0{name}".encode()).hexdigest()
+        return Path.home() / ".velune" / "disconnected" / "mcp" / key
+
+    def set_auto_connect(self, name: str, enabled: bool) -> bool:
+        """Remember explicit user choices separately from shutdown and reload."""
+        if name not in self._entries:
+            return False
+        marker = self._opt_out_path(name)
+        if enabled:
+            marker.unlink(missing_ok=True)
+        else:
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            marker.touch()
+        return True
+
     async def connect_all(self, timeout: float = 30.0) -> dict[str, bool]:
         """Connect all registered servers concurrently, bounded by *timeout*.
 
@@ -292,10 +311,10 @@ class MCPServerRegistry:
         connect pass — and with it the first prompt — open indefinitely. Servers
         that miss the deadline are reported as failures and torn down.
         """
-        if not self._entries:
+        names = [name for name in self._entries if not self._opt_out_path(name).is_file()]
+        if not names:
             return {}
 
-        names = list(self._entries)
         tasks = [
             asyncio.create_task(self.connect(name), name=f"mcp.connect.{n}")
             for n, name in enumerate(names)
@@ -551,6 +570,8 @@ class MCPServerRegistry:
             logger.info("MCP hot-reload: removed server '%s'.", name)
 
         for name in added:
+            if self._opt_out_path(name).is_file():
+                continue
             success = await self.connect(name)
             logger.info(
                 "MCP hot-reload: added server '%s' (%s).",

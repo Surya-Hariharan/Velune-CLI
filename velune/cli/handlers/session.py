@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import logging
-import time as _time
 from typing import TYPE_CHECKING
 
 from rich.table import Table
 
 from velune.cli import design
+from velune.cli.session_stats import SessionStats
 
 if TYPE_CHECKING:
     from velune.cli.repl import VeluneREPL
@@ -139,6 +139,10 @@ async def _archive_and_restart(
             )
             archived_title = meta.title
         repl._session_store.clear_autosave(old_id)
+        if hasattr(repl._session_store, "remember_current"):
+            repl._session_store.remember_current(
+                str(repl.container.get("runtime.workspace") or ""), None
+            )
     except Exception as exc:
         _log.warning("Could not archive the previous session: %s", exc)
 
@@ -150,6 +154,7 @@ async def _archive_and_restart(
     repl._session_id = uuid.uuid4().hex[:8]
     repl.session_tokens = 0
     repl.session_cost = 0.0
+    repl._stats = SessionStats()
     repl._context_tracker.update(repl._conversation)
     await repl._start_episodic_session()
     return archived_title
@@ -240,49 +245,7 @@ async def cmd_history(repl: VeluneREPL, args: str) -> None:
 
 
 async def cmd_stats(repl: VeluneREPL, args: str) -> None:
-    """Show session statistics — tokens, cost, turns, uptime, approval mode."""
-    from velune.cli import ui
+    """What this conversation has used: tokens, cost, requests, tools and memory."""
+    from velune.cli.display.stats_view import print_stats
 
-    elapsed = _time.monotonic() - repl._session_start_time
-    hours, remainder = divmod(int(elapsed), 3600)
-    minutes, seconds = divmod(remainder, 60)
-    uptime = (
-        f"{hours}h {minutes}m {seconds}s"
-        if hours
-        else f"{minutes}m {seconds}s"
-        if minutes
-        else f"{seconds}s"
-    )
-
-    turns = len(repl._conversation)
-    user_turns = sum(1 for m in repl._conversation if m.get("role") == "user")
-
-    repl.console.print(ui.header("Session Statistics"))
-    repl.console.print(ui.rule())
-
-    table = Table(
-        box=None,
-        pad_edge=False,
-        padding=design.PADDING_DEFAULT,
-    )
-    for col in ("Metric", "Value"):
-        table.add_column(col, style=design.MUTED)
-    table.add_row("Session uptime", uptime)
-    table.add_row("Conversation turns", str(turns))
-    table.add_row("User messages", str(user_turns))
-    table.add_row("Total tokens", f"{repl.session_tokens:,}")
-    table.add_row(
-        "Estimated cost",
-        f"${repl.session_cost:.4f}" if repl.session_cost > 0 else "—",
-    )
-    table.add_row("Tool calls", str(repl._tool_call_count))
-    table.add_row(
-        "Active model",
-        repl.active_model.model_id if repl.active_model else "none",
-    )
-    execution_mode = getattr(repl, "_execution_mode", None)
-    table.add_row("Execution mode", execution_mode.label if execution_mode else "—")
-    table.add_row("Session mode", repl._mode_manager.current.value.upper())
-
-    repl.console.print(table)
-    repl.console.print()
+    print_stats(repl.console, repl)

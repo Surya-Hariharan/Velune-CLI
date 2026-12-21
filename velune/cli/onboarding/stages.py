@@ -217,7 +217,7 @@ async def _stage_environment(controller: WizardController) -> Any:
             elif j == i:
                 lines.append((f"fg:{design.MUTED}", f"  … {name}\n"))
             else:
-                lines.append((f"fg:{design.FAINT}", f"    {name}\n"))
+                lines.append((f"fg:{design.MUTED}", f"    {name}\n"))
         frames.append(lines)
     final_lines = [(f"bold fg:{design.ACCENT}", "  Checking hardware...\n\n")]
     for name in check_names:
@@ -687,7 +687,7 @@ async def _stage_health_check(controller: WizardController) -> Any:
             elif j == i:
                 lines.append((f"fg:{design.MUTED}", f"  … {name}\n"))
             else:
-                lines.append((f"fg:{design.FAINT}", f"    {name}\n"))
+                lines.append((f"fg:{design.MUTED}", f"    {name}\n"))
         frames.append(lines)
 
     results: list[dict] = []

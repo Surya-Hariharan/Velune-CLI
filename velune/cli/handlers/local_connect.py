@@ -30,6 +30,11 @@ _PATH_HINT = "A folder, a .gguf file, or an Ollama model store (e.g. E:\\Ollama\
 
 async def connect_local(repl: VeluneREPL, provider_id: str, arg: str = "") -> None:
     """Connect a keyless local provider. *arg* is an optional path (Ollama only)."""
+    from velune.providers.connections import disconnected, set_connected
+
+    if disconnected(provider_id):
+        set_connected(provider_id, True)
+        repl.console.print(f"Reconnected {provider_id}.", markup=False)
     if provider_id == "ollama":
         await _connect_ollama(repl, arg.strip())
     elif provider_id == "velune-engine":
@@ -72,93 +77,45 @@ async def _connect_ollama(repl: VeluneREPL, arg: str) -> None:
         await model_local.cmd_model_register(repl, arg)
         return
 
-    while True:
-        await _refresh(repl, "ollama", "Ollama")
-        found = _models_of(repl, "ollama")
-        from velune.models.registry import is_available
-
-        ready = [m for m in found if is_available(m)]
-        down = [m for m in found if not is_available(m)]
-
-        options: list[Option] = []
-        if found:
-            options.append(
-                Option(
-                    "use",
-                    "Use a model found on this machine",
-                    f"{len(found)} found, {len(ready)} ready",
-                )
-            )
-        options.append(
-            Option("browse", "Browse for a folder or drive", "An external SSD, USB drive or folder")
-        )
-        options.append(Option("path", "Type a path", "A folder, .gguf file or model store"))
-        options.append(Option("locations", "Saved locations", "See or remove searched folders"))
-        if down:
-            options.append(
-                Option("recheck", "Re-check unavailable models", f"{len(down)} not responding")
-            )
-            options.append(
-                Option("relocate", "Point a model at a new location", "A drive got a new letter")
-            )
-
-        choice = await single_select(
-            "Connect Ollama",
-            options,
-            subtitle="Find models on this machine or on a drive",
-            palette=True,
-            frame_title="Connect Ollama",
-        )
-        if choice in (BACK, CANCEL):
-            return
-        if choice == "use":
-            await _use_found(repl, found)
-            return
-        if choice == "browse":
-            if await _browse_and_register(repl):
-                return
-        elif choice == "path":
-            if await _type_path_and_register(repl):
-                return
-        elif choice == "locations":
-            await _manage_locations(repl)
-        elif choice == "recheck":
-            for m in down[:8]:
-                await model_local.cmd_model_recheck(repl, model_ref(m))
-        elif choice == "relocate":
-            await _relocate(repl, down)
-
-
-async def _use_found(repl: VeluneREPL, found: list) -> None:
-    from velune.cli.handlers import model_local
     from velune.cli.handlers.model import activate_model
-    from velune.cli.interactive import BACK, CANCEL, Option, single_select
     from velune.models.registry import is_available, unavailable_reason
 
+    await _refresh(repl, "ollama", "Ollama")
+    found = _models_of(repl, "ollama")
     options = [
         Option(
+            f"model:{i}",
             m.model_id,
-            m.model_id,
-            "ready" if is_available(m) else (unavailable_reason(m) or "unavailable"),
+            "ready" if is_available(m) else unavailable_reason(m) or "unavailable",
         )
-        for m in found
+        for i, m in enumerate(found)
     ]
-    picked = await single_select(
-        "Use a model",
+    options.extend(
+        [
+            Option("browse", "Browse for a folder or drive", "Register a store or GGUF"),
+            Option("path", "Type a path", "A folder, .gguf file or model store"),
+            Option("locations", "Saved locations", "Manage searched folders"),
+        ]
+    )
+    choice = await single_select(
+        "Connect Ollama",
         options,
         filterable=True,
         palette=True,
         frame_title="Connect Ollama",
+        subtitle="Choose a model or add a location",
     )
-    if picked in (BACK, CANCEL):
+    if choice in (BACK, CANCEL):
         return
-    model = next((m for m in found if m.model_id == picked), None)
-    if model is None:
-        return
-    if is_available(model):
+    if choice == "browse":
+        await _browse_and_register(repl)
+    elif choice == "path":
+        await _type_path_and_register(repl)
+    elif choice == "locations":
+        await _manage_locations(repl)
+    elif isinstance(choice, str) and choice.startswith("model:"):
+        model = found[int(choice.split(":")[1])]
         await activate_model(repl, model)
-    else:
-        model_local.print_unavailable(repl, model, headline=f"{model.model_id} is not available.")
 
 
 async def _browse_and_register(repl: VeluneREPL) -> bool:
@@ -168,8 +125,8 @@ async def _browse_and_register(repl: VeluneREPL) -> bool:
     from velune.providers.ollama_store import OllamaModelStore
 
     repl.console.print(
-        f"[{design.FAINT}]Pick your drive (an external SSD shows with its name), then the "
-        f"folder with your models — an Ollama store has manifests/ and blobs/.[/{design.FAINT}]"
+        f"[{design.MUTED}]Pick your drive (an external SSD shows with its name), then the "
+        f"folder with your models — an Ollama store has manifests/ and blobs/.[/{design.MUTED}]"
     )
     try:
         chosen = await browse_directory(
@@ -209,7 +166,7 @@ async def _manage_locations(repl: VeluneREPL) -> None:
     registry = OllamaLocationRegistry()
     roots = registry.resolve_roots()
     if not roots:
-        repl.console.print(f"[{design.FAINT}]No model locations yet.[/{design.FAINT}]")
+        repl.console.print(f"[{design.MUTED}]No model locations yet.[/{design.MUTED}]")
         return
     options: list[Option] = []
     for rr in roots:
@@ -234,8 +191,8 @@ async def _manage_locations(repl: VeluneREPL) -> None:
     root = next((r for r in roots if str(r.path) == picked), None)
     if root is None or root.source != "registered":
         repl.console.print(
-            f"[{design.FAINT}]That folder comes from Ollama's defaults or OLLAMA_MODELS, "
-            f"not from Velune, so it cannot be removed here.[/{design.FAINT}]"
+            f"[{design.MUTED}]That folder comes from Ollama's defaults or OLLAMA_MODELS, "
+            f"not from Velune, so it cannot be removed here.[/{design.MUTED}]"
         )
         return
     if await confirm(f"Stop searching {picked}?", default=False) is True:
@@ -257,8 +214,8 @@ async def _connect_server(repl: VeluneREPL, provider_id: str) -> None:
     if not found:
         repl.console.print(
             f"[{design.WARN}]No {label} models found.[/{design.WARN}] "
-            f"[{design.FAINT}]Start its server, load a model, then run /connect {provider_id} "
-            f"again.[/{design.FAINT}]"
+            f"[{design.MUTED}]Start its server, load a model, then run /connect {provider_id} "
+            f"again.[/{design.MUTED}]"
         )
         return
     repl.console.print(f"[{design.OK}]{label}: {len(found)} model(s) found.[/{design.OK}]")
@@ -284,33 +241,3 @@ async def _connect_server(repl: VeluneREPL, provider_id: str) -> None:
     model = next((m for m in found if model_ref(m) == picked), None)
     if model is not None and is_available(model):
         await activate_model(repl, model)
-
-
-async def _relocate(repl: VeluneREPL, down: list) -> None:
-    """Re-point an unavailable model at where its files live now."""
-    from velune.cli.handlers import model_local
-    from velune.cli.interactive import BACK, CANCEL, Option, single_select, text_input
-    from velune.models.registry import unavailable_reason
-
-    picked = await single_select(
-        "Which model moved?",
-        [Option(m.model_id, m.model_id, unavailable_reason(m) or "") for m in down],
-        filterable=True,
-        palette=True,
-        frame_title="Connect Ollama",
-    )
-    if picked in (BACK, CANCEL):
-        return
-    model = next((m for m in down if m.model_id == picked), None)
-    if model is None:
-        return
-    entered = await text_input(
-        f"New location of {model.model_id}",
-        hint=_PATH_HINT,
-        validate=lambda raw: None if raw.strip() else "Enter a path, or press Esc to go back.",
-        palette=True,
-        frame_title="Connect Ollama",
-    )
-    if entered in (BACK, CANCEL):
-        return
-    await model_local.cmd_model_relocate(repl, f"{model.provider_id}/{model.model_id} {entered}")

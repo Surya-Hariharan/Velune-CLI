@@ -202,6 +202,15 @@ def _parse_gemini_tool_calls(parts: list[dict[str, Any]]) -> list[ToolCall] | No
     return calls or None
 
 
+def _gemini_usage(usage: dict[str, Any]) -> dict[str, int]:
+    """Gemini's counts under Velune's names. Thinking is billed as output."""
+    return {
+        "prompt_tokens": usage.get("promptTokenCount") or 0,
+        "completion_tokens": (usage.get("candidatesTokenCount") or 0)
+        + (usage.get("thoughtsTokenCount") or 0),
+    }
+
+
 class GoogleProvider(ModelProvider):
     """Google Gemini provider using the Generative Language REST API."""
 
@@ -292,6 +301,8 @@ class GoogleProvider(ModelProvider):
                     else (candidate.get("finishReason") or "STOP").lower()
                 ),
                 tokens_used=usage.get("totalTokenCount", 0),
+                prompt_tokens=_gemini_usage(usage)["prompt_tokens"],
+                completion_tokens=_gemini_usage(usage)["completion_tokens"],
                 latency_ms=latency,
                 tool_calls=tool_calls,
             )
@@ -321,9 +332,11 @@ class GoogleProvider(ModelProvider):
                         if new_calls:
                             collected_calls.extend(new_calls)
                         finish = candidate.get("finishReason")
+                        usage = data.get("usageMetadata")
                         yield StreamChunk(
                             content=text,
                             finish_reason=finish.lower() if finish else None,
+                            metadata={"usage": _gemini_usage(usage)} if usage else {},
                         )
                     except (json.JSONDecodeError, IndexError):
                         continue

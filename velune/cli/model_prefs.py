@@ -87,10 +87,20 @@ def load_active_model(path: Path | None = None) -> ModelPref | None:
 
 
 def clear_active_model(path: Path | None = None) -> None:
-    """Remove the persisted default model reference, if any."""
+    """Clear only the selection. Favorites and recents are independent."""
     target = path or DEFAULT_PREFS_PATH
     try:
-        target.unlink(missing_ok=True)
+        if not target.exists():
+            return
+        data = json.loads(target.read_text(encoding="utf-8"))
+        for key in ("model_id", "provider_id", "endpoint"):
+            data.pop(key, None)
+        if not data:
+            target.unlink(missing_ok=True)
+            return
+        tmp = target.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        tmp.replace(target)
     except Exception as exc:
         _log.warning("Could not clear active model preference: %s", exc)
 

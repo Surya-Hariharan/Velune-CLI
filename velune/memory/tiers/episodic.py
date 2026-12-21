@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 import uuid
@@ -9,6 +10,9 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from velune.core.redaction import redact_secrets
+from velune.memory.storage.schema import MEMORIES_TABLE, ensure_search_index
+from velune.memory.storage.search import like_clause, match_query, words
 from velune.memory.storage.sqlite_pool import SQLiteConnectionPool
 
 logger = logging.getLogger("velune.memory.tiers.episodic")
@@ -54,9 +58,28 @@ CREATE INDEX IF NOT EXISTS idx_tags_turn          ON memory_tags(turn_id);
 CREATE INDEX IF NOT EXISTS idx_tags_tag           ON memory_tags(tag);
 """
 
-_MIGRATIONS: list[tuple[int, str]] = [
-    (1, _V1_SCHEMA),
+# v2: explicit memories, and what recall needs to know about a stored turn.
+#   is_local  recorded with a local model; NULL (rows from before v2) counts as local.
+#   clean     secrets were masked before storing. Older rows are masked in the background
+#             (``clean_old_turns``) and stay out of search and recall until then.
+_V2_SCHEMA = (
+    "ALTER TABLE turns ADD COLUMN is_local INTEGER",
+    "ALTER TABLE turns ADD COLUMN clean INTEGER NOT NULL DEFAULT 0",
+    "CREATE INDEX IF NOT EXISTS idx_turns_unclean ON turns(clean) WHERE clean = 0",
+    "CREATE VIEW IF NOT EXISTS clean_turns AS "
+    "SELECT rowid AS turn_key, content FROM turns WHERE clean = 1",
+    MEMORIES_TABLE,
+)
+
+_MIGRATIONS: list[tuple[int, tuple[str, ...]]] = [
+    (1, tuple(s.strip() for s in _V1_SCHEMA.split(";") if s.strip())),
+    (2, _V2_SCHEMA),
 ]
+_CLEAN_BATCH = 200
+_TURN_COLUMNS = (
+    "t.id, t.session_id, t.turn_index, t.role, t.content, t.model_used, t.tokens_used, "
+    "t.created_at, t.embedding_id"
+)
 
 _LEGACY_TABLES = ("conversation_turns", "execution_steps")
 
@@ -113,6 +136,7 @@ class EpisodicMemory:
 
     def __init__(self, pool: SQLiteConnectionPool) -> None:
         self._pool = pool
+        self._fts = False  # set by initialize(): False means LIKE search
 
     # ── Lifecycle ────────────────────────────────────────────────────────────
 
@@ -126,28 +150,43 @@ class EpisodicMemory:
                 "(version INTEGER PRIMARY KEY, applied_at REAL NOT NULL)"
             )
 
-        async with self._pool.read() as conn:
-            cursor = await conn.execute(
-                "SELECT COALESCE(MAX(version), 0) FROM episodic_schema_version"
-            )
-            row = await cursor.fetchone()
-        current: int = row[0] if row else 0
+        for version, statements in _MIGRATIONS:
+            async with self._pool.write() as conn:
+                # One transaction, taken before the version check: a crash leaves the old
+                # schema whole, and a second process waits instead of migrating as well.
+                await conn.execute("BEGIN IMMEDIATE")
+                cursor = await conn.execute(
+                    "SELECT 1 FROM episodic_schema_version WHERE version = ?", (version,)
+                )
+                if await cursor.fetchone():
+                    continue
+                for stmt in statements:
+                    await conn.execute(stmt)
+                await conn.execute(
+                    "INSERT INTO episodic_schema_version (version, applied_at) VALUES (?, ?)",
+                    (version, time.time()),
+                )
+            logger.info("EpisodicMemory: applied schema migration v%d", version)
 
-        for version, sql in _MIGRATIONS:
-            if version > current:
-                async with self._pool.write() as conn:
-                    for stmt in [s.strip() for s in sql.split(";") if s.strip()]:
-                        await conn.execute(stmt)
-                    await conn.execute(
-                        "INSERT INTO episodic_schema_version (version, applied_at) VALUES (?, ?)",
-                        (version, time.time()),
-                    )
-                logger.info("EpisodicMemory: applied schema migration v%d", version)
+        async with self._pool.write() as conn:
+            self._fts = await ensure_search_index(
+                conn,
+                table="turns",
+                column="content",
+                content="clean_turns",
+                key="turn_key",
+                only_if="{row}.clean = 1",
+            )
 
         logger.debug(
             "EpisodicMemory schema at version %d",
             max(v for v, _ in _MIGRATIONS),
         )
+
+    @property
+    def has_index(self) -> bool:
+        """Whether turns are searched through the full-text index."""
+        return self._fts
 
     # ── Session management ───────────────────────────────────────────────────
 
@@ -205,8 +244,14 @@ class EpisodicMemory:
         content: str,
         model: str | None = None,
         tokens: int | None = None,
+        *,
+        local: bool | None = None,
     ) -> str:
-        """Persist a conversation turn and return its ID."""
+        """Persist a conversation turn, with secrets masked, and return its ID.
+
+        *local* says whether a local model held the conversation; None means unknown.
+        """
+        content = redact_secrets(content)
         turn_id = f"trn-{uuid.uuid4().hex[:12]}"
         try:
             # The index must be derived inside the write transaction. Reading it
@@ -217,8 +262,9 @@ class EpisodicMemory:
             async with self._pool.write() as conn:
                 await conn.execute(
                     "INSERT INTO turns "
-                    "(id, session_id, turn_index, role, content, model_used, tokens_used, created_at) "
-                    "SELECT ?, ?, COALESCE(MAX(turn_index) + 1, 0), ?, ?, ?, ?, ? "
+                    "(id, session_id, turn_index, role, content, model_used, tokens_used, created_at, "
+                    "is_local, clean) "
+                    "SELECT ?, ?, COALESCE(MAX(turn_index) + 1, 0), ?, ?, ?, ?, ?, ?, 1 "
                     "FROM turns WHERE session_id = ?",
                     (
                         turn_id,
@@ -228,6 +274,7 @@ class EpisodicMemory:
                         model,
                         tokens,
                         time.time(),
+                        None if local is None else int(local),
                         session_id,
                     ),
                 )
@@ -348,27 +395,140 @@ class EpisodicMemory:
         return turns
 
     async def search_by_content(
-        self, query: str, workspace_root: str, limit: int = 10
+        self,
+        query: str,
+        workspace_root: str,
+        limit: int = 10,
+        *,
+        exclude_session: str = "",
+        include_local: bool = True,
     ) -> list[Turn]:
-        """LIKE-based content search across all turns in *workspace_root*."""
-        turns: list[Turn] = []
+        """Past turns sharing significant words with *query*, best match first.
+
+        With *include_local* off, turns recorded with a local model (or by a version that
+        did not note it) are left out: the caller is about to send the result to a cloud.
+        """
+        terms = words(query)
+        if not terms:
+            return []
+        where = (
+            "s.workspace_root = ? AND t.clean = 1 AND t.session_id <> ? AND (? OR t.is_local = 0)"
+        )
+        scope = (workspace_root, exclude_session, int(include_local))
+        if self._fts:
+            sql = (
+                f"SELECT {_TURN_COLUMNS} FROM (SELECT rowid AS k, rank AS r FROM turns_fts "  # noqa: S608  # nosec B608
+                "WHERE turns_fts MATCH ? ORDER BY rank LIMIT ?) f "
+                "JOIN turns t ON t.rowid = f.k JOIN sessions s ON s.id = t.session_id "
+                f"WHERE {where} ORDER BY f.r LIMIT ?"
+            )
+            # Rank first, then read only the best rows: reading every match to filter it is
+            # most of the cost in a long history. When the filters leave too few, look at all.
+            turns: list[Turn] = []
+            for best in (limit * 5, -1):
+                turns = await self._select_turns(sql, (match_query(terms), best, *scope, limit))
+                if len(turns) >= limit:
+                    break
+            return turns
+        else:
+            clause, patterns = like_clause("t.content", terms)
+            sql = (
+                f"SELECT {_TURN_COLUMNS} FROM turns t "  # noqa: S608  # nosec B608
+                f"JOIN sessions s ON s.id = t.session_id WHERE {clause} AND {where} "
+                "ORDER BY t.created_at DESC LIMIT ?"
+            )
+            params: tuple[Any, ...] = (*patterns, *scope, limit)
+        return await self._select_turns(sql, params)
+
+    async def get_turns(
+        self, turn_ids: list[str], *, exclude_session: str = "", include_local: bool = True
+    ) -> dict[str, Turn]:
+        """The turns that still exist, by id, under the same rules as :meth:`search_by_content`."""
+        if not turn_ids:
+            return {}
+        marks = ",".join("?" * len(turn_ids))
+        turns = await self._select_turns(
+            f"SELECT {_TURN_COLUMNS} FROM turns t WHERE t.id IN ({marks}) "  # noqa: S608  # nosec B608
+            "AND t.clean = 1 AND t.session_id <> ? AND (? OR t.is_local = 0)",
+            (*turn_ids, exclude_session, int(include_local)),
+        )
+        return {turn.id: turn for turn in turns}
+
+    async def _select_turns(self, sql: str, params: tuple[Any, ...]) -> list[Turn]:
         try:
-            pattern = f"%{query}%"
             async with self._pool.read() as conn:
-                cursor = await conn.execute(
-                    "SELECT t.id, t.session_id, t.turn_index, t.role, t.content, "
-                    "t.model_used, t.tokens_used, t.created_at, t.embedding_id "
-                    "FROM turns t JOIN sessions s ON t.session_id = s.id "
-                    "WHERE s.workspace_root = ? AND t.content LIKE ? "
-                    "ORDER BY t.created_at DESC LIMIT ?",
-                    (workspace_root, pattern, limit),
-                )
-                rows = await cursor.fetchall()
-            for row in rows:
-                turns.append(_row_to_turn(row))
+                cursor = await conn.execute(sql, params)
+                return [_row_to_turn(row) for row in await cursor.fetchall()]
         except Exception as exc:
-            logger.error("Failed to search turns by content: %s", exc)
-        return turns
+            logger.error("Failed to search turns: %s", exc)
+            return []
+
+    async def turn_ids(self, *, session_id: str = "", before: float | None = None) -> list[str]:
+        """Ids of the turns in one session, or of every turn recorded before a time."""
+        clause, value = ("session_id = ?", session_id) if session_id else ("created_at < ?", before)
+        if value is None:
+            raise ValueError("Name a session or a time.")
+        async with self._pool.read() as conn:
+            cursor = await conn.execute(f"SELECT id FROM turns WHERE {clause}", (value,))  # noqa: S608  # nosec B608
+            return [row[0] for row in await cursor.fetchall()]
+
+    async def delete_before(self, cutoff: float) -> int:
+        """Delete every turn recorded before *cutoff*; returns how many."""
+        async with self._pool.write() as conn:
+            await conn.execute(
+                "DELETE FROM memory_tags WHERE turn_id IN (SELECT id FROM turns WHERE created_at < ?)",
+                (cutoff,),
+            )
+            count = (
+                await conn.execute("DELETE FROM turns WHERE created_at < ?", (cutoff,))
+            ).rowcount
+            # A summary retells the turns it was made from, so it goes with them.
+            await conn.execute(
+                "UPDATE sessions SET summary = NULL WHERE summary IS NOT NULL "
+                "AND id NOT IN (SELECT session_id FROM turns)"
+            )
+            if "conversation_turns" in await _legacy_tables(conn):
+                old = await conn.execute(
+                    "DELETE FROM conversation_turns WHERE timestamp < ?", (cutoff,)
+                )
+                count += old.rowcount
+            return count
+
+    async def clean_old_turns(self) -> list[Turn]:
+        """Mask secrets in one batch of turns stored before masking existed.
+
+        Returns the batch's changed turns with their new text; call until
+        :meth:`count_unclean` is 0. Only then are those turns searchable.
+        """
+        async with self._pool.read() as conn:
+            cursor = await conn.execute(
+                f"SELECT {_TURN_COLUMNS} FROM turns t WHERE t.clean = 0 LIMIT ?",  # noqa: S608  # nosec B608
+                (_CLEAN_BATCH,),
+            )
+            batch = [_row_to_turn(row) for row in await cursor.fetchall()]
+        masked = await asyncio.to_thread(lambda: [redact_secrets(t.content) for t in batch])
+        async with self._pool.write() as conn:
+            await conn.executemany(
+                "UPDATE turns SET content = ?, clean = 1 WHERE id = ?",
+                [(text, turn.id) for text, turn in zip(masked, batch, strict=True)],
+            )
+        return [
+            turn.model_copy(update={"content": text})
+            for text, turn in zip(masked, batch, strict=True)
+            if text != turn.content
+        ]
+
+    async def count_unclean(self) -> int:
+        """Turns still waiting for :meth:`clean_old_turns`."""
+        async with self._pool.read() as conn:
+            cursor = await conn.execute("SELECT COUNT(*) FROM turns WHERE clean = 0")
+            return int(next(iter(await cursor.fetchall()))[0])
+
+    async def count_sessions(self) -> int:
+        """Sessions in this workspace's database that still have turns."""
+        async with self._pool.read() as conn:
+            cursor = await conn.execute("SELECT COUNT(DISTINCT session_id) FROM turns")
+            return int(next(iter(await cursor.fetchall()))[0])
 
     async def list_recent_sessions(self, workspace_root: str, limit: int = 20) -> list[Session]:
         """Return the *limit* most recent sessions for *workspace_root*."""

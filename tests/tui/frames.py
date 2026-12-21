@@ -53,7 +53,7 @@ MASKS: tuple[tuple[str, re.Pattern[str], str], ...] = (
         "<PATH>",
     ),
     ("version", re.compile(r"\bv\d+\.\d+\.\d+[\w.\-+]*"), "<VERSION>"),
-    ("tokens", re.compile(r"\d[\d,]* tokens(?: · ~?\$[\d.]+)?"), "<N> tokens"),
+    ("tokens", re.compile(r"\d[\d,]* tokens(?: · [~<]?\$[\d.]+)?"), "<N> tokens"),
     ("ctx", re.compile(r"\d+/\d+k"), "<CTX>"),
     ("elapsed", re.compile(r"\b\d+(?:\.\d+)?\s?(?:ms|s)\b"), "<T>"),
     ("clock", re.compile(r"\b\d{1,2}:\d{2}(?::\d{2})?\b"), "<CLOCK>"),

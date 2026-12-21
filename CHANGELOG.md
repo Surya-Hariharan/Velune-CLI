@@ -23,9 +23,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   Pacing can reduce throughput. GPU savings against Ollama remain unverified.
 - The source checkout includes a guarded Windows build and a single-pair comparison tool.
   See the [engine guide](engine/README.md) and [benchmark notes](engine/moe-efficiency-audit.md).
+- **Tell Velune what to remember.** `/memory add` saves something for this project, `--user` for every project, and
+  `--pin` sends it with every message. `/memory` opens a browser to edit, pin, move or delete what is saved, and
+  `velune memory` does the same in the terminal.
+- **The model can save short facts about the project by itself**, in every mode. Each save is shown with the
+  command that removes it. `/memory auto off` turns this off.
+- `/memory forget` deletes one memory, a session's history, or history older than a number of days.
+- **`/rig` shows this computer's hardware**: processor, every graphics card with its memory and driver, RAM, disks,
+  operating system and runtime, plus what size of local model it suits.
+- Ten new themes: Graphite, Abyss, Verdigris, Orchid, Solstice, Glacier, Ember, Mulberry, Lichen and Nocturne.
 
 ### Security
 
+- **Passwords and API keys in chats are masked before they are stored in history.** They were kept as typed. History
+  from earlier versions is masked in the background on the first start.
+- Turns held with a local model are no longer recalled while a cloud model is active.
+- Background summarising, which could have sent part of a local chat to a cloud provider, is removed.
+- Deleting a session's history now also deletes its search vectors. They were kept and could be recalled.
 - **Pressing Esc on a high-risk or outside-the-project request now refuses it.** It was treated as "allow once",
   so the action ran although the screen said "Esc cancel". The highlighted "No" and Ctrl+C always refused.
 - `web_search` unwraps redirect links only from DuckDuckGo itself. It also accepted lookalike hosts such as
@@ -37,6 +51,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- **Token counts now include what was sent to the model.** Streamed replies counted only the text that came back, so
+  the line under each reply, `/stats`, `velune usage` and the cost estimates were far too low. Expect higher
+  numbers. Velune now uses the provider's own counts where the stream carries them and marks estimates with `≈`.
+- **`/stats` is redesigned** and covers the current conversation: tokens in and out, estimated cost, context used by
+  the last request, failed requests, model speed, and tool calls by result. It starts over with `/new`; the
+  uptime and tool count did not. A model without a known price is named as such instead of counting as free.
+- **`/memory clear` and `velune memory inspect|clear` are replaced** by `/memory forget` and
+  `velune memory list|forget`. `/memory clear` had no effect on what the model saw.
+- Past sessions are recalled by their significant words. The search used the whole prompt as one phrase and
+  almost never found anything.
+- The five original themes have slightly lighter secondary, muted and error colours, so text is easier to read.
 - Default installs keep keyword search without installing NumPy or rank-bm25. Keyword
   queries score documents containing the requested terms. The optional `[rag]` extra
   still installs NumPy for vector storage.
@@ -87,6 +112,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- `/memory`, `velune memory` and `velune doctor` always reported 0 past sessions and 0 indexed items.
+- Pickers keep up with a theme change, and their descriptions are readable instead of using the border colour.
+- Themes show their exact colours on macOS and Linux terminals that support them.
+- The MCP tool `velune_search_memory` always returned nothing.
 - **`/exit` ends Velune even when the network is unresponsive.** After "Goodbye", the process could stay for ten
   seconds or more, waiting for a DNS lookup made by the update check or the saved-key check.
 - **Saved API keys stay readable on systems without a keyring.** Where Python cannot read a network card's address

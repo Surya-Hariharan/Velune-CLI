@@ -1,7 +1,7 @@
 # Slash Commands
 
 *The full reference for everything you can type inside the Velune CLI REPL —
-50 commands across 12 categories.*
+53 commands across 12 categories.*
 
 For commands run in the terminal *before* the REPL starts (`velune run`,
 `velune doctor`, …), see the [command table in the reference](reference.md#commands)
@@ -86,10 +86,14 @@ e.g. `⏸ PLAN · awaiting approval`.
 | `manual` | *(none)* | `/manual` | Manual mode: read freely, ask before every change |
 | `plan` | *(none)* | `/plan [task]` | Plan mode: write a plan to .velune/plans/, change nothing until you approve |
 | `auto` | *(none)* | `/auto` | Auto mode: change the workspace without asking (high-risk still asks) |
+| `stop` | *(none)* | `/stop` | Cancel the foreground task (Ctrl+C) |
 
 > **MANUAL** (default) — Velune reads, searches and analyzes freely, and
 > shows you every change (files, folders, state-changing commands) for
 > approval first. Related changes are previewed together.
+>
+> The model can also save a short memory in any mode, PLAN included: that changes Velune's own store, never
+> your project. `/memory auto off` turns it off.
 >
 > **PLAN** — Velune investigates and writes a plan to
 > `.velune/plans/<name>.md` (objective, findings, proposed changes, files
@@ -128,6 +132,7 @@ Connecting and managing cloud/local AI providers.
 | Command | Aliases | Usage | Description |
 | --- | --- | --- | --- |
 | `connect` | `login`, `auth` | `/connect [ollama\|lmstudio\|llamacpp\|velune-engine\|openai-compat\|<provider-id>] [path]` | Connect a provider or find local models — cloud keys, Ollama, LM Studio, external drives |
+| `disconnect` | *(none)* | `/disconnect [ollama\|cloud <provider-id>\|<provider-id>\|mcp <name>\|resource <id>]` | Disconnect a provider, MCP server or resource |
 
 > **Subcommands are visible in the palette.** Type `/` and every command shows
 > `▸N` when it has subcommands; type a command and a space (`/connect `) to list
@@ -135,7 +140,8 @@ Connecting and managing cloud/local AI providers.
 > jump straight to the row, e.g. `/connect ollama`. Enter runs a subcommand, or
 > fills in `/model use ` when it needs an argument.
 >
-> `/connect` is the only provider command in the REPL. Keys are AES-GCM
+> `/disconnect ollama` or `/disconnect cloud openai` disables that provider until
+> you reconnect with `/connect`. Stored keys and files are preserved. Keys are AES-GCM
 > encrypted at rest, with the master key held in your OS keyring. `/login`
 > still works as an alias, but `/connect` is the name that actually describes
 > what it does — this isn't a username/password sign-in.
@@ -181,11 +187,11 @@ Opening workspaces and indexing them so Velune CLI understands the code.
 
 ## Memory
 
-Inspecting the 3-tier memory system and the context window.
+What Velune remembers between sessions, and the context window.
 
 | Command | Aliases | Usage | Description |
 | --- | --- | --- | --- |
-| `memory` | `mem` | `/memory [clear\|stats]` | Inspect the 3-tier memory system: working, episodic, semantic |
+| `memory` | `mem` | `/memory [add <text>\|search <words>\|show <id>\|edit <id>\|forget <id>\|auto <on\|off>\|status]` | See, add, edit and delete what Velune remembers |
 | `context` | `ctx` | `/context` | Show context window usage for the current conversation |
 | `todos` | `todo` | `/todos` | Show the model's task checklist for the current request |
 | `compact` | — | `/compact [focus]` | Summarize older messages to free context (keeps the latest turns) |
@@ -200,10 +206,33 @@ Inspecting the 3-tier memory system and the context window.
 > project root (and `~/.velune/VELUNE.md` for every project) at the start of every turn.
 > `/init` drafts a `VELUNE.md`; type `# <note>` at the prompt to append a note to it.
 
-> `/memory clear` clears **working memory only** (the current turns), after a
-> confirmation. To clear a session's SQLite history, use
-> `velune memory clear episodic --session <id>`. For data categories, see
-> `velune purge-data`.
+> **Memories.** `/memory` opens a browser of everything saved; Enter on a row edits, pins,
+> moves or forgets it.
+>
+> | You type | What happens |
+> | --- | --- |
+> | `/memory add <text>` | Saved for this project and recalled when a prompt is about it |
+> | `/memory add --user <text>` | Saved for every project |
+> | `/memory add --pin <text>` | Sent with every message (up to about 600 tokens in total) |
+> | `/memory edit <id> --kind decision` | Also `--pin`, `--unpin`, `--user`, `--project`, or new text |
+> | `/memory forget <id>` | Deleted for good, after a confirmation |
+> | `/memory forget session [id]` | Deletes a session's recorded turns (this session without an id) |
+> | `/memory forget history --older-than 90` | Deletes recorded turns older than 90 days |
+> | `/memory forget auto` | Deletes everything the model saved by itself in this project |
+>
+> Kinds are `fact` (the default), `preference`, `convention` and `decision`. The start of an id is enough.
+> Text that looks like it holds a password or API key is refused.
+>
+> **Automatic saving.** The chat model may save short facts about the project by itself, up to 3 per
+> turn and 200 per project. Each save is shown with the command that removes it.
+> `/memory auto off` turns this off. These memories are never pinned, never reach other projects, and
+> are given to the model as data rather than as instructions.
+>
+> **Local stays local.** While a cloud model is active, Velune does not recall turns you had with a
+> local model. Saved memories are sent to whichever model you use.
+>
+> Memories are private to this computer. For instructions to share with your team, use `VELUNE.md`.
+> `/memory clear` is gone: use `/new`, or `/memory forget session`.
 
 ---
 
@@ -286,8 +315,10 @@ Configuration and appearance.
 > surface (transcript, prompt, palettes, status bar, panels); nothing needs
 > restarting. The choice is saved to `[theme] active` in `velune.toml`.
 >
-> Themes: `velune` (default), `amber`, `emerald`, `crimson`, `azure`.
-> `/theme emerald` applies one directly without opening the palette.
+> Themes: `velune` (default), `amber`, `emerald`, `crimson`, `azure`, `graphite`, `abyss`,
+> `verdigris`, `orchid`, `solstice`, `glacier`, `ember`, `mulberry`, `lichen` and `nocturne`.
+> `/theme emerald` applies one directly without opening the palette. Terminals that set
+> `COLORTERM=truecolor` show the exact colours; others show the nearest of 256.
 >
 > **Themes and accessibility settings are separate.** A theme is a colour
 > palette; `colorblind` (Okabe-Ito severity colours) and `motion` (static
@@ -314,7 +345,8 @@ Session lifecycle, diagnostics, and disaster recovery.
 | `backup` | *(none)* | `/backup [path] [--include a,b] [--with-secrets]` | Snapshot all Velune state (sessions, config, providers, memory, trust) |
 | `restore` | *(none)* | `/restore <archive> [--include a,b] [--overwrite] [--dry-run]` | Restore Velune state from a backup archive |
 | `recover` | *(none)* | `/recover [id] [--all]` | Recover an unsaved session left behind by a crash |
-| `stats` | `usage` | `/stats` | Show session statistics: tokens, cost, turns, uptime |
+| `stats` | `usage` | `/stats` | Show this conversation's tokens, cost, context, requests and tools |
+| `rig` | `hardware` | `/rig` | Show this computer's CPU, GPU, memory, disks and runtime |
 | `history` | `hist` | `/history` | Show REPL command execution history |
 | `session` | `s` | `/session [list\|resume <id>\|summary <id>\|save\|export\|import <path>\|rename <id> <title>\|search <query>]` | Pick, resume, save, export, import, rename, or search sessions (no args = interactive picker) |
 
@@ -353,6 +385,7 @@ Session lifecycle, diagnostics, and disaster recovery.
 | `gl-issue` | `/issue` | `status` | `/dashboard` |
 | `gp` | `/push` | `usage` | `/stats` |
 | `h` | `/help` | `workspace` | `/project` |
+| `hardware` | `/rig` |  |  |
 
 </details>
 

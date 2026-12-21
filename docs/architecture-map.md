@@ -24,7 +24,7 @@ flowchart TD
     Repo["Repository scanner, parser and incremental index"] --> Retrieval["Lexical, vector and graph retrieval"]
     Retrieval --> Context
     Repo --> Council
-    Memory["Working, episodic and semantic memory"] --> Context
+    Memory["Saved memories and past sessions"] --> Context
     Memory --> Headless
     Context --> Loop["Tool-calling loop"]
     Council --> Loop
@@ -85,7 +85,7 @@ Repository cognition scans the workspace with ignore and size rules, parses supp
 
 There are several routes from this data to an answer. The repo snapshot becomes a bounded architecture summary for chat and council. The retrieval planner chooses how much to lean on keyword, vector and graph signals, then the hybrid retriever merges and ranks hits. Code navigation can use indexed symbols and dependency information directly. The SQLite knowledge graph stores relationships separately and can supply recall or impact analysis. Repository change events help keep these views from drifting apart. [Context builder](../velune/repository/context_builder.py) · [Retrieval planner](../velune/retrieval/planner.py) · [Hybrid retriever](../velune/retrieval/hybrid.py) · [Code navigation](../velune/tools/code/navigate.py) · [Knowledge query](../velune/knowledge/query.py)
 
-Working memory holds recent conversation state. Episodic memory persists sessions and turns through a workspace SQLite pool. Semantic memory uses an embedding pipeline and LanceDB with optional dependencies and a usable embedding backend. Code vectors have a separate local Qdrant path. The memory coordinator can query the knowledge graph alongside the tiers. `MemoryLifecycleManager` records chat turns asynchronously, weights recalled material by age and vitality, and handles stale entries and memory compaction. The REPL assembles its own conversation history and skips working-tier retrieval hits to avoid duplication. [Memory registration](../velune/memory/subsystems.py) · [Episodic storage](../velune/memory/tiers/episodic.py) · [Memory coordinator](../velune/memory/three_brain.py) · [Memory lifecycle](../velune/memory/lifecycle.py)
+The conversation in progress lives in the REPL. `MemoryStore` holds explicit memories: project ones in the workspace database, user ones in a database shared by all projects. Episodic memory records sessions and turns in the workspace database, with secrets masked. Both are searched with SQLite full-text search; with the optional extra and Ollama, an embedding pipeline and LanceDB add search by meaning. Code vectors have a separate local Qdrant path. `MemoryLifecycleManager` records turns asynchronously and recalls memories, turns and the knowledge graph together. It leaves out the current session, and leaves out turns held with a local model unless only local models will see the result. [Memory registration](../velune/memory/subsystems.py) · [Memory store](../velune/memory/store.py) · [Recorded turns](../velune/memory/tiers/episodic.py) · [Recall and health](../velune/memory/lifecycle.py)
 
 ### Council, delegation, and permission enforcement
 
@@ -123,8 +123,9 @@ Workspace `.velune/` holds repository caches, graph and workspace-facing state. 
 
 | Surface | Information it exposes |
 | --- | --- |
-| `/index status` and `/memory` | Repository index progress and cache details, or the health of the local memory tiers. They diagnose different inputs to the same prompt. [Index handler](../velune/cli/handlers/cognition.py) · [Memory handler](../velune/cli/handlers/memory.py) |
+| `/index status` and `/memory` | Repository index progress and cache details, or a browser for what Velune remembers. They diagnose different inputs to the same prompt. [Index handler](../velune/cli/handlers/cognition.py) · [Memory handler](../velune/cli/handlers/memory.py) |
 | `/context`, `velune context`, and `velune retrieval trace` | Current chat context utilization, a workspace-level report, and the retrieval stages and hits for a query, respectively. [Chat context](../velune/cli/repl.py) · [Workspace report](../velune/cli/commands/context.py) · [Retrieval trace](../velune/cli/commands/retrieval.py) |
+| `/stats` and `/rig` | Counters for the current conversation, and a live reading of this computer's hardware and runtime. Neither uses the network. [Counters](../velune/cli/session_stats.py) · [Hardware reader](../velune/hardware/rig.py) |
 | `/trace`, `/jobs`, and `/dashboard` | Recent execution events, active or completed jobs, and a session and runtime overview. Trace data comes from the workspace sink. Jobs and alerts are supervised in the running process. [Trace sink](../velune/observability/trace_sink.py) · [Job registry](../velune/core/task_registry.py) · [Dashboard](../velune/cli/display/dashboard.py) |
 
 ## Evolution and scope

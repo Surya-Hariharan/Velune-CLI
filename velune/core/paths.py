@@ -111,6 +111,12 @@ def qdrant_store_path(workspace: Path) -> Path:
 
 
 LANCEDB_STORE_NAME = "lancedb_semantic_store"
+USER_MEMORY_DB_NAME = "user_memory.db"
+
+
+def user_memory_db_path() -> Path:
+    """Absolute path to the memories that apply to every project (non-synced)."""
+    return app_data_root() / USER_MEMORY_DB_NAME
 
 
 def lancedb_store_path(workspace: Path) -> Path:

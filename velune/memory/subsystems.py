@@ -11,12 +11,6 @@ def _create_sqlite_pool(env: RuntimeEnvironment):
     return pool
 
 
-def _create_working_tier(env: RuntimeEnvironment):
-    from velune.memory.tiers.working import WorkingMemoryTier
-
-    return WorkingMemoryTier()
-
-
 def _create_code_vector_connection(env: RuntimeEnvironment):
     from velune.core.paths import qdrant_store_path
     from velune.memory.tiers.semantic import CodeVectorConnection
@@ -59,42 +53,43 @@ def _create_episodic_session_memory(env: RuntimeEnvironment):
     return EpisodicMemory(pool)
 
 
-def _create_three_brain_coordinator(env: RuntimeEnvironment):
-    from velune.memory.three_brain import ThreeBrainCoordinator
+def _optional(env: RuntimeEnvironment, key: str):
+    return env.container.get(key) if env.container.has(key) else None
 
-    working = env.container.get("runtime.working_memory")
-    semantic = env.container.get("runtime.semantic_memory_lance")
+
+def _create_memory_store(env: RuntimeEnvironment):
+    from velune.core.paths import user_memory_db_path
+    from velune.memory.storage.sqlite_pool import SQLiteConnectionPool
+    from velune.memory.store import MemoryStore
+
     episodic = env.container.get("runtime.episodic_session_memory")
-    kg_query = (
-        env.container.get("runtime.knowledge_query")
-        if env.container.has("runtime.knowledge_query")
-        else None
+    store = MemoryStore(
+        env.container.get("runtime.sqlite_pool"),
+        SQLiteConnectionPool(user_memory_db_path()),
+        episodic=episodic,
+        semantic=env.container.get("runtime.semantic_memory_lance"),
+        firewall=_optional(env, "runtime.firewall"),
+        workspace_root=str(env.workspace),
     )
-    bus = env.container.get("runtime.bus") if env.container.has("runtime.bus") else None
-    return ThreeBrainCoordinator(working, semantic, episodic, kg_query=kg_query, bus=bus)
+
+    async def still_stored(item_id: str) -> bool:
+        if item_id.startswith("p-"):
+            return await store.exists(item_id)
+        return bool(await episodic.get_turns([item_id]))
+
+    env.container.get("runtime.embedding_pipeline").still_stored = still_stored
+    return store
 
 
 def _create_memory_lifecycle(env: RuntimeEnvironment):
     from velune.memory.lifecycle import MemoryLifecycleManager
 
-    working_tier = env.container.get("runtime.working_memory")
-    episodic_memory = env.container.get("runtime.episodic_session_memory")
-    semantic_memory = env.container.get("runtime.semantic_memory_lance")
-    embedding_pipeline = env.container.get("runtime.embedding_pipeline")
-    three_brain = env.container.get("runtime.three_brain_coordinator")
-    provider_registry = (
-        env.container.get("runtime.provider_registry")
-        if env.container.has("runtime.provider_registry")
-        else None
-    )
-
     return MemoryLifecycleManager(
-        working_tier=working_tier,
-        episodic_memory=episodic_memory,
-        semantic_memory=semantic_memory,
-        embedding_pipeline=embedding_pipeline,
-        three_brain=three_brain,
-        provider_registry=provider_registry,
+        episodic_memory=env.container.get("runtime.episodic_session_memory"),
+        semantic_memory=env.container.get("runtime.semantic_memory_lance"),
+        embedding_pipeline=env.container.get("runtime.embedding_pipeline"),
+        store=env.container.get("runtime.memory_store"),
+        kg_query=_optional(env, "runtime.knowledge_query"),
     )
 
 
@@ -104,11 +99,6 @@ MEMORY_MODULES = [
         factory=_create_sqlite_pool,
         container_key="runtime.sqlite_pool",
         lifecycle_key="sqlite_pool",  # pool.initialize() → pool.startup()
-    ),
-    SubsystemModule(
-        name="working_memory",
-        factory=_create_working_tier,
-        container_key="runtime.working_memory",
     ),
     SubsystemModule(
         # Qdrant connection for code/repository vector search (used by
@@ -148,15 +138,15 @@ MEMORY_MODULES = [
         dependencies=["runtime.sqlite_pool"],
     ),
     SubsystemModule(
-        name="three_brain_coordinator",
-        factory=_create_three_brain_coordinator,
-        container_key="runtime.three_brain_coordinator",
-        lifecycle_key="three_brain_coordinator",
+        name="memory_store",
+        factory=_create_memory_store,
+        container_key="runtime.memory_store",
+        lifecycle_key="memory_store",  # prepares the tables, opens the user database
         dependencies=[
-            "runtime.working_memory",
-            "runtime.semantic_memory_lance",
+            "runtime.sqlite_pool",
             "runtime.episodic_session_memory",
-            "runtime.knowledge_query",
+            "runtime.semantic_memory_lance",
+            "runtime.embedding_pipeline",
         ],
     ),
     SubsystemModule(
@@ -164,11 +154,11 @@ MEMORY_MODULES = [
         factory=_create_memory_lifecycle,
         container_key="runtime.memory_lifecycle",
         dependencies=[
-            "runtime.working_memory",
             "runtime.episodic_session_memory",
             "runtime.semantic_memory_lance",
             "runtime.embedding_pipeline",
-            "runtime.three_brain_coordinator",
+            "runtime.memory_store",
+            "runtime.knowledge_query",
         ],
     ),
 ]

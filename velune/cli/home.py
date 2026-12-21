@@ -35,17 +35,17 @@ def home_styles() -> dict[str, str]:
     return {
         "home.brand": f"bg:{bg} {design.ACCENT} bold",
         "home.tagline": f"bg:{bg} {design.SECONDARY}",
-        "home.version": f"bg:{bg} {design.FAINT}",
+        "home.version": f"bg:{bg} {design.MUTED}",
         "home.model": f"bg:{bg} {design.WHITE}",
         "home.meta": f"bg:{bg} {design.MUTED}",
         "home.path": f"bg:{bg} {design.SECONDARY}",
         "home.dot": f"bg:{bg} {design.ACCENT}",
-        "home.dot.off": f"bg:{bg} {design.FAINT}",
+        "home.dot.off": f"bg:{bg} {design.MUTED}",
         "home.value": f"bg:{bg} {design.SECONDARY}",
-        "home.label": f"bg:{bg} {design.FAINT}",
+        "home.label": f"bg:{bg} {design.MUTED}",
         "home.ok": f"bg:{bg} {design.OK}",
         "home.warn": f"bg:{bg} {design.WARN}",
-        "home.hint": f"bg:{bg} {design.FAINT} italic",
+        "home.hint": f"bg:{bg} {design.MUTED} italic",
         "home.hint.key": f"bg:{bg} {design.ACCENT_SOFT}",
     }
 

@@ -6,6 +6,7 @@ import json
 import logging
 import time
 from collections.abc import AsyncIterator
+from typing import Any
 
 import httpx
 
@@ -66,6 +67,18 @@ _NO_TOOLS_NOTE = (
     "whatever was said above. If a request needs that, say so and ask the user to paste "
     "the content or to switch to a model with tool support. Never invent file contents."
 )
+
+
+def _stream_usage(data: dict[str, Any]) -> dict[str, Any]:
+    """Token counts from Ollama's final stream line, as ``StreamChunk.metadata``."""
+    if not data.get("done") or data.get("prompt_eval_count") is None:
+        return {}
+    return {
+        "usage": {
+            "prompt_tokens": data["prompt_eval_count"],
+            "completion_tokens": data.get("eval_count") or 0,
+        }
+    }
 
 
 class OllamaProvider(ModelProvider):
@@ -294,6 +307,8 @@ class OllamaProvider(ModelProvider):
             model_id=request.model_id,
             finish_reason="tool_calls" if tool_calls else data.get("done_reason", "stop"),
             tokens_used=data.get("eval_count", 0) + data.get("prompt_eval_count", 0),
+            prompt_tokens=data.get("prompt_eval_count", 0),
+            completion_tokens=data.get("eval_count", 0),
             latency_ms=latency,
             tool_calls=tool_calls,
         )
@@ -344,7 +359,11 @@ class OllamaProvider(ModelProvider):
                                 dropped = True
                                 break
                             content += cleaner.finish(parse_calls=not pending_tool_calls)
-                        yield StreamChunk(content=content, finish_reason=data.get("done_reason"))
+                        yield StreamChunk(
+                            content=content,
+                            finish_reason=data.get("done_reason"),
+                            metadata=_stream_usage(data),
+                        )
                     if not finished:  # cut off before the final "done" line: run nothing
                         rest = cleaner.finish(parse_calls=False)
                         if rest:

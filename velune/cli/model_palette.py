@@ -107,10 +107,14 @@ def connected_models(container: Any) -> list[ModelDescriptor]:
     except Exception:
         return []
     try:
+        from velune.providers.connections import disconnected
+
+        excluded = {pid for pid in {m.provider_id for m in all_models} if disconnected(pid)}
         connected = [
             m
             for m in all_models
-            if m.is_local or provider_registry.check_provider_available(m.provider_id)
+            if m.provider_id not in excluded
+            and (m.is_local or provider_registry.check_provider_available(m.provider_id))
         ]
     except Exception:
         return []
@@ -523,6 +527,6 @@ def model_palette_styles() -> dict[str, str]:
         "model-palette.selected": f"bg:{design.LIGHT_BG} fg:{design.CYAN} bold",
         "model-palette.text": f"bg:{design.SURFACE} fg:{design.WHITE}",
         "model-palette.code": f"bg:{design.SURFACE} fg:{design.CYAN_SOFT}",
-        "model-palette.muted": f"bg:{design.SURFACE} fg:{design.FAINT}",
+        "model-palette.muted": f"bg:{design.SURFACE} fg:{design.MUTED}",
         "model-palette.warning": f"bg:{design.SURFACE} fg:{design.WARN}",
     }

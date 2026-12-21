@@ -110,6 +110,7 @@ class RetrievedMemory:
     """A semantically matched memory returned to the REPL's context assembly."""
 
     __slots__ = (
+        "turn_id",
         "content",
         "source_type",
         "distance",
@@ -128,7 +129,9 @@ class RetrievedMemory:
         session_id: str,
         age_seconds: float,
         attribution: str,
+        turn_id: str = "",
     ) -> None:
+        self.turn_id = turn_id
         self.content = content
         self.source_type = source_type
         self.distance = distance
@@ -175,6 +178,10 @@ class SemanticMemory:
         self._store = store
         self._pipeline = pipeline
 
+    def _usable(self) -> bool:
+        """False without the store: embedding would only make Ollama work for nothing."""
+        return bool(self._pipeline and self._store and not getattr(self._store, "off_reason", ""))
+
     # ── Search ─────────────────────────────────────────────────────────────────
 
     async def search(
@@ -184,7 +191,7 @@ class SemanticMemory:
         limit: int = 5,
     ) -> list[RetrievedMemory]:
         """Embed *query* and return the *limit* most semantically similar memories."""
-        if not self._pipeline or not self._store:
+        if not self._usable():
             return []
         try:
             embedding = await self._pipeline.embed_text(query)
@@ -213,6 +220,7 @@ class SemanticMemory:
                     session_id=r.session_id,
                     age_seconds=age,
                     attribution=format_age(age),
+                    turn_id=r.turn_id,
                 )
             )
         return memories
@@ -221,7 +229,7 @@ class SemanticMemory:
 
     def index_turn(self, turn: Any, workspace_root: str = "") -> None:
         """Non-blocking: enqueue *turn* for background embedding and indexing."""
-        if not self._pipeline:
+        if not self._usable():
             return
         from velune.memory.embedding_pipeline import EmbedQueueItem
 
@@ -233,19 +241,19 @@ class SemanticMemory:
                 session_id=getattr(turn, "session_id", ""),
                 role=role,
                 content=getattr(turn, "content", ""),
-                source_type=f"turn_{role}",
+                source_type="memory" if role == "memory" else f"turn_{role}",
                 workspace_root=workspace_root,
                 created_at=getattr(turn, "created_at", time.time()),
             )
         )
 
-    # ── Maintenance ────────────────────────────────────────────────────────────
+    # ── Deleting ───────────────────────────────────────────────────────────────
 
-    async def prune_low_vitality(self, threshold: float = 0.2) -> int:
-        """Delete stored entries whose trust_score is below *threshold*."""
-        if not self._store:
-            return 0
-        count = await self._store.prune_by_trust(threshold)
-        if count:
-            logger.info("SemanticMemory pruned %d low-vitality entries", count)
-        return count
+    async def forget(self, turn_ids: list[str]) -> bool:
+        """Delete the vectors of these turns or memories. False when some may remain."""
+        if self._store is None:
+            return True
+        if self._pipeline is None:
+            return await self._store.delete_turns(turn_ids)
+        async with self._pipeline.write_lock:
+            return await self._store.delete_turns(turn_ids)

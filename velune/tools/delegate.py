@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
 from typing import Any
 
 from velune.tools.base.tool import BaseTool
@@ -81,7 +82,9 @@ class Delegate(BaseTool):
         *,
         max_turns: int = MAX_TURNS,
         timeout: float = TIMEOUT_S,
+        on_usage: Callable[[Any], None] | None = None,
     ) -> None:
+        self._on_usage = on_usage
         self._provider = provider
         self._model_id = model_id
         self._ctx = ctx
@@ -156,6 +159,9 @@ class Delegate(BaseTool):
             ) from exc
         except Exception as exc:
             raise RuntimeError(f"the subagent failed: {type(exc).__name__}: {exc}") from exc
+        finally:
+            if self._on_usage is not None:  # what a failed run spent counts too
+                self._on_usage(runner.usage)
 
         answer = (result.content or "").strip()
         calls = len(result.invocations)
@@ -167,7 +173,13 @@ class Delegate(BaseTool):
         return f"{answer}\n\n(subagent: {calls} tool calls, {result.turns} turns)"
 
 
-def with_delegate(registry: Any, provider: Any, model_id: str, ctx: Any):
+def with_delegate(
+    registry: Any,
+    provider: Any,
+    model_id: str,
+    ctx: Any,
+    on_usage: Callable[[Any], None] | None = None,
+):
     """A per-turn copy of *registry* with a ``delegate`` bound to this turn. Never raises."""
     if registry is None:
         return registry
@@ -176,7 +188,7 @@ def with_delegate(registry: Any, provider: Any, model_id: str, ctx: Any):
 
         turn = ToolRegistry()
         turn._tools = dict(registry._tools)
-        turn._tools["delegate"] = Delegate(provider, model_id, ctx, registry)
+        turn._tools["delegate"] = Delegate(provider, model_id, ctx, registry, on_usage=on_usage)
         return turn
     except Exception as exc:
         _log.debug("delegate not offered this turn: %s", exc)

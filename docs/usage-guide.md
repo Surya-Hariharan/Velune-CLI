@@ -11,6 +11,23 @@ something looks wrong. It assumes Velune is already installed (see the
 
 ---
 
+## Returning to Velune
+
+Velune restores your theme and selected model. In a trusted workspace it also
+resumes the last completed conversation for that workspace when the model
+and provider still match. Use `/new` for a fresh conversation. Interrupted
+sessions remain available through the existing recovery flow.
+
+Open `/model` to see changes to local Ollama stores. The picker checks files
+while open. Use `/disconnect ollama`, `/disconnect cloud openai`, or
+`/disconnect <provider-id>` to disable a provider without deleting keys or
+model files. Use `/connect <provider-id>` to enable it again. For a running
+service, use `/disconnect mcp <name>` or `/disconnect resource <id>`.
+
+Type `/stop` in the fullscreen composer or press Ctrl+C to interrupt the
+foreground task. In plain mode use Ctrl+C while output is streaming.
+Background jobs remain under `/jobs`. Use `/config` to inspect the essentials.
+
 ## Contents
 
 - [The shape of a session](#the-shape-of-a-session)
@@ -116,8 +133,7 @@ the list, marked unavailable with the reason. These commands handle those cases:
 | Command | Use it to |
 | --- | --- |
 | `/model status` | See whether the active model is available, its endpoint or storage path, and which key is in use |
-| `/connect ollama` → Re-check | Re-test now (after reconnecting a drive or starting `ollama serve`) |
-| `/connect ollama` → Point a model at a new location | Fix a model when a drive mounts under a different path |
+| `/model` | Refresh local files and select a model to recheck availability |
 | `/connect ollama <path>` | Add an Ollama store folder (in place), or import a `.gguf` file or safetensors folder into Ollama (this copies it, and you are asked first) |
 | `/model remove <id>` | Forget a model registration (model files are never touched) |
 
@@ -249,23 +265,34 @@ before you accept it, especially in Auto mode.
 
 ## 6. Making Velune remember your codebase
 
-Memory has three tiers per workspace (working, episodic and semantic), so context can
-accumulate across sessions without you re-explaining it. It only has something to draw on once
-you have used the tool for a while:
+Tell Velune what it should know, and it carries over to the next session:
 
-- **Working** memory holds the current conversation.
-- **Episodic** memory persists your conversation history per workspace.
-- **Semantic** memory lets "fix the auth thing from yesterday" resolve to the actual prior
-  conversation and files touched, once there is session history to search. It needs the
-  optional `rag` extra.
+```text
+/memory add Run the tests with make test
+/memory add --user --pin Answer in British English
+```
+
+The first is saved for this project and recalled when a prompt is about it. The second applies to
+every project (`--user`) and is sent with every message (`--pin`). `/memory` lists everything saved and
+lets you edit, pin or delete it.
+
+Velune also remembers by itself:
+
+- **Past sessions.** Your turns are recorded per project, with recognisable passwords and keys masked.
+  Relevant ones are recalled by their words. With the optional `rag` extra, and Ollama running
+  `nomic-embed-text`, they are recalled by meaning as well.
+- **What the model saves.** The chat model may note a short fact about the project. You see each
+  one, with the command that removes it. `/memory auto off` turns this off.
+
+Turns you had with a local model are not recalled while a cloud model is active. Saved memories are
+sent to whichever model you use.
 
 Indexing separately builds a graph of the repository's files, symbols and imports, which
 retrieval also draws on.
 
-`/memory` shows what is actually populated, and `/context` shows how many tokens the current
-conversation uses out of the model's context window. If a prompt seems to ignore history it
-should know about, check `/memory` before blaming the model: an empty or stale tier is a
-common cause.
+`/memory status` shows what is stored and why anything is off, and `/context` shows how many tokens
+the current conversation uses out of the model's context window. If an answer seems to ignore something
+it should know, try `/memory search <words>` first.
 
 Long conversations do not have to end with `/new`. `/compact` folds older messages into one
 summary and keeps the latest turns (add a focus, e.g. `/compact keep the migration details`), and
@@ -275,11 +302,10 @@ available it falls back to a local digest instead of failing.
 For multi-step work the model keeps a checklist with its `todo_write` tool; it appears under the
 tool card and `/todos` shows it again.
 
-`/memory clear` clears the current working memory after confirmation. Use
-`velune memory inspect --tier episodic` to see recent SQLite turns and their session IDs.
-`velune memory clear episodic --session <id>` clears that session's SQLite history and summary.
-Saved transcripts and semantic memory are separate stores. See the [data inventory](data-inventory.md)
-for the categories covered by `velune purge-data`.
+To delete history, use `/memory forget session` for one session or
+`/memory forget history --older-than 90` for everything older than 90 days. Saved transcripts are
+separate files. See the [data inventory](data-inventory.md) for the categories covered by
+`velune purge-data`.
 
 > **How sources are chosen.** Which sources feed a given answer, and how much of each, is
 > decided by intent-aware retrieval rather than a fixed mix. Keyword (BM25), vector and
@@ -287,7 +313,7 @@ for the categories covered by `velune purge-data`.
 > keywords; refactors and dependency questions lean on the graph), then reranked
 > heuristically.
 
-From the terminal, memory commands are `velune memory stats|inspect|clear`.
+In the terminal, `velune memory` has the same commands: `list`, `add`, `search`, `show`, `edit`, `forget` and `status`.
 Use `/compact` in chat to summarize the current conversation.
 
 ---
@@ -360,6 +386,13 @@ installation, providers, storage, configuration and the council's skills; the te
 checks memory health. `velune doctor --fix` remediates what it safely can, and `--perf` times
 startup. More specific checks:
 
+- `/stats` shows what this conversation has used: tokens, estimated cost, how full the context window was on the last
+  request, requests, model speed and tool calls. It starts over with `/new`. `≈` marks numbers Velune had to estimate
+  because the provider reported none. Council runs and `/compact` summaries are not included; `velune usage` has the
+  totals of all sessions.
+- `/rig` shows this computer's processor, graphics cards, memory, disks, operating system and runtime, and what size of
+  local model it suits. Parts that cannot be read say "not detected". It leaves out the computer's name and serial
+  numbers, but disk mount names are shown.
 - `velune provider status` checks every configured provider.
 - `velune logs` and `velune logs live` show recent or streaming execution events read back
   from the trace log. `velune logs --type permission` shows the approval decisions.

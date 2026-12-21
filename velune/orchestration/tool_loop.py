@@ -36,7 +36,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
-from velune.core.types.inference import InferenceRequest, InferenceResponse, ToolCall
+from velune.core.types.inference import (
+    InferenceRequest,
+    InferenceResponse,
+    ToolCall,
+    UsageTally,
+)
 from velune.orchestration.result_fit import fit_result
 from velune.tools.base.tool import (
     BaseTool,
@@ -133,6 +138,9 @@ class ToolLoopResult:
     # Full message list (OpenAI normal form) including tool traffic, so the
     # caller can persist the real conversation state.
     messages: list[dict[str, Any]] = field(default_factory=list)
+    # Tokens and model time over every request of the run. Unlike ``tokens_used`` it is
+    # filled in even when the provider reports nothing (then as an estimate).
+    usage: UsageTally = field(default_factory=UsageTally)
 
 
 _MAX_RESULT_CHARS = 400
@@ -252,6 +260,8 @@ class ToolLoopRunner:
         # wrapped in MCPRegistryTool so they take the same gated path.
         self._route: dict[str, tuple[str, Any]] = {}
         self._executed_invocations: list[ToolInvocation] = []
+        #: Model usage of the most recent ``run``, including a partial one.
+        self.usage = UsageTally()
         # Optional source whose tools can change between turns (see DynamicToolSource).
         self._dynamic = dynamic_tools if only is None else None
         self._dynamic_version: int | None = None
@@ -368,6 +378,7 @@ class ToolLoopRunner:
         # the calls that already executed. Their side effects are on disk; a
         # transcript that omits them would be a lie about what happened.
         self._executed_invocations = invocations
+        self.usage = UsageTally()
         tokens_used = 0
         # Identical calls that already failed (→ the path they targeted), and how often
         # they were re-requested.
@@ -390,7 +401,9 @@ class ToolLoopRunner:
             )
             req = self._cache_manager.prepare(req)
             self._emit("turn", {"turn": turn, "max_turns": self._max_turns})
+            started = time.perf_counter()
             response: InferenceResponse = await self._infer_turn(req)
+            self.usage.add(req, response, time.perf_counter() - started)
             self._cache_manager.record(response.metadata)
             tokens_used += response.tokens_used
             self._emit(
@@ -408,6 +421,7 @@ class ToolLoopRunner:
                     tokens_used=tokens_used,
                     stop_reason="completed" if tools else "no_tools",
                     messages=messages,
+                    usage=self.usage,
                 )
 
             messages.append(_assistant_tool_message(response))
@@ -473,6 +487,7 @@ class ToolLoopRunner:
                     tokens_used=tokens_used,
                     stop_reason="repeated_failure",
                     messages=messages,
+                    usage=self.usage,
                 )
 
         # Bound hit: one last chance to summarize is intentionally NOT taken —
@@ -485,6 +500,7 @@ class ToolLoopRunner:
             tokens_used=tokens_used,
             stop_reason="max_turns",
             messages=messages,
+            usage=self.usage,
         )
 
     # ── Execution ────────────────────────────────────────────────────────
@@ -521,6 +537,7 @@ class ToolLoopRunner:
         parts: list[str] = []
         tool_calls: list[ToolCall] = []
         finish_reason: str | None = None
+        usage: dict[str, int] = {}
         async for chunk in self._provider.stream(req):
             if chunk.content:
                 parts.append(chunk.content)
@@ -531,16 +548,17 @@ class ToolLoopRunner:
                     tool_calls.append(item if isinstance(item, ToolCall) else ToolCall(**item))
             if chunk.finish_reason:
                 finish_reason = chunk.finish_reason
+            usage = (chunk.metadata or {}).get("usage") or usage
 
         content = "".join(parts)
         return InferenceResponse(
             content=content,
             model_id=req.model_id,
             finish_reason="tool_calls" if tool_calls else (finish_reason or "stop"),
-            # Streaming chunks carry no usage data; estimate like the legacy
-            # render path (~4 chars/token) so cost display stays populated.
-            tokens_used=len(content) // 4,
+            # 0 when the provider reported nothing; UsageTally then estimates.
+            tokens_used=usage.get("prompt_tokens", 0) + usage.get("completion_tokens", 0),
             latency_ms=(time.perf_counter() - start) * 1000.0,
+            **usage,
             tool_calls=tool_calls or None,
         )
 

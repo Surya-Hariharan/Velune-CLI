@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from velune._compat import uncancel_task
+from velune.core.types.inference import InferenceResponse, UsageTally
 
 _log = logging.getLogger("velune.cli.stream_renderer")
 
@@ -33,6 +34,7 @@ class RenderResult:
     full_content: list[str] = field(default_factory=list)
     tokens_used: int = 0
     interrupted: bool = False
+    usage: UsageTally = field(default_factory=UsageTally)
 
     @property
     def text(self) -> str:
@@ -107,6 +109,8 @@ class StreamRenderer:
         # (model/provider without function calling, or native_tools disabled).
         cache_manager = make_cache_manager(getattr(provider, "provider_id", ""))
         request = cache_manager.prepare(request)
+        started = time.perf_counter()
+        reported: dict[str, int] = {}  # token counts a stream carried
 
         try:
             async with self._interrupts.foreground():
@@ -124,6 +128,7 @@ class StreamRenderer:
 
                     if supports_stream:
                         async for chunk in provider.stream(request):
+                            reported = (chunk.metadata or {}).get("usage") or reported
                             if chunk.content:
                                 if first_token_at is None:
                                     first_token_at = time.perf_counter()
@@ -133,7 +138,7 @@ class StreamRenderer:
                     else:
                         response = await provider.infer(request)
                         result.full_content.append(response.content)
-                        result.tokens_used = response.tokens_used
+                        result.usage.add(request, response, time.perf_counter() - started)
                         cache_manager.record(response.metadata)
                         if first_token_at is None:
                             first_token_at = time.perf_counter()
@@ -156,6 +161,7 @@ class StreamRenderer:
                         stream: MarkdownLiveStream | None = None
                         try:
                             async for chunk in provider.stream(request):
+                                reported = (chunk.metadata or {}).get("usage") or reported
                                 if not chunk.content:
                                     continue
                                 if stream is None:
@@ -183,7 +189,7 @@ class StreamRenderer:
                     self._status_state.last_latency_ms = (time.perf_counter() - t0) * 1000.0
                     self._status_state.last_tokens_per_sec = None
                     result.full_content.append(response.content)
-                    result.tokens_used = response.tokens_used
+                    result.usage.add(request, response, time.perf_counter() - started)
                     cache_manager.record(response.metadata)
                     self._console.print(CustomMarkdown(response.content))
 
@@ -210,4 +216,19 @@ class StreamRenderer:
                 except Exception:  # never let cleanup mask the real result
                     pass
 
+        # A stream that wrote nothing before it was interrupted spent nothing we can measure.
+        if not result.usage.calls and (result.text or reported or not result.interrupted):
+            result.usage.add(
+                request,
+                InferenceResponse(
+                    content=result.text,
+                    model_id=str(getattr(request, "model_id", "")),
+                    finish_reason="",
+                    latency_ms=0,
+                    tokens_used=0,
+                    **reported,
+                ),
+                time.perf_counter() - started,
+            )
+        result.tokens_used = result.usage.total_tokens
         return result

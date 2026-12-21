@@ -417,7 +417,7 @@ def _render_graph(console: Console, report: DependencyGraphReport) -> None:
     if report.edge_type_breakdown:
         bd = "  ".join(f"{et}:{n}" for et, n in report.edge_type_breakdown)
         header.append("\nAll edges  ", style=design.MUTED)
-        header.append(bd, style=design.FAINT)
+        header.append(bd, style=design.MUTED)
     console.print(
         Panel(
             header,
@@ -596,7 +596,7 @@ def workspace_tree(
                 elif suffix in {".toml", ".yaml", ".yml", ".json", ".ini", ".cfg"}:
                     style = design.HIGHLIGHT
                 else:
-                    style = design.FAINT
+                    style = design.MUTED
                 branch.add(f"[{style}]{item.name}[/]")
 
     tree = Tree(
@@ -610,7 +610,7 @@ def workspace_tree(
     console.print(
         f"[{design.MUTED}]{dir_count} director{'ies' if dir_count != 1 else 'y'}  ·  "
         f"{file_count} file{'s' if file_count != 1 else ''}[/]  "
-        f"[{design.FAINT}](depth {depth}{'  ·  all files shown' if all_files else ''})[/]"
+        f"[{design.MUTED}](depth {depth}{'  ·  all files shown' if all_files else ''})[/]"
     )
 
 
@@ -853,7 +853,7 @@ def workspace_resume(
         extra.append(f"[{design.MUTED}]Continue your last session:[/]\n")
         extra.append(
             f"  velune --workspace {info.path} chat --session {latest_session.id}"
-            f"   [{design.FAINT}]# {latest_session.title}[/]\n\n"
+            f"   [{design.MUTED}]# {latest_session.title}[/]\n\n"
         )
     _render_workspace_entry(info, title=f"Resumed — {info.name}", extra=extra)
 

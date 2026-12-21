@@ -668,6 +668,6 @@ def palette_styles() -> dict[str, str]:
         "palette.selected": f"bg:{design.LIGHT_BG} fg:{design.ACCENT_SOFT} bold",
         "palette.text": f"bg:{design.SURFACE} fg:{design.WHITE}",
         "palette.code": f"bg:{design.SURFACE} fg:{design.ACCENT_SOFT}",
-        "palette.muted": f"bg:{design.SURFACE} fg:{design.FAINT}",
+        "palette.muted": f"bg:{design.SURFACE} fg:{design.MUTED}",
         "palette.warning": f"bg:{design.SURFACE} fg:{design.WARN}",
     }

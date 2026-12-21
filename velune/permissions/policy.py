@@ -165,6 +165,11 @@ def _decide_one(action: Action, state: PolicyState) -> tuple[Verdict, str]:
             return Verdict.ALLOW, "plan file (auto)"
         return Verdict.ASK, "writes a plan file outside plan mode"
 
+    if action.action_type is ActionType.WRITE_MEMORY:
+        # Allowed in every mode, PLAN included: it changes Velune's own store, never the
+        # project, and every save is announced with the command that undoes it.
+        return Verdict.ALLOW, "saves to Velune's own memory"
+
     sensitive = action.secret or action.outside_workspace or action.risk is Risk.HIGH
 
     if action.action_type is ActionType.READ:

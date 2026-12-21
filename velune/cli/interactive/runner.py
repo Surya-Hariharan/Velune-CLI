@@ -54,7 +54,7 @@ def _plain_mark(ok: bool) -> str:
 
 def _footer_window(widget: Widget | TextInputWidget) -> Window:
     def _render():
-        return [(f"fg:{design.FAINT}", f"\n  {widget.footer_hint()}")]
+        return [(f"fg:{design.MUTED}", f"\n  {widget.footer_hint()}")]
 
     return Window(FormattedTextControl(_render), dont_extend_height=True)
 

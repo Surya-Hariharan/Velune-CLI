@@ -18,6 +18,7 @@ from velune.providers.adapters._messages import openai_messages
 from velune.providers.adapters._toolcalls import (
     OpenAIStreamToolAccumulator,
     attach_openai_tools,
+    openai_usage,
     parse_openai_tool_calls,
 )
 from velune.providers.base import ModelProvider
@@ -171,11 +172,17 @@ class DeepSeekProvider(ModelProvider):
                             break
                         try:
                             data = json.loads(data_str)
+                            usage = openai_usage(data)
+                            if not data.get("choices"):  # the final, usage-only frame
+                                if usage:
+                                    yield StreamChunk(content="", metadata=usage)
+                                continue
                             delta = data["choices"][0]["delta"]
                             accumulator.add(delta.get("tool_calls"))
                             yield StreamChunk(
                                 content=delta.get("content") or "",
                                 finish_reason=data["choices"][0].get("finish_reason"),
+                                metadata=usage,
                             )
                         except (json.JSONDecodeError, KeyError):
                             continue

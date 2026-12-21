@@ -122,6 +122,7 @@ class VeluneMCPServer:
         *,
         allow_mutations: bool = False,
         council: Callable[[str], Awaitable[Any]] | None = None,
+        container: Any = None,
     ):
         self.tool_registry = tool_registry
         self.workspace_path = Path(workspace_path) if workspace_path else Path.cwd()
@@ -143,6 +144,7 @@ class VeluneMCPServer:
         # Lazy-load Velune components
         # ``task -> SwarmOutcome``: the council (agent swarm), read-only over MCP.
         self._council = council
+        self._container = container
         self._memory_manager = None
         self._repository_cognition = None
 
@@ -170,14 +172,20 @@ class VeluneMCPServer:
             "run_id": outcome.run_id,
         }
 
+    def _services(self):
+        """The runtime's own container; the process-wide one is empty outside of tests."""
+        if self._container is not None:
+            return self._container
+        from velune.kernel.registry import get_container
+
+        return get_container()
+
     @property
     def memory_manager(self):
         """Lazy-load memory lifecycle manager from DI container."""
         if self._memory_manager is None:
             try:
-                from velune.kernel.registry import get_container
-
-                container = get_container()
+                container = self._services()
                 if container.has("runtime.memory_lifecycle"):
                     self._memory_manager = container.get("runtime.memory_lifecycle")
             except Exception as e:
@@ -452,7 +460,11 @@ class VeluneMCPServer:
         workspace_path: str | None = None,
         limit: int = 5,
     ) -> dict[str, Any]:
-        """Search memory for relevant interactions."""
+        """Search saved memories and past turns.
+
+        Turns recorded with a local model are left out: the client is another program,
+        and most send what they receive to a cloud model.
+        """
         try:
             self._validator.validate(workspace_path or str(self.workspace_path))
         except ValueError as e:

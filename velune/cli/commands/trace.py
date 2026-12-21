@@ -96,7 +96,7 @@ def _render_table(console: Console, records: list[dict], *, title: str) -> None:
         padding=(0, 1),
         expand=True,
     )
-    table.add_column("Time", style=design.FAINT, no_wrap=True)
+    table.add_column("Time", style=design.MUTED, no_wrap=True)
     table.add_column("Source", no_wrap=True)
     table.add_column("Event", style="default", no_wrap=True)
     table.add_column("Detail", style=design.MUTED, overflow="ellipsis")
@@ -111,7 +111,7 @@ def _row(rec: dict) -> tuple[Text, Text, Text, str]:
     src_text = Text(source, style=_source_style(source))
     evt_text = Text(str(rec.get("event_type", "?")), style=design.INFO)
     return (
-        Text(_fmt_clock(float(rec.get("timestamp", 0.0))), style=design.FAINT),
+        Text(_fmt_clock(float(rec.get("timestamp", 0.0))), style=design.MUTED),
         src_text,
         evt_text,
         _summarize_data(rec.get("data")),
@@ -148,12 +148,12 @@ def _show_recent(ctx: typer.Context, *, limit: int, type_filter: str, run: str) 
     if not records:
         console.print(
             f"[{design.MUTED}]No trace events recorded yet.[/] "
-            f"[{design.FAINT}]Run a task (e.g. `velune ask ...`) and they will appear here.[/]"
+            f"[{design.MUTED}]Run a task (e.g. `velune ask ...`) and they will appear here.[/]"
         )
         return
 
     _render_table(console, records, title=f"Recent execution trace ({len(records)} events)")
-    console.print(f"[{design.FAINT}]{log.count()} total events stored · {log.path}[/]")
+    console.print(f"[{design.MUTED}]{log.count()} total events stored · {log.path}[/]")
 
 
 @trace_cmd.command("live")
@@ -175,7 +175,7 @@ def trace_live(
     if not json_mode:
         console.print(
             f"[{design.MUTED}]Following execution trace[/] "
-            f"[{design.FAINT}]({log.path}) — Ctrl+C to stop[/]"
+            f"[{design.MUTED}]({log.path}) — Ctrl+C to stop[/]"
         )
     try:
         while True:
@@ -201,4 +201,4 @@ def trace_live(
             time.sleep(0.5)
     except KeyboardInterrupt:
         if not json_mode:
-            console.print(f"[{design.FAINT}]Stopped.[/]")
+            console.print(f"[{design.MUTED}]Stopped.[/]")

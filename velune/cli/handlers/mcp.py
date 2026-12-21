@@ -34,6 +34,7 @@ async def cmd_mcp(repl: VeluneREPL, args: str) -> None:
         repl.console.print(f"[dim]Connecting to MCP server '{rest}'...[/dim]")
         ok = await repl._mcp_registry.connect(rest)
         if ok:
+            repl._mcp_registry.set_auto_connect(rest, True)
             tools = repl._mcp_registry.tools_for_server(rest)
             repl.console.print(
                 f"[green]Connected to [bold]{rest}[/bold] ({len(tools)} tool(s)).[/green]"
@@ -47,6 +48,9 @@ async def cmd_mcp(repl: VeluneREPL, args: str) -> None:
     elif sub == "disconnect":
         if not rest:
             repl.console.print("[yellow]Usage: /mcp disconnect <server-name>[/yellow]")
+            return
+        if not repl._mcp_registry.set_auto_connect(rest, False):
+            repl.console.print("Unknown MCP server.")
             return
         await repl._mcp_registry.disconnect(rest)
         repl.console.print(f"[dim]Disconnected from [bold]{rest}[/bold].[/dim]")

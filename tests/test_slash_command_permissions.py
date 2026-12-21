@@ -9,6 +9,7 @@ during the audit.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 from velune.cli.handlers.confirm import confirm_destructive
@@ -114,28 +115,31 @@ async def test_confirm_destructive_refuses_without_a_tty(monkeypatch):
     assert await confirm_destructive(repl, "Delete everything?", default=True) is False
 
 
-async def test_memory_clear_does_nothing_without_confirmation(monkeypatch):
+async def _forget(monkeypatch, answer: bool) -> MagicMock:
+    store = MagicMock()
+    store.wait_until_ready = AsyncMock(return_value=True)
+    store.get = AsyncMock(return_value=SimpleNamespace(id="p-abc123", text="use pnpm"))
+    store.forget = AsyncMock(return_value=SimpleNamespace(count=1, vectors_removed=True))
     repl = MagicMock()
-    working = MagicMock()
-    repl.container.get.side_effect = {"runtime.working_memory": working}.get
+    repl.container.wait_ready = AsyncMock(return_value=True)
+    repl.container.get.side_effect = {"runtime.memory_store": store}.get
     monkeypatch.setattr(
-        "velune.cli.handlers.confirm.confirm_destructive", AsyncMock(return_value=False)
+        "velune.cli.handlers.confirm.confirm_destructive", AsyncMock(return_value=answer)
     )
-
-    await cmd_memory(repl, "clear")
-
-    working.clear.assert_not_called()
-    repl.console.print.assert_any_call("[dim]Cancelled.[/dim]")
+    await cmd_memory(repl, "forget p-abc")
+    return store
 
 
-async def test_memory_clear_wipes_working_memory_once_confirmed(monkeypatch):
+async def test_memory_forget_does_nothing_without_confirmation(monkeypatch):
+    (await _forget(monkeypatch, False)).forget.assert_not_called()
+
+
+async def test_memory_forget_deletes_once_confirmed(monkeypatch):
+    (await _forget(monkeypatch, True)).forget.assert_awaited_once_with("p-abc123")
+
+
+async def test_memory_clear_deletes_nothing_and_says_what_to_use():
     repl = MagicMock()
-    working = MagicMock()
-    repl.container.get.side_effect = {"runtime.working_memory": working}.get
-    monkeypatch.setattr(
-        "velune.cli.handlers.confirm.confirm_destructive", AsyncMock(return_value=True)
-    )
-
     await cmd_memory(repl, "clear")
-
-    working.clear.assert_called_once()
+    repl.container.get.assert_not_called()
+    assert "/memory forget session" in repl.console.print.call_args[0][0].plain

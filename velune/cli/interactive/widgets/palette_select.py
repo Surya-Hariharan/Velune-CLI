@@ -98,7 +98,9 @@ class PaletteSelectWidget(SelectWidget):
             marker = ">" if selected else " "
             style = panel.SELECTED if selected else panel.ROW
 
-            label = f"{_clip(opt.label, _LABEL_WIDTH):<{_LABEL_WIDTH + 1}}"
+            # Without a description beside it, a label may use that column as well.
+            width = _LABEL_WIDTH if opt.meta else _LABEL_WIDTH + _META_WIDTH
+            label = f"{_clip(opt.label, width):<{width + 1}}"
             if self.multiple:
                 box = "[x]" if opt.id in self._checked else "[ ]"
                 lines.append((style, f" {marker} {box} {label}"))
@@ -127,13 +129,14 @@ class PaletteSelectWidget(SelectWidget):
         if opt is None:
             return [(panel.MUTED, "  Nothing matches that search.")]
 
-        lines: StyleAndTextTuples = [
-            (panel.TITLE, f"  {opt.label}\n"),
-            (panel.MUTED, f"  {opt.group or self.title}\n\n"),
-        ]
+        # A longer text says what the label says, so the label is not repeated above it.
+        lines: StyleAndTextTuples = [] if opt.detail else [(panel.TITLE, f"  {opt.label}\n")]
+        lines.append((panel.MUTED, f"  {opt.group or self.title}\n\n"))
         if opt.meta:
             lines.append((panel.LABEL, "  DESCRIPTION\n"))
             lines.append((panel.TEXT, f"  {opt.meta}\n\n"))
+        if opt.detail:
+            lines.append((panel.TEXT, f"{opt.detail}\n\n"))
         if opt.badge:
             lines.append((panel.LABEL, "  STATUS\n"))
             lines.append((panel.CODE, f"  {opt.badge}\n\n"))

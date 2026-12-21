@@ -30,7 +30,7 @@ async def connect_engine(repl: VeluneREPL) -> None:
 
         repl.console.print(
             f"[{design.WARN}]{escape(issue)}.[/{design.WARN}] "
-            f"[{design.FAINT}]{engine_manager.HOW_TO_GET}[/{design.FAINT}]"
+            f"[{design.MUTED}]{engine_manager.HOW_TO_GET}[/{design.MUTED}]"
         )
         return
     try:

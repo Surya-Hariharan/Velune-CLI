@@ -1,129 +1,180 @@
-"""Rich terminal rendering of hierarchical memory tiers, priority decays, and graph entities."""
+"""How memories and memory status look, in the REPL and in ``velune memory`` alike."""
 
 from __future__ import annotations
 
+import textwrap
+from collections.abc import Iterable
 from typing import Any
 
-from rich.box import ROUNDED
 from rich.console import Console
-from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
+from velune.cli import design, ui
+from velune.memory.store import MODEL_LIMIT, PINNED_TOKENS, Memory
+from velune.memory.tiers.semantic import format_age
+
+PIN = "★"
+PINNED, PROJECT, AUTO, USER = "Pinned", "Project", "Saved by Velune", "User (every project)"
+
+
+def group_of(memory: Memory) -> str:
+    """The heading a memory is listed under."""
+    if memory.pinned:
+        return PINNED
+    if memory.origin == "model":
+        return AUTO
+    return USER if memory.scope == "user" else PROJECT
+
+
+def grouped(memories: Iterable[Memory]) -> list[tuple[str, list[Memory]]]:
+    """Memories under their headings, in display order, without empty headings."""
+    groups: dict[str, list[Memory]] = {PINNED: [], PROJECT: [], AUTO: [], USER: []}
+    for memory in memories:
+        groups[group_of(memory)].append(memory)
+    return [(name, items) for name, items in groups.items() if items]
+
+
+def one_line(text: str, width: int = 100) -> str:
+    """*text* on one line, cut to *width*."""
+    text = " ".join(text.split())
+    return text if len(text) <= width else textwrap.wrap(text, width - 1)[0] + "…"
+
+
+def detail_lines(memory: Memory, now: float) -> list[tuple[str, str]]:
+    """``(label, value)`` pairs describing one memory."""
+    who = "by you" if memory.origin == "user" else "by Velune"
+    lines = [
+        ("Kind", memory.kind),
+        ("Scope", "every project" if memory.scope == "user" else "this project"),
+        ("Saved", f"{format_age(now - memory.created_at)}, {who}"),
+    ]
+    if memory.pinned:
+        lines.append(("Sent", "every turn (pinned)"))
+    elif memory.last_used_at:
+        times = "once" if memory.use_count == 1 else f"{memory.use_count} times"
+        lines.append(("Recalled", f"{times}, last {format_age(now - memory.last_used_at)}"))
+    else:
+        lines.append(("Recalled", "not yet"))
+    if memory.unused:
+        lines.append(("Review", "unused for over 90 days"))
+    return lines
+
 
 class MemoryDisplayView:
-    """Beautiful Rich-based UI components to visualize Velune's tiered memory system."""
+    """Renders to one console. All text comes from the user or a model, so none is markup."""
 
     def __init__(self, console: Console) -> None:
         self.console = console
 
-    def render_memory_architecture(self, stats: dict[str, Any]) -> None:
-        """Render a visual map of the memory tiers and active index statistics.
+    def _table(self) -> Table:
+        return Table(box=None, show_header=False, pad_edge=False, padding=design.PADDING_DEFAULT)
 
-        Built with ``Text.from_markup`` rather than ``Text.assemble``: assemble
-        treats each argument as a literal ``(text, style)`` pair and does **not**
-        parse markup, so the console-markup tags below used to be printed
-        verbatim (``[bold magenta]VELUNE CORE...``) instead of being styled.
+    def render_memories(self, memories: list[Memory]) -> None:
+        """Every memory under its heading."""
+        if not memories:
+            self.console.print(
+                Text(
+                    "Nothing saved yet. Try: /memory add Run the tests with make test",
+                    style=design.MUTED,
+                )
+            )
+            return
+        for name, items in grouped(memories):
+            self.console.print(ui.header(name))
+            table = self._table()
+            table.add_column(style=design.MUTED, no_wrap=True)
+            table.add_column(overflow="fold", style=design.WHITE)
+            table.add_column(style=design.MUTED, no_wrap=True)
+            for memory in items:
+                mark = f"{PIN} " if memory.pinned else ""
+                table.add_row(
+                    memory.id,
+                    Text(mark + one_line(memory.text)),
+                    f"{memory.kind} · unused" if memory.unused else memory.kind,
+                )
+            self.console.print(table)
 
-        This is the static architecture map (what tiers exist by design); the
-        live per-tier numbers come from :meth:`render_memory_health`, which
-        only lists the tiers it can actually measure.
-        """
-        body = (
-            "[bold magenta]VELUNE CORE HIERARCHICAL MEMORY MAP[/bold magenta]\n"
-            f"[dim]Active Workspace:[/dim] [italic cyan]{stats.get('workspace', 'current')}"
-            "[/italic cyan]\n\n"
-            "[bold yellow]Tier 1: Working Memory[/bold yellow]  ──► In-memory state, "
-            f"fast lookups\n"
-            "[bold green]Tier 2: Episodic SQLite[/bold green] ──► Task runs, step "
-            f"histories\n"
-            "[bold blue]Tier 3: Semantic LanceDB[/bold blue]  ──► Vector "
-            f"conversation recall\n"
-            "[bold cyan]Tier 4: Knowledge Graph[/bold cyan] ──► Repository entities and "
-            "relationships (SQLite)\n"
-            "[bold red]Tier 5: Archive Storage[/bold red]  ──► Long-term zstd-compressed "
-            "cold files"
+    def render_memory(self, memory: Memory, now: float) -> None:
+        """One memory in full."""
+        self.console.print(ui.header(memory.id))
+        self.console.print(Text(memory.text, style=design.WHITE))
+        table = self._table()
+        table.add_column(style=design.MUTED, no_wrap=True)
+        table.add_column(style=design.WHITE)
+        for label, value in detail_lines(memory, now):
+            table.add_row(label, value)
+        self.console.print(table)
+
+    def render_turns(self, turns: list[tuple[str, str, str, str]]) -> None:
+        """Past turns as ``(when or id, session, role, text)``."""
+        self.console.print(ui.header("Past sessions"))
+        table = self._table()
+        table.add_column(style=design.MUTED, no_wrap=True)
+        table.add_column(style=design.MUTED, no_wrap=True)
+        table.add_column(overflow="fold", style=design.WHITE)
+        for when, session, role, text in turns:
+            table.add_row(Text(when), Text(session), Text(f"{role}: {one_line(text, 160)}"))
+        self.console.print(table)
+
+    def render_status(self, health: Any, *, auto_save: bool, left_out: list[Memory]) -> None:
+        """Each store's state and, when it is off, the reason."""
+        table = self._table()
+        table.add_column(style=design.WHITE, no_wrap=True)
+        table.add_column(no_wrap=True)
+        table.add_column(style=design.MUTED, overflow="fold")
+
+        def row(name: str, count: int, detail: str, off: str = "") -> None:
+            if off:
+                state = Text(f"{design.ICON_WARNING} off", style=design.WARN)
+            elif count:
+                state = Text(f"{design.ICON_SUCCESS} ready", style=design.OK)
+            else:
+                state = Text(f"{design.ICON_INFO} empty", style=design.MUTED)
+            table.add_row(name, state, Text(off or detail))
+
+        row("Project memories", health.project_memories, f"{health.project_memories} saved")
+        row(
+            "User memories",
+            health.user_memories,
+            f"{health.user_memories} saved",
+            health.user_off_reason,
         )
+        history = f"{health.episodic_turns} turns in {health.episodic_sessions} sessions"
+        if health.turns_pending:
+            history += f"; {health.turns_pending} older ones still being checked for secrets"
+        row("Past sessions", health.episodic_turns, history)
+        meaning = f"{health.semantic_indexed_count} indexed, {health.lancedb_size_mb:.1f} MB"
+        if health.embedding_queue_depth:
+            meaning += f"; {health.embedding_queue_depth} waiting"
+        reason = health.semantic_off_reason
+        row(
+            "Search by meaning",
+            health.semantic_indexed_count,
+            meaning,
+            f"{reason}. Word search still works." if reason else "",
+        )
+        table.add_row(
+            "Automatic saving",
+            Text("on", style=design.OK) if auto_save else Text("off", style=design.MUTED),
+            Text(
+                f"{health.auto_saved} of {MODEL_LIMIT} used here; change with /memory auto on|off"
+            ),
+        )
+        self.console.print(ui.header("Memory"))
+        self.console.print(table)
+        if left_out:
+            ids = ", ".join(m.id for m in left_out)
+            self.console.print(
+                Text(
+                    f"Pinned but not sent, over the {PINNED_TOKENS}-token limit: {ids}",
+                    style=design.WARN,
+                )
+            )
         self.console.print(
-            Panel(
-                Text.from_markup(body),
-                title="[bold white]Memory Architecture Map[/bold white]",
-                border_style="magenta",
-                box=ROUNDED,
-                title_align="left",
+            Text(
+                "Stored only on this computer. Saved memories go to whichever model you use; "
+                "turns from a local model are never recalled for a cloud model.",
+                style=design.MUTED,
             )
         )
-
-    def render_memory_health(self, health: Any) -> None:
-        """Render live ``MemoryHealth`` metrics — the one table every memory-
-        health surface (``velune memory stats``, the REPL's ``/memory``, and
-        ``velune doctor``'s one-line summary) now derives its numbers from,
-        instead of each hand-rolling its own (previously disagreeing) view.
-
-        Tier 3 is LanceDB, not Qdrant — the semantic tier migrated away from
-        Qdrant a while back, and the older label here (and in the REPL's
-        ``/memory``) was never updated, quietly describing a store this
-        system no longer uses.
-        """
-        table = Table(
-            title="[bold green]Memory Health[/bold green]",
-            box=ROUNDED,
-            border_style="green",
-            expand=True,
-        )
-        table.add_column("Tier", style="cyan")
-        table.add_column("Status", style="dim")
-        table.add_column("Count / Size", style="white", justify="right")
-        table.add_column("Notes", style="dim")
-
-        table.add_row(
-            "Tier 1 · Working",
-            "[green]active[/green]",
-            str(health.working_memory_turns),
-            "in-process turn buffer",
-        )
-        table.add_row(
-            "Tier 2 · Episodic",
-            "[green]active[/green]" if health.episodic_sessions else "[dim]empty[/dim]",
-            str(health.episodic_sessions),
-            "SQLite persisted",
-        )
-        table.add_row(
-            "Tier 3 · Semantic",
-            "[green]active[/green]" if health.semantic_indexed_count else "[dim]empty[/dim]",
-            str(health.semantic_indexed_count),
-            f"LanceDB · {health.lancedb_size_mb:.1f} MB",
-        )
-        table.add_row(
-            "Embedding queue",
-            "[yellow]backlogged[/yellow]"
-            if health.embedding_queue_depth
-            else "[green]clear[/green]",
-            str(health.embedding_queue_depth),
-            "pending semantic-index writes",
-        )
-        self.console.print(table)
-        self.console.print()
-
-    def render_memory_records_table(self, records: list[dict[str, Any]], memory_type: str) -> None:
-        """Render a structured table showing registered records across specific memory tiers."""
-        table = Table(
-            title=f"[bold green]Registered Memory Records ({memory_type.capitalize()})[/bold green]",
-            box=ROUNDED,
-            border_style="green",
-            expand=True,
-        )
-        table.add_column("Session", style="bold cyan")
-        table.add_column("Memory Tier", style="magenta")
-        table.add_column("Content Preview", style="white")
-        table.add_column("Role", style="blue")
-
-        for rec in records:
-            table.add_row(
-                Text(rec.get("session_id", "")),
-                rec.get("tier", memory_type),
-                Text(rec.get("content_preview", "")),
-                Text(rec.get("status", "")),
-            )
-        self.console.print(table)
-        self.console.print()

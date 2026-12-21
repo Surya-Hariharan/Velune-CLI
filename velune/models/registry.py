@@ -66,7 +66,9 @@ def is_available(model: ModelDescriptor) -> bool:
 
 def model_usable(model: ModelDescriptor, provider_registry: Any) -> bool:
     """Cheap, offline check: not known-unavailable, and a cloud key exists."""
-    if not is_available(model):
+    from velune.providers.connections import disconnected
+
+    if disconnected(model.provider_id) or not is_available(model):
         return False
     if model.is_local:
         return True
@@ -196,6 +198,68 @@ class ModelCapabilityRegistry:
             logger.error("Failed to discover models during catalog refresh: %s", e)
             return
         await self._apply_scan(report, probe=True)
+
+    async def sync_ollama_store(self) -> bool:
+        """Reconcile reachable local manifests without probing the GPU or loading weights."""
+        import asyncio
+
+        from velune.providers.connections import disconnected
+        from velune.providers.discovery.ollama import OllamaDiscovery
+        from velune.providers.ollama_locations import OllamaLocationRegistry
+
+        if disconnected("ollama"):
+            return False
+
+        def read():
+            roots = set()
+            files = {}
+            for store in OllamaLocationRegistry().active_stores():
+                try:
+                    rows = store.list_models()
+                    valid = [m for m in rows if m.model_path and m.model_path.is_file()]
+                except OSError:
+                    continue
+                roots.add(str(store.root))
+                for row in valid:
+                    files.setdefault(row.name, row)
+            return roots, files
+
+        roots, files = await asyncio.to_thread(read)
+        previous = self.list_all()
+        kept = []
+        changed = False
+        for model in previous:
+            if model.provider_id == "ollama":
+                stored = files.get(model.model_id)
+                root = model.metadata.get("root")
+                if stored and (not root or str(stored.root) == root):
+                    files.pop(model.model_id)
+                    if not root:
+                        model.metadata["root"] = str(stored.root)
+                        changed = True
+                elif root in roots:
+                    changed = True
+                    continue
+            kept.append(model)
+        if files:
+            discovery = OllamaDiscovery()
+            for stored in files.values():
+                fresh = discovery._descriptor_from_store(stored, False, {})
+                fresh.metadata["availability"] = Availability.UNAVAILABLE
+                fresh.metadata["unavailable_kind"] = FailureKind.NOT_SERVED
+                fresh.metadata["unavailable_reason"] = (
+                    "Found on disk. Select to check the Ollama server."
+                )
+                kept.append(fresh)
+            changed = True
+        if changed:
+            self._replace(kept)
+            if self._registry_cache is not None:
+                try:
+                    self._registry_cache.save(kept)
+                except OSError as exc:
+                    logger.debug("Could not persist local model changes: %s", exc)
+        return changed
 
     async def refresh_provider(self, provider_id: str) -> None:
         """Re-list one provider's models; every other provider's entries are kept.

@@ -5,8 +5,8 @@ inline in ``VeluneREPL._handle_prompt`` with a single call into the
 canonical :class:`~velune.context.assembler.ContextAssembler`, fed by the
 subsystems the architecture was designed around but which the live prompt
 path never reached: :class:`~velune.cognition.intent.IntentClassifier`
-(budget/priority bias), :class:`~velune.memory.three_brain.ThreeBrainCoordinator`
-(working/semantic/episodic + repository knowledge-graph fan-out), and
+(budget/priority bias), :class:`~velune.memory.lifecycle.MemoryLifecycleManager`
+(explicit memories, past turns and the code graph), and
 :class:`~velune.repository.cognition.RepositoryCognitionService`'s cached
 snapshot (repository structure + architectural drift).
 
@@ -41,7 +41,7 @@ _RETRIEVAL_TIMEOUT_S = 2.0
 
 # Tier-1 subsystems the turn path degrades without. Waited on briefly so a
 # prompt typed during warm-up gets real context instead of silent emptiness.
-_WARM_GATED_KEYS = ("runtime.retrieval", "runtime.three_brain_coordinator")
+_WARM_GATED_KEYS = ("runtime.retrieval", "runtime.memory_lifecycle")
 _WARMUP_WAIT_S = 3.0
 _REPO_SNAPSHOT_BASE_TOKENS = 2500
 _REPO_SNAPSHOT_BIASED_TOKENS = 4000
@@ -133,6 +133,9 @@ async def build_turn_context(
     instructions = load_project_instructions(workspace)
     if instructions:
         system_text += "\n\n" + instructions.text
+    pinned = await pinned_memories(repl.container)
+    if pinned:
+        system_text += "\n\n" + pinned
     chunks.append(
         ContextChunk(
             section=ContextSection.SYSTEM_PROMPT,
@@ -151,12 +154,19 @@ async def build_turn_context(
     # returns empty on any failure, so gather never raises here. Results are
     # spliced back in the original section order to keep chunk ordering stable.
     #   - RETRIEVED_CONTEXT: hybrid file/code retrieval, planned by intent
-    #   - RETRIEVED_CONTEXT: three-brain fan-out (semantic/episodic/kg)
+    #   - RETRIEVED_CONTEXT: memories, past turns and the code graph
     #   - REPOSITORY_SNAPSHOT / ARCHITECTURAL_DRIFT
     hybrid_chunks, memory_chunks, repo_chunks = await asyncio.gather(
         _retrieve_hybrid(repl, text, depth, intent, confidence),
         retrieve_memory_context(
-            repl.container, text, workspace, depth, budget.retrieval_allocation
+            repl.container,
+            text,
+            workspace,
+            depth,
+            budget.retrieval_allocation,
+            session_id=str(getattr(repl, "_episodic_session_id", None) or ""),
+            allow_local_turns=local,
+            include_pinned=False,
         ),
         _repository_snapshot_chunks(repl, repo_snapshot_budget),
     )
@@ -222,7 +232,7 @@ async def build_turn_context(
 async def _await_memory_subsystems(repl: VeluneREPL) -> None:
     """Give Tier-1 memory/retrieval a brief chance to finish warming.
 
-    Retrieval, three-brain, and repository cognition are warmed in the
+    Retrieval, memory, and repository cognition are warmed in the
     background so the prompt is interactive immediately. Every helper below
     degrades to an empty list when its subsystem is missing, and does so at
     ``debug`` level — so a prompt typed during the warm-up window silently got
@@ -317,45 +327,47 @@ async def _retrieve_hybrid(
 
 
 _MEMORY_SOURCE_LABELS = {
-    "semantic": "semantic_memory",
-    "episodic": "episodic_memory",
+    "memory": "saved_memory",
+    "episodic": "past_session",
     "kg": "knowledge_graph",
 }
-_MEMORY_SOURCE_PRIORITY = {
-    "semantic": 0.5,
-    "episodic": 0.4,
-    "kg": 0.6,
-}
+_MEMORY_SOURCE_PRIORITY = {"memory": 0.8, "episodic": 0.4, "kg": 0.6}
+
+
+async def pinned_memories(container: Any) -> str:
+    """The memories the user pinned, for the system prompt, or "" when there are none."""
+    try:
+        store = container.get("runtime.memory_store")
+        if not store or not await store.wait_until_ready():
+            return ""
+        return (await store.pinned())[0]
+    except Exception as exc:
+        _log.debug("Pinned memories unavailable (non-fatal): %s", exc)
+        return ""
 
 
 async def retrieve_memory_context(
-    container: object, text: str, workspace: Path, depth: int = 3, budget_tokens: int = 2000
+    container: object,
+    text: str,
+    workspace: Path,
+    depth: int = 3,
+    budget_tokens: int = 2000,
+    *,
+    session_id: str = "",
+    allow_local_turns: bool = False,
+    include_pinned: bool = True,
 ) -> list[ContextChunk]:
-    """Vitality-aware semantic/episodic/kg retrieval via ``MemoryLifecycleManager``.
+    """What Velune remembers that bears on *text*, as context chunks.
 
-    Public and REPL-independent (takes the DI container directly) so both the
-    REPL's turn-context assembly below and ``velune ask`` — which previously
-    bypassed memory retrieval entirely and went straight from a fresh AST
-    snapshot to the council, despite the product advertising persistent
-    memory for every entry point — call the exact same retrieval, rather than
-    ``ask`` reimplementing a second, divergent memory path.
+    Takes the DI container rather than the REPL, so ``velune ask`` recalls exactly what a
+    chat turn does. See ``MemoryLifecycleManager.retrieve`` for the options; in particular
+    *allow_local_turns* must stay off unless only local models will see the result.
 
-    Previously this queried ``ThreeBrainCoordinator`` directly and reimplemented
-    a cruder version of trust shaping inline (flat 0.6-0.7 trust scores, no
-    age-based decay). ``MemoryLifecycleManager.retrieve()`` — built for exactly
-    this — wraps
-    the same coordinator (they're the same injected instance; see
-    ``velune/memory/subsystems.py::_create_memory_lifecycle``) and adds the
-    LIVE/ZOMBIE/ARCHIVED vitality classification and trust decay it was
-    designed for, so a stale semantic hit from a month ago no longer carries
-    the same weight as one from the current session.
-
-    ``working`` results are dropped: the REPL's own conversation history
-    already supplies WORKING_MEMORY directly, and once ``record_turn()`` fills
-    ``runtime.working_memory`` too, including its hits would double-count the
-    same turns. ``ask`` has no conversation history, so this is simply absent
-    for it rather than needing special-casing.
+    What the user saved is passed on as it is. Everything else (past replies, what the model
+    saved, the code graph) can carry text from files or web pages, so it is marked as data.
     """
+    from velune.swarm.setup import wrap_untrusted
+
     try:
         manager = container.get("runtime.memory_lifecycle")  # type: ignore[attr-defined]
     except Exception:
@@ -365,7 +377,13 @@ async def retrieve_memory_context(
 
     try:
         retrieved = await manager.retrieve(
-            text, workspace_root=str(workspace), budget=budget_tokens, depth=depth
+            text,
+            workspace_root=str(workspace),
+            budget=budget_tokens,
+            depth=depth,
+            session_id=session_id,
+            allow_local_turns=allow_local_turns,
+            include_pinned=include_pinned,
         )
     except Exception as exc:
         _log.debug("MemoryLifecycleManager retrieval failed (non-fatal): %s", exc)
@@ -373,14 +391,19 @@ async def retrieve_memory_context(
 
     chunks: list[ContextChunk] = []
     for result in retrieved.results:
-        if result.source_type == "working" or not result.content:
+        if not result.content:
             continue
+        label = _MEMORY_SOURCE_LABELS.get(result.source_type, result.source_type)
+        if result.trusted:
+            content = f"The user asked you to remember: {result.content}"
+        else:
+            content = wrap_untrusted(container, f"{label} ({result.attribution})", result.content)
         chunks.append(
             ContextChunk(
                 section=ContextSection.RETRIEVED_CONTEXT,
-                content=result.content,
-                token_count=estimate_tokens(result.content),
-                source=_MEMORY_SOURCE_LABELS.get(result.source_type, result.source_type),
+                content=content,
+                token_count=estimate_tokens(content),
+                source=label,
                 trust_score=max(0.0, min(1.0, result.trust_score)),
                 priority=_MEMORY_SOURCE_PRIORITY.get(result.source_type, 0.5),
                 metadata={"vitality": result.vitality, "attribution": result.attribution},

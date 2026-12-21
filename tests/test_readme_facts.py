@@ -135,12 +135,12 @@ def test_slash_command_counts_match_the_registry():
     assert f"{len(visible)} commands across {len(categories)} categories" in docs
 
 
-def test_memory_tier_count_matches_the_memory_command():
-    registry = build_slash_registry(MagicMock())
-    memory = next(cmd for cmd in registry._commands.values() if cmd.name == "memory")
-    tiers = memory.description.split(":", 1)[1].split(",")
-    assert _facts()["memory_tiers"] == str(len(tiers))
-    assert [t.strip() for t in tiers] == ["working", "episodic", "semantic"]
+def test_memory_kinds_match_the_store():
+    """The scopes a memory can have, plus the recorded sessions."""
+    from velune.memory.store import SCOPES
+
+    assert SCOPES == ("project", "user")
+    assert _facts()["memory_kinds"] == str(len(SCOPES) + 1)
 
 
 def test_council_skill_and_profile_counts_match_the_library():

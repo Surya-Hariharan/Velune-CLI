@@ -188,7 +188,7 @@ retrieval and execution subsystems warm up in the background), then routes each 
 | `velune/orchestration` | The tool-calling loop |
 | `velune/cognition` | Prompts, intent classification and the injection firewall |
 | `velune/context` | Per-turn context assembly and token budget |
-| `velune/memory`, `velune/retrieval` | Memory tiers, SQLite and vector stores, hybrid retrieval |
+| `velune/memory`, `velune/retrieval` | Memories, recorded sessions, SQLite and vector stores, hybrid retrieval |
 | `velune/repository`, `velune/intelligence`, `velune/knowledge` | Scanner, symbol and import index, incremental re-indexing, knowledge graph |
 | `velune/execution`, `velune/permissions`, `velune/tools` | Command runner, path guard, diff preview, approval policy, tools |
 | `velune/mcp`, `velune/hooks`, `velune/plugins`, `velune/resources` | MCP, lifecycle hooks, declarative plugins, integrations |
@@ -274,7 +274,7 @@ external SSD shows with its name and free space), or run `/connect ollama <path>
 containing `manifests/` and `blobs/` (or the folder above it). Ollama serves only the store it was started with, so Velune
 offers to start `ollama serve` on that store and stops it when you quit; if Ollama is already running, quit it first and
 run `/connect ollama` again. If the drive is unplugged, the model stays listed as unavailable with the reason; reconnect
-it and choose *Re-check*. If it returns under a different path, choose *Point a model at a new location*. A single
+it and select the model again. If the path changed, use `/connect ollama <path>` to register the new location. A single
 `.gguf` file or a safetensors folder can be registered the same way; that imports it into Ollama,
 which copies the file, so Velune shows the size and asks first.
 
@@ -305,17 +305,20 @@ tool, the safety model and provider support.
 
 ## Memory and repository cognition
 
-Memory has three tiers, stored per workspace:
+Velune keeps three kinds of memory on your computer:
 
-1. **Working:** current conversation turns, in process.
-2. **Episodic:** session history in SQLite.
-3. **Semantic:** vector search over past interactions (needs the `rag` extra).
+1. **Project memories:** what you saved with `/memory add`, plus short facts the model saved.
+2. **User memories:** what you saved with `/memory add --user`, for every project.
+3. **Past sessions:** your recorded turns, per project, with recognisable secrets masked.
+
+They are found by their words (SQLite full-text search). The `rag` extra with Ollama adds search by meaning for past
+sessions and project memories.
 
 Separately, indexing builds a repository knowledge graph of files, symbols and imports. Retrieval combines BM25 keyword
 search, vector search and graph signals, then reranks with a heuristic reranker. Without the `rag` extra, vector search
 is disabled and keyword and graph retrieval keep working. A background watcher keeps the index current incrementally
-once you have built it. Use `velune memory stats`, `velune memory inspect`, or `velune memory clear`, and
-trace a query with `velune pipeline trace "<query>"`. Each workspace has its own memory store, keyed by the folder's
+once you have built it. Use `velune memory` to see, search and delete memories, and
+trace a query with `velune pipeline trace "<query>"`. Each workspace has its own store for project memories and sessions, keyed by the folder's
 absolute path, so same-named folders in different locations are kept apart.
 
 ## Execution modes and permissions
@@ -389,7 +392,7 @@ Velune keeps its own background work light, and has a few switches for slow mach
 
 ### Commands
 
-Run `velune --help` or `velune <command> --help` for full signatures. Inside the REPL there are 50 slash commands in 12
+Run `velune --help` or `velune <command> --help` for full signatures. Inside the REPL there are 53 slash commands in 12
 categories; press Tab to complete, and run `/help` for aliases and usage. The status bar shows background jobs (`bg:N`),
 unread proactive alerts (`alerts:N`) and MCP connection counts.
 
@@ -402,7 +405,7 @@ unread proactive alerts (`alerts:N`) and MCP connection counts.
 | Workspace and sessions | `project init\|status\|graph\|tree\|list\|open\|resume\|explain\|forget` (alias `workspace`), `session list\|resume\|show\|delete\|import\|rename\|search\|archive\|unarchive\|export` |
 | Setup and models | `setup`, `models scan\|list\|pull\|delete\|use\|benchmark\|show`, `provider list\|add\|remove\|test\|models\|status\|inspect\|default\|repair`, `config show\|get\|set`, `trust add\|list\|forget` |
 | Analytics and monitoring | `usage [--budget <usd>]` |
-| Diagnostics | `doctor`, `logs [live]`, `status`, `pipeline trace "<query>"`, `mcp serve\|connect`, `memory stats\|inspect\|clear` |
+| Diagnostics | `doctor`, `logs [live]`, `status`, `pipeline trace "<query>"`, `mcp serve\|connect`, `memory list\|add\|search\|show\|edit\|forget\|status` |
 | Lifecycle | `update [--check]`, `repair`, `uninstall`, `purge-data` |
 | Trust and recovery | `backup`, `restore`, `recover` |
 

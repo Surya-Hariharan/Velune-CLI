@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import AsyncIterator
+from typing import Any
 
 import httpx
 from pydantic import SecretStr
@@ -135,6 +136,20 @@ async def discover_anthropic_models(
     return models
 
 
+def _stream_usage(usage: dict[str, Any]) -> dict[str, Any]:
+    """The counts a stream reported, as ``StreamChunk.metadata``. Empty when it sent none."""
+    if usage.get("input_tokens") is None:
+        return {}
+    return {
+        "usage": {
+            "prompt_tokens": usage["input_tokens"],
+            "completion_tokens": usage.get("output_tokens") or 0,
+            "cache_creation_tokens": usage.get("cache_creation_input_tokens") or 0,
+            "cache_read_tokens": usage.get("cache_read_input_tokens") or 0,
+        }
+    }
+
+
 class AnthropicProvider(ModelProvider):
     """Anthropic provider for Claude models."""
 
@@ -234,6 +249,8 @@ class AnthropicProvider(ModelProvider):
                     "tool_calls" if tool_calls else (data.get("stop_reason") or "end_turn")
                 ),
                 tokens_used=usage.get("input_tokens", 0) + usage.get("output_tokens", 0),
+                prompt_tokens=usage.get("input_tokens", 0),
+                completion_tokens=usage.get("output_tokens", 0),
                 latency_ms=latency,
                 cache_creation_tokens=usage.get("cache_creation_input_tokens", 0),
                 cache_read_tokens=usage.get("cache_read_input_tokens", 0),
@@ -253,6 +270,7 @@ class AnthropicProvider(ModelProvider):
         from velune.providers.adapters._toolcalls import AnthropicStreamToolAccumulator
 
         accumulator = AnthropicStreamToolAccumulator()
+        usage: dict[str, Any] = {}
         try:
             payload = self._build_payload(request)
             payload["stream"] = True
@@ -265,7 +283,9 @@ class AnthropicProvider(ModelProvider):
                         try:
                             data = json.loads(data_str)
                             d_type = data.get("type")
-                            if d_type == "content_block_start":
+                            if d_type == "message_start":
+                                usage.update((data.get("message") or {}).get("usage") or {})
+                            elif d_type == "content_block_start":
                                 accumulator.on_block_start(
                                     data.get("index", 0), data.get("content_block", {})
                                 )
@@ -285,9 +305,13 @@ class AnthropicProvider(ModelProvider):
                                     content=delta.get("text", ""),
                                 )
                             elif d_type == "message_delta":
+                                usage.update(
+                                    {k: v for k, v in (data.get("usage") or {}).items() if v}
+                                )
                                 yield StreamChunk(
                                     content="",
                                     finish_reason=data.get("delta", {}).get("stop_reason"),
+                                    metadata=_stream_usage(usage),
                                 )
                         except (json.JSONDecodeError, KeyError):
                             continue

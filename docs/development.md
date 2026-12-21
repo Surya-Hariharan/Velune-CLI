@@ -84,7 +84,7 @@ orchestration/  ← the tool-calling loop
 cognition/      ← prompts, intent classification, injection firewall
 context/        ← per-turn context assembly and token budget
 retrieval/      ← hybrid search — depends on repository/knowledge data and the memory stores
-memory/         ← tiered conversational memory — depends on core/kernel
+memory/         ← saved memories and recorded sessions — depends on core/kernel
 intelligence/   ← change detection → incremental reindex; drives knowledge/
 repository/ knowledge/  ← indexing, import graph, knowledge graph
 tools/          ← file / git / exec / web primitives — depends on execution, core
@@ -472,7 +472,7 @@ through the host shell when invoked and are not currently gated by directory tru
   stdout/stderr (a module-level `Console()`, `print`, a logging stream handler) tears it apart. Print
   through `repl.console`, and use `asyncio.to_thread` for blocking work so the UI keeps repainting.
 - **"Memory/retrieval results look stale or wrong"** — there are two vector stores (Qdrant for code
-  retrieval, LanceDB for conversational memory) and two unrelated "graphs" (the repository
+  retrieval, LanceDB for memories and past turns) and two unrelated "graphs" (the repository
   import graph and the knowledge graph). Confirm which one the code path reads before assuming a shared cause.
 - **"A council run picked the wrong team or could not change a file"** — `swarm/router.py` records every
   correction it made in `plan.notes`; the run folder (`/council show <id>`) holds the plan, events and each

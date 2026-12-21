@@ -203,25 +203,32 @@ def outcome_json(prompt: str, outcome: SwarmOutcome) -> dict[str, Any]:
 
 async def _context(cli_context: CLIContext, prompt: str) -> str:
     """Repository summary (only inside a project) plus relevant memory, both untrusted."""
-    from velune.cli.handlers.prompt_context import retrieve_memory_context
+    from velune.cli.handlers.prompt_context import pinned_memories, retrieve_memory_context
     from velune.context.instructions import load_project_instructions
-    from velune.swarm.setup import repository_summary, wrap_untrusted
+    from velune.swarm.setup import only_local_models, repository_summary
 
     container = cli_context.container
     parts = []
     instructions = load_project_instructions(cli_context.workspace)
     if instructions:
         parts.append(instructions.text)
+    parts.append(await pinned_memories(container))
     if _looks_like_project(cli_context.workspace):
         parts.append(await repository_summary(container))
     else:
         parts.append("No repository context: answer as a general question.")
     # The same read-only memory retrieval the REPL uses, so a one-off `ask`
     # also benefits from what Velune remembers.
-    chunks = await retrieve_memory_context(container, prompt, cli_context.workspace)
+    chunks = await retrieve_memory_context(
+        container,
+        prompt,
+        cli_context.workspace,
+        allow_local_turns=only_local_models(container),
+        include_pinned=False,
+    )
     if chunks:
-        memory = "\n\n".join(f"[{c.source}] {c.content}" for c in chunks)
-        parts.append("Relevant memory:\n" + wrap_untrusted(container, "retrieved_memory", memory))
+        # Already marked as data where it is not the user's own words.
+        parts.append("Relevant memory:\n" + "\n\n".join(c.content for c in chunks))
     return "\n\n".join(p for p in parts if p)
 
 

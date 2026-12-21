@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from rich.table import Table
 
 from velune.cli import design
+from velune.cli.session_stats import SessionStats
 
 if TYPE_CHECKING:
     from velune.cli.repl import VeluneREPL
@@ -160,12 +161,11 @@ async def _project_status(repl: VeluneREPL) -> None:
     framework = ", ".join(frameworks) if frameworks else "generic / none"
 
     # Memory Status
-    working_turns = 0
+    saved_memories = 0
     episodic_turns = 0
     graph_nodes = 0
     try:
-        working = repl.container.get("runtime.working_memory")
-        working_turns = len(working.get_turns())
+        saved_memories = len(await repl.container.get("runtime.memory_store").entries())
     except Exception:
         pass
     try:
@@ -182,8 +182,8 @@ async def _project_status(repl: VeluneREPL) -> None:
         pass
 
     memory_status = (
-        f"Working: {working_turns} turns · "
-        f"Episodic: {episodic_turns} turns · "
+        f"Saved: {saved_memories} memories · "
+        f"History: {episodic_turns} turns · "
         f"Graph: {graph_nodes} entities"
     )
 
@@ -277,7 +277,7 @@ async def _project_status(repl: VeluneREPL) -> None:
         for job in recent_jobs:
             status = job.status.value
             jobs_table.add_row(
-                job.job_id, job.name, f"[{JOB_STATUS_COLOR.get(status, design.FAINT)}]{status}[/]"
+                job.job_id, job.name, f"[{JOB_STATUS_COLOR.get(status, design.MUTED)}]{status}[/]"
             )
         repl.console.print(jobs_table)
         repl.console.print()
@@ -311,7 +311,7 @@ async def _project_list(repl: VeluneREPL) -> None:
         name = f"[bold]{w.name}[/bold] [{design.OK}](current)[/]" if w.path == current else w.name
         kind = w.project_type or ("git" if w.is_git else "folder")
         opened = w.last_opened[:16].replace("T", " ")
-        table.add_row(name, f"{kind} · {opened}\n[{design.FAINT}]{w.path}[/]")
+        table.add_row(name, f"{kind} · {opened}\n[{design.MUTED}]{w.path}[/]")
     repl.console.print(table)
     repl.console.print()
 
@@ -376,16 +376,13 @@ async def switch_workspace(repl: VeluneREPL, new_path: Path) -> None:
     except Exception as exc:
         _log.warning("Could not archive session before switch: %s", exc)
     await repl._end_episodic_session()
-    try:
-        repl.container.get("runtime.working_memory").clear()
-    except Exception:
-        pass
 
     notes = await _sw(repl.container, new_path)
 
     repl._conversation = []
     repl.session_tokens = 0
     repl.session_cost = 0.0
+    repl._stats = SessionStats()
     from velune.cli.handlers.tool_chat import reset_integration_tools
 
     reset_integration_tools(repl)

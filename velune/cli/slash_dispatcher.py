@@ -41,6 +41,8 @@ _BUILTIN_CATEGORIES: dict[str, str] = {
     "retry": "AI",
     # Providers
     "connect": "Providers",
+    "disconnect": "Providers",
+    "stop": "Execution",
     # Models
     "model": "Models",
     "pull": "Models",
@@ -84,6 +86,7 @@ _BUILTIN_CATEGORIES: dict[str, str] = {
     "fork": "System",
     "history": "System",
     "stats": "System",
+    "rig": "System",
     "session": "System",
     "doctor": "System",
     "trace": "System",
@@ -99,6 +102,13 @@ _S = Subcommand
 # user can find e.g. "/connect ollama" without knowing it exists. Applied onto each command
 # in build_slash_registry. A test keeps these in step with each command's ``usage`` string.
 _BUILTIN_SUBCOMMANDS: dict[str, tuple[Subcommand, ...]] = {
+    "disconnect": (
+        _S("ollama", "Disconnect Ollama and keep model files"),
+        _S("cloud", "Disconnect a cloud provider", args_hint="<provider-id>"),
+        _S("mcp", "Disconnect an MCP server", args_hint="<name>"),
+        _S("resource", "Disconnect a local resource", args_hint="<id>"),
+        _S("<provider>", "Disconnect another provider", args_hint="<provider-id>"),
+    ),
     "connect": (
         _S(
             "ollama",
@@ -182,8 +192,18 @@ _BUILTIN_SUBCOMMANDS: dict[str, tuple[Subcommand, ...]] = {
         _S("add", "Remember a project folder", args_hint="<path>"),
     ),
     "memory": (
-        _S("stats", "Show memory tier sizes"),
-        _S("clear", "Clear working memory (asks first)"),
+        _S("add", "Remember something", args_hint="<text>"),
+        _S("search", "Search memories and past sessions", args_hint="<words>"),
+        _S("show", "Show one memory in full", args_hint="<id>"),
+        _S("edit", "Change, pin or move a memory", args_hint="<id>"),
+        _S(
+            "forget",
+            "Delete a memory or recorded history (asks first)",
+            args_hint="<id>|session|auto|history",
+            search_terms=("delete memory", "clear history", "erase"),
+        ),
+        _S("auto", "Whether the model may save memories itself", args_hint="on|off"),
+        _S("status", "Show what is stored and what is off"),
     ),
     "theme": (
         _S("colorblind", "Colorblind-safe colours", args_hint="on|off"),
@@ -347,7 +367,30 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
 
     # ── Environment / diagnostics ─────────────────────────────────────────────
 
-    # ``/connect`` is the *only* user-facing provider surface. The former
+    registry.register(
+        SlashCommand(
+            name="stop",
+            aliases=[],
+            category="Execution",
+            description="Cancel the foreground task (Ctrl+C)",
+            usage="/stop",
+            handler=repl._cmd_stop,
+            search_terms=("cancel", "interrupt", "abort"),
+        )
+    )
+    registry.register(
+        SlashCommand(
+            name="disconnect",
+            aliases=[],
+            category="Providers",
+            description="Disconnect a provider, MCP server or resource",
+            usage="/disconnect [ollama|cloud <provider-id>|<provider-id>|mcp <name>|resource <id>]",
+            handler=repl._cmd_disconnect,
+            examples=("/disconnect ollama", "/disconnect cloud openai"),
+            search_terms=("logout", "sign out", "disable provider"),
+        )
+    )
+    # The former
     # ``/providers`` command (and its ``/provider`` / ``/prov`` aliases) was
     # removed: it duplicated this entry point behind a management menu, so two
     # commands owned "connect a provider" and neither was canonical. The
@@ -487,11 +530,22 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
         SlashCommand(
             name="stats",
             aliases=["usage"],
-            description="Show session statistics: tokens, cost, turns, uptime",
+            description="Show this conversation's tokens, cost, context, requests and tools",
             usage="/stats",
             handler=repl._cmd_stats,
             examples=("/stats",),
-            search_terms=("tokens", "cost", "usage", "turns", "uptime", "spending"),
+            search_terms=("tokens", "cost", "usage", "turns", "uptime", "spending", "speed"),
+        )
+    )
+    registry.register(
+        SlashCommand(
+            name="rig",
+            aliases=["hardware"],
+            description="Show this computer's CPU, GPU, memory, disks and runtime",
+            usage="/rig",
+            handler=repl._cmd_rig,
+            examples=("/rig",),
+            search_terms=("cpu", "gpu", "vram", "ram", "ssd", "disk space", "specs", "system info"),
         )
     )
     registry.register(
@@ -688,11 +742,20 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
         SlashCommand(
             name="memory",
             aliases=["mem"],
-            description="Inspect the 3-tier memory system: working, episodic, semantic",
-            usage="/memory [clear|stats]",
+            description="See, add, edit and delete what Velune remembers",
+            usage=(
+                "/memory [add <text>|search <words>|show <id>|edit <id>|"
+                "forget <id>|auto <on|off>|status]"
+            ),
             handler=repl._cmd_memory,
-            examples=("/memory", "/memory stats", "/memory clear"),
-            search_terms=("remember", "recall", "knowledge", "tiers", "working memory", "episodic"),
+            examples=(
+                "/memory",
+                "/memory add Run the tests with make test",
+                "/memory add --user --pin Answer in British English",
+                "/memory search auth tokens",
+                "/memory forget history --older-than 90",
+            ),
+            search_terms=("remember", "recall", "knowledge", "forget", "pin", "preferences"),
             shortcut="/mem",
         )
     )

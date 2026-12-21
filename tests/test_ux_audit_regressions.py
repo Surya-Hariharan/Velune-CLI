@@ -73,23 +73,6 @@ def _render(renderable) -> str:
     return cap.get()
 
 
-def test_memory_architecture_map_renders_markup_not_literal_tags():
-    """`Text.assemble` never parses markup, so these tags were printed verbatim
-    (`[bold magenta]VELUNE CORE...`) instead of being styled."""
-    from velune.cli.display.memory_view import MemoryDisplayView
-
-    console = Console(width=200)
-    with console.capture() as cap:
-        MemoryDisplayView(console).render_memory_architecture({"workspace": "/tmp/x"})
-    out = cap.get()
-
-    assert "[bold magenta]" not in out
-    assert "[/bold magenta]" not in out
-    assert "[bold cyan]" not in out
-    assert "VELUNE CORE HIERARCHICAL MEMORY MAP" in out
-    assert "/tmp/x" in out
-
-
 def test_no_text_assemble_with_markup_strings_in_cli():
     """Guard the whole bug class: a single-string arg to Text.assemble that
     contains markup is always a literal-tag bug."""

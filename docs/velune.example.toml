@@ -184,5 +184,9 @@
 #composer_max_lines = 8
 #math_rendering = true
 
+# Let the chat model save short facts about the project by itself. Each save is shown.
+#[memory]
+#auto_save = true
+
 #[theme]
 #active = "velune"

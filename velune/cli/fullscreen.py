@@ -7,6 +7,7 @@ import contextlib
 import functools
 import io
 import logging
+import os
 import re
 import time
 from collections.abc import Callable
@@ -30,6 +31,7 @@ from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.layout.menus import CompletionsMenu
 from prompt_toolkit.layout.processors import ConditionalProcessor, PasswordProcessor
 from prompt_toolkit.mouse_events import MouseEventType
+from prompt_toolkit.output import ColorDepth
 from prompt_toolkit.styles import Style
 from prompt_toolkit.validation import Validator
 from rich.console import Console, ConsoleDimensions
@@ -116,6 +118,19 @@ def adaptive_interval(base: float, render_cost_s: float) -> float:
     if render_cost_s <= 0:
         return base
     return min(max(base, render_cost_s * _PACING_FACTOR), max(base, _PACING_CEILING_S))
+
+
+def _color_depth() -> ColorDepth | None:
+    """Truecolor when the terminal says it has it; None leaves the choice to prompt_toolkit.
+
+    prompt_toolkit assumes 256 colours outside Windows, which shows every theme in
+    approximate colours. ``NO_COLOR`` and ``PROMPT_TOOLKIT_COLOR_DEPTH`` still win.
+    """
+    if ColorDepth.from_env() is not None:
+        return None
+    if os.environ.get("COLORTERM", "").lower() in ("truecolor", "24bit"):
+        return ColorDepth.TRUE_COLOR
+    return None
 
 
 @dataclass(eq=False)
@@ -553,7 +568,7 @@ class FullscreenREPLUI:
                 "conversation.tool.spinner": f"bg:{design.BACKGROUND} {design.ACCENT} bold",
                 "conversation.tool.name": f"bg:{design.BACKGROUND} {design.WHITE} bold",
                 "conversation.tool.arg": f"bg:{design.BACKGROUND} {design.SECONDARY}",
-                "conversation.tool.elapsed": f"bg:{design.BACKGROUND} {design.FAINT}",
+                "conversation.tool.elapsed": f"bg:{design.BACKGROUND} {design.MUTED}",
                 "conversation.tool.ok": f"bg:{design.BACKGROUND} {design.OK} bold",
                 "conversation.tool.err": f"bg:{design.BACKGROUND} {design.DANGER} bold",
                 "conversation.tool.warn": f"bg:{design.BACKGROUND} {design.WARN} bold",
@@ -562,14 +577,14 @@ class FullscreenREPLUI:
                 "diff.add": f"bg:{design.BACKGROUND} {design.OK}",
                 "diff.del": f"bg:{design.BACKGROUND} {design.DANGER}",
                 "diff.hunk": f"bg:{design.BACKGROUND} {design.ACCENT_SOFT}",
-                "diff.meta": f"bg:{design.BACKGROUND} {design.FAINT}",
+                "diff.meta": f"bg:{design.BACKGROUND} {design.MUTED}",
                 **home_styles(),
                 # Hide separators for minimal look
                 "separator": f"bg:{design.BACKGROUND} {design.BACKGROUND}",
                 "prompt": f"bg:{design.BACKGROUND} {design.WHITE}",
                 "prompt.prefix": f"bg:{design.BACKGROUND} {design.ACCENT} bold",
                 "prompt.border": f"bg:{design.BACKGROUND} {design.FAINT}",
-                "prompt.hint": f"bg:{design.BACKGROUND} {design.FAINT} italic",
+                "prompt.hint": f"bg:{design.BACKGROUND} {design.MUTED} italic",
             }
         )
         return style
@@ -609,6 +624,7 @@ class FullscreenREPLUI:
         style_fragments: dict[str, str],
         key_bindings: KeyBindings,
         on_interrupt: Any,
+        on_stop: Any | None = None,
         style_provider: Any | None = None,
         on_status_render: Any | None = None,
         command_palette: Any | None = None,
@@ -658,6 +674,7 @@ class FullscreenREPLUI:
         # Callable returning a fresh HomeState; rendered while the transcript
         # is empty. None falls back to a minimal wordmark line.
         self._home_provider = home_provider
+        self._on_stop = on_stop
         self._queue: asyncio.Queue[str] = asyncio.Queue()
         self._lines: list[_Line] = []
         # True once the conversation has produced its first line, ever.
@@ -967,6 +984,7 @@ class FullscreenREPLUI:
             key_bindings=kb,
             editing_mode=EditingMode.VI if self._vim_mode else EditingMode.EMACS,
             style=Style.from_dict(design.themed_style(style)),
+            color_depth=_color_depth(),
             # The alternate screen buffer: Velune owns the terminal the way
             # vim/k9s/btop do — the shell prompt is fully hidden while this
             # app runs, and `erase_when_done=True` below makes exit restore
@@ -1059,6 +1077,10 @@ class FullscreenREPLUI:
         self._queue.put_nowait("/exit")
 
     def submit(self, text: str) -> None:
+        # A busy REPL cannot consume queued commands until its turn ends.
+        if text.strip().lower() == "/stop" and self._on_stop and self._on_stop():
+            self.invalidate()
+            return
         if not self._lines:
             # First message of the session — vary the thinking verbs once.
             import random
@@ -1592,7 +1614,7 @@ class FullscreenREPLUI:
             # describe keys that do something else entirely right now.
             hint = self._inline_flow.hint()
         elif self._busy:
-            hint = "Ctrl+C interrupt"
+            hint = "Ctrl+C interrupt /stop"
         elif self._scroll_anchor is not None:
             hint = "↑ scrolled  ·  Ctrl+End for latest"
         else:

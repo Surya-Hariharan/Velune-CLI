@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from rich.table import Table
 
 from velune.cli import design
+from velune.cli.session_stats import SessionStats
 
 if TYPE_CHECKING:
     from velune.cli.repl import VeluneREPL
@@ -204,10 +205,14 @@ async def _resume_snapshot(repl: VeluneREPL, session_id: str) -> bool:
     repl._conversation = conversation
     repl._session_id = session_id
     repl.session_tokens = meta.total_tokens
+    repl.session_cost = 0.0
+    repl._stats = SessionStats(resumed_tokens=meta.total_tokens or 0)
     await repl._start_episodic_session()
+    from rich.markup import escape
+
     repl.console.print(
-        f"[green]Resumed[/green] [cyan]{meta.title}[/cyan] "
-        f"[dim]({meta.turn_count} turns · {meta.model_id})[/dim]"
+        f"[green]Resumed[/green] [cyan]{escape(meta.title)}[/cyan] "
+        f"[dim]({meta.turn_count} turns · {escape(meta.model_id or '')})[/dim]"
     )
     return True
 
@@ -292,6 +297,9 @@ async def _cmd_session_resume(repl: VeluneREPL, session_id: str) -> None:
     await repl._end_episodic_session()
     repl._conversation = [{"role": t.role, "content": t.content} for t in turns]
     repl._session_id = uuid.uuid4().hex[:8]
+    repl.session_tokens = 0
+    repl.session_cost = 0.0
+    repl._stats = SessionStats()
     repl._last_turn_journal = None
     await repl._start_episodic_session()
     repl.console.print(

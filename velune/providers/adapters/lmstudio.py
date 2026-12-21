@@ -25,6 +25,7 @@ from velune.providers.adapters._messages import openai_messages
 from velune.providers.adapters._toolcalls import (
     OpenAIStreamToolAccumulator,
     attach_openai_tools,
+    openai_usage,
     parse_openai_tool_calls,
 )
 from velune.providers.base import ModelProvider
@@ -219,6 +220,9 @@ class LMStudioProvider(ModelProvider):
                         raise StreamInterruptedError(
                             f"{self.LABEL} stream error: {_stream_error_text(data)}"
                         )
+                    usage = openai_usage(data)
+                    if usage and not data.get("choices"):
+                        yield StreamChunk(content="", metadata=usage)
                     if window and isinstance(data.get("usage"), dict) and not data.get("choices"):
                         count = data["usage"].get("completion_tokens")
                         metrics = await window.finish(count)
@@ -238,7 +242,9 @@ class LMStudioProvider(ModelProvider):
                     if reason:
                         finish_reason = reason
                     accumulator.add(delta.get("tool_calls"))
-                    yield StreamChunk(content=delta.get("content") or "", finish_reason=reason)
+                    yield StreamChunk(
+                        content=delta.get("content") or "", finish_reason=reason, metadata=usage
+                    )
 
             # Past this point the stream ended without an error frame. It is only complete if
             # the server said so; a connection that just stopped is a failure, and must never

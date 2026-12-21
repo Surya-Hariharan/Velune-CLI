@@ -168,17 +168,26 @@ class ModelDiscoveryScanner:
         # gated here: its discoverer also reads on-disk manifest stores, so it
         # must run even when the daemon is down (to surface models on external
         # drives or an offline daemon) — it returns [] cheaply if nothing exists.
+        from velune.providers.connections import disconnected
         from velune.providers.discovery.lmstudio import LMStudioDiscovery
         from velune.providers.discovery.openai_compat import OpenAICompatDiscovery
 
         lmstudio_ok, openai_compat_ok = await asyncio.gather(
-            LMStudioDiscovery.is_running(),
-            OpenAICompatDiscovery.is_running(),
+            asyncio.sleep(0, result=False)
+            if disconnected("lmstudio")
+            else LMStudioDiscovery.is_running(),
+            asyncio.sleep(0, result=False)
+            if disconnected("openai-compat")
+            else OpenAICompatDiscovery.is_running(),
         )
 
         report = ScanReport()
+
         running = []
         for d in self.discoverers:
+            if disconnected(d.provider_id):
+                report.skipped.add(d.provider_id)
+                continue
             if d.provider_id == "lmstudio" and not lmstudio_ok:
                 report.failed["lmstudio"] = "LM Studio server is not running"
                 continue
@@ -250,7 +259,12 @@ class ModelDiscoveryScanner:
 
     async def scan_provider_detailed(self, provider_id: str) -> ScanReport:
         """Scan one provider, reporting whether its listing actually succeeded."""
+        from velune.providers.connections import disconnected
+
         report = ScanReport()
+        if disconnected(provider_id):
+            report.skipped.add(provider_id)
+            return report
         for discoverer in self.discoverers:
             if discoverer.provider_id == provider_id:
                 models, error = await self._collect_with_status(discoverer)

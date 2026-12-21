@@ -1338,7 +1338,7 @@ def _check_memory_health() -> dict:
 
     Previously reimplemented its own file-size-only view (raw disk bytes,
     no session/index counts) instead of going through
-    ``MemoryLifecycleManager.health()`` like ``velune memory stats`` and the
+    ``MemoryLifecycleManager.health()`` like ``velune memory status`` and the
     REPL's ``/memory`` — the three could show different numbers for the same
     workspace. ``doctor`` is a deliberately fast/standalone diagnostic with
     no shared runtime container (``bootstrap="light"``), so this builds a
@@ -1372,9 +1372,9 @@ def _check_memory_health() -> dict:
         }
 
     message = (
-        f"Episodic: {health.episodic_sessions} session(s) · "
-        f"Semantic: {health.semantic_indexed_count} indexed · "
-        f"LanceDB: {health.lancedb_size_mb:.1f} MB"
+        f"{health.project_memories} project and {health.user_memories} user memories · "
+        f"{health.episodic_sessions} session(s) · "
+        f"{health.semantic_indexed_count} indexed, {health.lancedb_size_mb:.1f} MB"
     )
 
     return {

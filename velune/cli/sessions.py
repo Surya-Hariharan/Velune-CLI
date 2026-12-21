@@ -116,6 +116,69 @@ class SessionStore:
 
     # ── Persistence ──────────────────────────────────────────────────────
 
+    def _checkpoint_path(self, workspace: str) -> Path:
+        import hashlib
+        import os
+
+        key = os.path.normcase(str(Path(workspace).resolve()))
+        return self.root / "current" / hashlib.sha256(key.encode()).hexdigest()
+
+    def remember_current(self, workspace: str, session_id: str | None, model_ref: str = "") -> None:
+        """Reference a saved snapshot without duplicating messages or credentials."""
+        if not workspace:
+            return
+        path = self._checkpoint_path(workspace)
+        if not session_id or not model_ref:
+            path.unlink(missing_ok=True)
+            return
+        import tempfile
+
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent, delete=False
+        ) as f:
+            tmp = Path(f.name)
+            json.dump({"id": session_id, "model": model_ref}, f)
+        try:
+            tmp.replace(path)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+    def current(self, workspace: str, model_ref: str) -> str | None:
+        """Restore only a completed, unarchived conversation from this workspace."""
+        import re
+
+        if not workspace or not model_ref:
+            return None
+        try:
+            data = json.loads(self._checkpoint_path(workspace).read_text(encoding="utf-8"))
+            sid = data["id"]
+            if data["model"] != model_ref or not re.fullmatch(r"[A-Za-z0-9_-]+", sid):
+                return None
+            if (self.autosave_dir / f"{sid}.json").exists():
+                return None
+            loaded = self.load(sid)
+            if not loaded:
+                return None
+            meta, messages = loaded
+            if (
+                meta.archived
+                or not meta.workspace
+                or not self._same_workspace(meta.workspace, workspace)
+            ):
+                return None
+            if (
+                not isinstance(messages, list)
+                or not messages
+                or not all(isinstance(m, dict) for m in messages)
+            ):
+                return None
+            if messages[-1].get("role") != "assistant" or messages[-1].get("tool_calls"):
+                return None
+            return sid
+        except (OSError, KeyError, ValueError, TypeError, AttributeError):
+            return None
+
     def save(
         self,
         conversation: list[dict],

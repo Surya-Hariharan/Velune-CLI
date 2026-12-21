@@ -16,6 +16,7 @@ from velune.core.types.model import CapabilityLevel, ModelCapabilityProfile, Mod
 from velune.core.types.provider import ProviderCapabilities, ProviderHealth
 from velune.providers.adapters._http_errors import raise_typed_http_error
 from velune.providers.adapters._messages import openai_messages
+from velune.providers.adapters._toolcalls import openai_usage
 from velune.providers.base import ModelProvider
 from velune.providers.keystore import get_key
 
@@ -257,15 +258,18 @@ class NVIDIAProvider(ModelProvider):
                     except json.JSONDecodeError:
                         continue
                     choices = data.get("choices") if isinstance(data, dict) else None
+                    usage = openai_usage(data)
                     if not choices:
                         # Usage-only or keep-alive chunk.
+                        if usage:
+                            yield StreamChunk(content="", metadata=usage)
                         continue
                     choice = choices[0] or {}
                     delta = choice.get("delta") or {}
                     content = delta.get("content") or ""
                     finish = choice.get("finish_reason")
-                    if content or finish:
-                        yield StreamChunk(content=content, finish_reason=finish)
+                    if content or finish or usage:
+                        yield StreamChunk(content=content, finish_reason=finish, metadata=usage)
         except httpx.HTTPError as e:
             raise_typed_http_error("NVIDIA NIM", e, "streaming completion")
 

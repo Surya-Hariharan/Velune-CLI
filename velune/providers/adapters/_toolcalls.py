@@ -28,6 +28,24 @@ def attach_openai_tools(payload: dict[str, Any], request: InferenceRequest) -> N
             payload["tool_choice"] = request.tool_choice
 
 
+def openai_usage(data: Any) -> dict[str, Any]:
+    """``StreamChunk.metadata`` for the token counts on an OpenAI-format stream frame.
+
+    Empty when the frame carries none. Groq puts them under ``x_groq``.
+    """
+    if not isinstance(data, dict):
+        return {}
+    usage = data.get("usage") or (data.get("x_groq") or {}).get("usage")
+    if not isinstance(usage, dict) or usage.get("prompt_tokens") is None:
+        return {}
+    return {
+        "usage": {
+            "prompt_tokens": usage["prompt_tokens"],
+            "completion_tokens": usage.get("completion_tokens") or 0,
+        }
+    }
+
+
 def parse_openai_tool_calls(message: dict[str, Any]) -> list[ToolCall] | None:
     """Normalize an OpenAI response ``message.tool_calls`` array.
 

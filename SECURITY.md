@@ -140,7 +140,8 @@ toward that goal; they reduce risk and do not eliminate it.
 ### Execution modes
 
 - **Manual** (default) asks before every change.
-- **Plan** writes a plan and changes no project files until you approve it.
+- **Plan** writes a plan and changes no project files until you approve it. The model may still save a
+  short note to Velune's own memory (see [What Velune remembers](#what-velune-remembers)).
 - **Auto** creates, edits and deletes files and runs commands inside the project
   without asking. In every mode, actions outside the project folder, high-risk
   operations (for example `git reset --hard`, `git clean`, force-push, recursive
@@ -356,6 +357,27 @@ beyond that mount. It is **opt-in and off by default**:
   are distinguished by the path hash.
 - Switching workspaces closes the old storage handles before the services are
   bound to the new root.
+
+### What Velune remembers
+
+Memories and recorded turns are plain text in SQLite files under `<app-data>`, readable by your user account.
+Nothing is uploaded, but recalled text becomes part of the prompt sent to the model you use.
+
+- **Secrets.** Recognisable passwords and API keys are masked before a turn is stored, and saving a memory
+  that contains one is refused. Turns stored by older versions are masked in the background and are not
+  recalled until that is done. Masking works on known patterns and can miss an unusual secret.
+- **Local models.** Turns held with a local model are not recalled for a cloud model or returned to MCP
+  clients. Turns from before this was recorded count as local. Saved memories go to whichever model is active.
+- **Automatic saving.** The `remember` tool lets the chat model save without asking, in every mode, Plan
+  included. The permission gate decides it as its own action type (`WRITE_MEMORY`). A save is limited to 300
+  characters, 3 per turn and 200 per project. It cannot reach other projects, be pinned, or change a memory
+  of yours. It is refused if it looks like a secret or a prompt injection. Council agents, `velune ask` and
+  MCP clients do not have the tool. `/memory auto off` disables it.
+- **What remains.** A web page or file could still talk the model into saving a false *fact*. Such a memory is
+  recalled as untrusted data, never as an instruction, and every save is shown as it happens.
+  `/memory forget auto` deletes them all.
+- **Deleting.** Forgotten text is overwritten in the database and removed from the search indexes. Saved
+  transcripts in `~/.velune/sessions` are separate files and are not touched.
 
 ### Local lifecycle commands
 

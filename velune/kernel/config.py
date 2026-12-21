@@ -45,6 +45,14 @@ class ContextConfig(BaseModel):
     max_tokens: int = 128000
 
 
+class MemoryConfig(BaseModel):
+    """What Velune remembers between sessions."""
+
+    #: Let the chat model save short facts about the project without asking. Each save is
+    #: announced. ``/memory auto off`` turns it off.
+    auto_save: bool = True
+
+
 class RetrievalConfig(BaseModel):
     """Hybrid retrieval fusion weightings."""
 
@@ -461,6 +469,7 @@ class VeluneConfig(BaseSettings):
     project: ProjectConfig = Field(default_factory=ProjectConfig)
     workspace: WorkspaceConfig = Field(default_factory=WorkspaceConfig)
     context: ContextConfig = Field(default_factory=ContextConfig)
+    memory: MemoryConfig = Field(default_factory=MemoryConfig)
     retrieval: RetrievalConfig = Field(default_factory=RetrievalConfig)
     execution: ExecutionConfig = Field(default_factory=ExecutionConfig)
     providers: ProvidersConfig = Field(default_factory=ProvidersConfig)

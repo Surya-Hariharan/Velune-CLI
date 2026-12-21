@@ -20,6 +20,7 @@ from velune.cli.handlers.tool_chat import (
 )
 from velune.cli.interrupts import InterruptController
 from velune.cli.modes import SessionMode
+from velune.cli.session_stats import SessionStats
 from velune.context.budget import ContextBudget
 from velune.core.errors.provider import (
     InferenceError,
@@ -129,7 +130,7 @@ def _fake_repl(tmp_path: Path, *, registry: ToolRegistry | None, native_tools: b
         _hook_dispatcher=None,
         _session_id="testsess",
         _episodic_session_id=None,
-        _tool_call_count=0,
+        _stats=SessionStats(),
     )
 
 
@@ -220,7 +221,7 @@ async def test_run_tool_chat_happy_path(tmp_path):
     assert result is not None
     assert result.content == "the answer"
     assert result.invocations[0].result == "peeked"
-    assert repl._tool_call_count == 1
+    assert repl._stats.tool_calls == 1
 
 
 async def test_run_tool_chat_falls_back_on_first_turn_rejection(tmp_path):

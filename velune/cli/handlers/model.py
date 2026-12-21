@@ -10,6 +10,7 @@ from rich.table import Table
 
 from velune.cli import design
 from velune.models.identity import model_endpoint, model_key, same_model
+from velune.providers.connections import disconnected
 from velune.providers.registry import provider_for
 
 if TYPE_CHECKING:
@@ -76,14 +77,39 @@ MOVED_TO_CONNECT = frozenset(
 )
 
 
+async def sync_local_models(repl: VeluneREPL) -> bool:
+    """Use the same reconciliation for typed commands and the live picker."""
+    from velune.models.registry import ModelCapabilityRegistry
+
+    try:
+        registry = repl.container.get("runtime.model_registry")
+        if not isinstance(registry, ModelCapabilityRegistry):
+            return False
+        changed = await registry.sync_ollama_store()
+        active = getattr(repl, "active_model", None)
+        if active and active.provider_id == "ollama" and active.metadata.get("root"):
+            if registry.get(active.model_id, "ollama") is None:
+                repl.active_model = None
+                from velune.cli.model_prefs import clear_active_model, load_active_model
+
+                pref = load_active_model()
+                if pref and pref.provider_id == "ollama" and pref.model_id == active.model_id:
+                    clear_active_model()
+        return changed
+    except Exception as exc:
+        _log.debug("Cannot refresh Ollama stores: %s", exc)
+        return False
+
+
 async def cmd_model(repl: VeluneREPL, args: str) -> None:
     parts = args.strip().split(None, 1)
     sub = parts[0].lower() if parts else ""
     rest = parts[1].strip() if len(parts) > 1 else ""
-    if sub == "use":
-        return await _model_use(repl, rest)
     if sub == "list":
         return await cmd_models(repl, "")
+    await sync_local_models(repl)
+    if sub == "use":
+        return await _model_use(repl, rest)
     if sub == "status":
         return await _model_status(repl)
     if sub == "remove":
@@ -93,8 +119,8 @@ async def cmd_model(repl: VeluneREPL, args: str) -> None:
         # rather than treating the word as the start of a chat message.
         repl.console.print(
             f"[{design.WARN}]/model {sub} has moved.[/{design.WARN}] "
-            f"[{design.FAINT}]→ /connect finds, locates and connects models "
-            f"(Ollama, LM Studio, external drives). /model only switches.[/{design.FAINT}]"
+            f"[{design.MUTED}]→ /connect finds, locates and connects models "
+            f"(Ollama, LM Studio, external drives). /model only switches.[/{design.MUTED}]"
         )
         return
 
@@ -128,7 +154,7 @@ async def cmd_model(repl: VeluneREPL, args: str) -> None:
     else:
         leftover_text = ""
 
-    models = model_registry.list_all()
+    models = [m for m in model_registry.list_all() if not disconnected(m.provider_id)]
     if not models:
         _print_no_models_guidance(repl, has_registered_models=False)
         return
@@ -215,13 +241,6 @@ async def _show_model_picker(
     from velune.cli.autocomplete import fuzzy_score
     from velune.cli.model_prefs import load_favorites, load_recents, toggle_favorite
     from velune.core.types.model import CapabilityLevel, ModelCapabilityProfile, ModelDescriptor
-    from velune.providers.ollama_manager import OllamaManager
-
-    # Pre-fetch local Ollama models to check downloaded status
-    try:
-        local_ollama_names = await OllamaManager().list_local_models()
-    except Exception:
-        local_ollama_names = []
 
     selected_index = [0]
     filter_text = [""]
@@ -259,6 +278,8 @@ async def _show_model_picker(
         all_models = list(models)
         registered_ids = {m.model_id.lower() for m in all_models}
         for rec in RECOMMENDED_MODELS:
+            if rec["provider_id"] == "ollama" or disconnected(rec["provider_id"]):
+                continue
             if rec["model_id"].lower() not in registered_ids:
                 caps_list = rec["capabilities"]
                 if isinstance(caps_list, list):
@@ -323,14 +344,7 @@ async def _show_model_picker(
             is_rec = mid in recents
 
             # Determine if installed/connected
-            is_installed = False
-            if m.is_local:
-                is_installed = any(
-                    m.model_id.lower() in name.lower() or name.lower() in m.model_id.lower()
-                    for name in local_ollama_names
-                )
-            else:
-                is_installed = m.provider_id in connected_providers
+            is_installed = m.is_local or m.provider_id in connected_providers
 
             if is_fav:
                 favs_group.append(m)
@@ -381,7 +395,7 @@ async def _show_model_picker(
                         "type": "placeholder",
                         "category": cat_name,
                         "model": None,
-                        "text": FormattedText([(f"fg:{design.FAINT}", placeholder_text)]),
+                        "text": FormattedText([(f"fg:{design.MUTED}", placeholder_text)]),
                     }
                 )
             else:
@@ -451,14 +465,7 @@ async def _show_model_picker(
             is_cur = same_model(m, repl.active_model)
 
             # Determine if installed/connected
-            is_installed = False
-            if m.is_local:
-                is_installed = any(
-                    m.model_id.lower() in name.lower() or name.lower() in m.model_id.lower()
-                    for name in local_ollama_names
-                )
-            else:
-                is_installed = m.provider_id in connected_providers
+            is_installed = m.is_local or m.provider_id in connected_providers
 
             status = (
                 "active"
@@ -476,7 +483,7 @@ async def _show_model_picker(
             status_color = {
                 "active": design.OK,
                 "installed": design.SECONDARY,
-            }.get(status, design.FAINT)
+            }.get(status, design.MUTED)
 
             model_name_style = _sel(f"bold fg:{design.ACCENT}", is_sel)
             star_style = _sel(f"fg:{design.ACCENT}", is_sel)
@@ -484,13 +491,13 @@ async def _show_model_picker(
             ctx_style = _sel(f"fg:{design.SECONDARY}", is_sel)
             speed_style = _sel(f"fg:{design.INFO}", is_sel)
             status_style = _sel(f"fg:{status_color}", is_sel)
-            caps_style = _sel(f"fg:{design.FAINT}", is_sel)
+            caps_style = _sel(f"fg:{design.MUTED}", is_sel)
 
             has_reasoning = check_reasoning(m)
             has_vision = check_vision(m)
 
-            r_style = _sel(f"fg:{design.OK if has_reasoning else design.FAINT}", is_sel)
-            v_style = _sel(f"fg:{design.OK if has_vision else design.FAINT}", is_sel)
+            r_style = _sel(f"fg:{design.OK if has_reasoning else design.MUTED}", is_sel)
+            v_style = _sel(f"fg:{design.OK if has_vision else design.MUTED}", is_sel)
 
             # 1. Star + Selection prefix + Name (34 chars total)
             is_fav = m.model_id in favorites
@@ -632,7 +639,20 @@ async def _show_model_picker(
 
     from velune.cli.interactive import host
 
-    await host.run_over(app)
+    async def follow_store() -> None:
+        while True:
+            await asyncio.sleep(1)
+            if await sync_local_models(repl):
+                registry = repl.container.get("runtime.model_registry")
+                models[:] = [m for m in registry.list_all() if not disconnected(m.provider_id)]
+                app.invalidate()
+
+    watch = asyncio.create_task(follow_store())
+    try:
+        await host.run_over(app)
+    finally:
+        watch.cancel()
+        await asyncio.gather(watch, return_exceptions=True)
     return result[0]
 
 
@@ -642,7 +662,8 @@ async def cmd_models(repl: VeluneREPL, args: str) -> None:
     model_registry = repl._require("runtime.model_registry", "model registry")
     if model_registry is None:
         return
-    all_models = model_registry.list_all()
+    await sync_local_models(repl)
+    all_models = [m for m in model_registry.list_all() if not disconnected(m.provider_id)]
 
     from velune.cli import ui
 
@@ -743,6 +764,13 @@ async def _pick_server(repl: VeluneREPL, model: ModelDescriptor) -> ModelDescrip
         path = await asyncio.to_thread(moe_file, model)
         if path is None:
             return model
+        if disconnected("velune-engine"):
+            if strict:
+                repl.console.print(
+                    "Engine disconnected. Use /connect velune-engine to restore protected routing."
+                )
+                return None
+            return model
         # The first hardware assessment measures available memory at server startup.
         if engine_manager.is_installed():
             await _free_memory(repl, repl.active_model, "velune-engine")
@@ -808,6 +836,11 @@ async def activate_model(repl: VeluneREPL, model: ModelDescriptor) -> None:
     when the provider has no usable credential at all. See
     :func:`_activation_blocker` for exactly what is and isn't checked.
     """
+    if disconnected(model.provider_id):
+        repl.console.print(
+            f"Provider disconnected. Use /connect {model.provider_id}.", markup=False
+        )
+        return
     blocker = _activation_blocker(model)
     if blocker is not None:
         from velune.cli import design
@@ -906,7 +939,7 @@ def restore_active_model(repl: VeluneREPL) -> None:
     from velune.cli.model_prefs import load_active_model
 
     pref = load_active_model()
-    if pref is None:
+    if pref is None or disconnected(pref.provider_id):
         return
     try:
         registry = repl.container.get("runtime.model_registry")
@@ -951,6 +984,7 @@ async def _model_use(repl: VeluneREPL, name: str) -> None:
         # Not catalogued yet (fresh launch, server just started): look once more.
         try:
             await registry.refresh()
+            await sync_local_models(repl)
         except Exception as exc:
             _log.debug("discovery during /model use failed: %s", exc)
         model, several = _lookup(repl, registry, name)

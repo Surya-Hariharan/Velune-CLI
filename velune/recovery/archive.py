@@ -48,8 +48,10 @@ from pathlib import Path
 from velune.core.paths import (
     COGNITIVE_DB_NAME,
     LANCEDB_STORE_NAME,
+    USER_MEMORY_DB_NAME,
     cognitive_db_path,
     lancedb_store_path,
+    user_memory_db_path,
 )
 from velune.core.trust import trust_file_path
 
@@ -260,7 +262,13 @@ def _backup_providers(stage: Path, with_secrets: bool, passphrase: str | None) -
 
 def _backup_memory(stage: Path, workspace: Path) -> dict:
     out = stage / "memory"
-    summary: dict = {"db": False, "lancedb": False}
+    summary: dict = {"db": False, "lancedb": False, "user_db": False}
+
+    user_path = user_memory_db_path()
+    if user_path.is_file():
+        out.mkdir(parents=True, exist_ok=True)
+        _copy_sqlite_consistent(user_path, out / USER_MEMORY_DB_NAME)
+        summary["user_db"] = True
 
     db_path = cognitive_db_path(workspace)
     if db_path.is_file():
@@ -435,6 +443,18 @@ def _restore_memory(
             restored,
             skipped,
             label="cognitive DB",
+        )
+
+    user_src = extract / "memory" / USER_MEMORY_DB_NAME
+    if user_src.is_file():
+        _place_file(
+            user_src,
+            user_memory_db_path(),
+            overwrite,
+            dry_run,
+            restored,
+            skipped,
+            label="user memories",
         )
 
     lance_src = extract / "memory" / LANCEDB_STORE_NAME

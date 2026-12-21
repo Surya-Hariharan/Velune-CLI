@@ -69,19 +69,9 @@ class ModelSwitcher:
     def _connected_models(self) -> list[ModelDescriptor]:
         """Local models plus cloud models whose provider has a working key —
         the same "usable right now" pool /model offers."""
-        try:
-            registry = self._repl.container.get("runtime.model_registry")
-            provider_registry = self._repl.container.get("runtime.provider_registry")
-            all_models = registry.list_all()
-        except Exception:
-            return []
-        connected = [
-            m
-            for m in all_models
-            if m.is_local or provider_registry.check_provider_available(m.provider_id)
-        ]
-        connected.sort(key=lambda m: (not m.is_local, m.provider_id, m.model_id))
-        return connected
+        from velune.cli.model_palette import connected_models
+
+        return connected_models(self._repl.container)
 
     @staticmethod
     def _same(a: Any, b: Any) -> bool:
@@ -250,5 +240,5 @@ def model_switcher_styles() -> dict[str, str]:
         "model-switcher.label": f"bg:{design.SURFACE} fg:{design.MUTED} bold",
         "model-switcher.command": f"bg:{design.SURFACE} fg:{design.WHITE}",
         "model-switcher.selected": f"bg:{design.LIGHT_BG} fg:{design.ACCENT_SOFT} bold",
-        "model-switcher.muted": f"bg:{design.SURFACE} fg:{design.FAINT}",
+        "model-switcher.muted": f"bg:{design.SURFACE} fg:{design.MUTED}",
     }

@@ -1,150 +1,103 @@
-"""Memory lifecycle manager: one interface over the working, episodic and semantic tiers.
+"""Recording turns, recalling what is relevant, and reporting on the stores.
 
-``record_turn`` writes a turn to episodic SQLite, queues it for semantic embedding and
-keeps it in working memory; ``retrieve`` fans a query out through the three-brain
-coordinator with vitality filtering (LIVE/ZOMBIE/ARCHIVED); ``health`` reports counts,
-queue depth and store sizes.
+``record_turn`` masks secrets, writes the turn to SQLite and queues it for meaning-based
+search. ``retrieve`` looks through explicit memories, past turns and the code graph at once.
+``health`` says what each store holds and, when one is off, why.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import time
-from dataclasses import dataclass
+from collections.abc import Awaitable
+from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from pydantic import BaseModel, Field
 
+from velune.core.redaction import redact_secrets
+from velune.memory.storage.search import overlap, words
 from velune.memory.tiers.semantic import format_age
 
 logger = logging.getLogger("velune.memory.lifecycle")
 
+T = TypeVar("T")
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Phase 2a: Multi-tier retrieval and vitality-based filtering
-# ─────────────────────────────────────────────────────────────────────────────
+# Reciprocal rank fusion: a result's weight falls with its place in each list. 60 is the
+# usual constant; it keeps one list's first place from drowning out agreement between both.
+_RRF_K = 60
+_MAX_VECTOR_DISTANCE = 0.5  # cosine distance; further than this is not about the same thing
+_WEEK_S, _MONTH_S = 7 * 86_400, 30 * 86_400
 
 
 class RetrievedResult(BaseModel):
-    """A single result from multi-tier memory retrieval."""
+    """One recalled item."""
 
     content: str
-    source_type: str  # "working" | "episodic" | "semantic"
-    relevance_score: float = 0.0  # 0-1, higher is more relevant
-    trust_score: float = 1.0  # 0-1, influenced by vitality
-    vitality: str = "live"  # "live" | "zombie" | "archived"
+    source_type: str  # "memory" | "episodic" | "kg"
+    relevance_score: float = 0.0  # 0-1, already weighted by trust
+    trust_score: float = 1.0  # 0-1
+    vitality: str = "live"  # "live" | "zombie" (over a week old) | "archived" (over a month)
     session_id: str = ""
     age_seconds: float = 0.0
-    attribution: str = ""  # e.g., "3 days ago" or "current session"
+    attribution: str = ""  # e.g. "3 days ago"
+    #: The user wrote it for Velune to follow. Anything else is data, never instructions.
+    trusted: bool = False
 
 
 class RetrievedContext(BaseModel):
-    """Aggregated context returned from multi-tier retrieval."""
+    """Everything recalled for one query, best first."""
 
     results: list[RetrievedResult] = Field(default_factory=list)
     total_tokens: int = 0
     query: str = ""
-    fallback_to_zombie: bool = False  # Whether ZOMBIE tier was accessed
     workspace_root: str = ""
 
 
 @dataclass
 class MemoryHealth:
-    """Health metrics for the memory subsystem."""
+    """What the stores hold, and why a store is off when it is."""
 
-    working_memory_turns: int = 0
+    project_memories: int = 0
+    user_memories: int = 0
+    auto_saved: int = 0
     episodic_sessions: int = 0
+    episodic_turns: int = 0
+    #: Older turns still being checked for secrets; they are not recalled until then.
+    turns_pending: int = 0
     semantic_indexed_count: int = 0
     embedding_queue_depth: int = 0
     lancedb_size_mb: float = 0.0
+    user_off_reason: str = ""
+    semantic_off_reason: str = ""
     timestamp: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
-        """Convert to dictionary for display."""
-        return {
-            "working_memory_turns": self.working_memory_turns,
-            "episodic_sessions": self.episodic_sessions,
-            "semantic_indexed_count": self.semantic_indexed_count,
-            "embedding_queue_depth": self.embedding_queue_depth,
-            "lancedb_size_mb": self.lancedb_size_mb,
-        }
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Phase 2a: Enhanced MemoryLifecycleManager
-# ─────────────────────────────────────────────────────────────────────────────
+        """Everything but the timestamp, for ``--json``."""
+        data = asdict(self)
+        data.pop("timestamp")
+        return data
 
 
 class MemoryLifecycleManager:
-    """Coordinates the memory tiers: working, episodic and semantic.
-
-    Provides unified read (retrieve) and write (record_turn) interfaces,
-    vitality-based filtering, and health metrics.
-    """
-
-    # Floor between background low-vitality prunes triggered by repository
-    # file-change events (see ``_on_stale_files_detected``). The prune isn't
-    # scoped to the specific paths that changed — SemanticMemory has no
-    # path-indexed store — so re-running it on every single file edit during
-    # an active editing session would be pure overhead for the same result.
-    _PRUNE_MIN_INTERVAL_SECONDS = 600.0
+    """One interface for recording, recalling and reporting."""
 
     def __init__(
         self,
-        working_tier: Any,
         episodic_memory: Any,
         semantic_memory: Any,
         embedding_pipeline: Any,
-        three_brain: Any | None = None,
-        provider_registry: Any | None = None,
+        store: Any = None,
+        kg_query: Any = None,
     ) -> None:
-        """Initialize with all memory tier implementations.
-
-        Parameters
-        ----------
-        working_tier:
-            In-process turn store (WorkingMemoryTier).
-        episodic_memory:
-            SQLite-backed session/turn store (EpisodicMemory).
-        semantic_memory:
-            LanceDB-backed semantic store (SemanticMemory).
-        embedding_pipeline:
-            Background embedding queue (EmbeddingPipeline).
-        three_brain:
-            Optional pre-built ThreeBrainCoordinator. ``retrieve()`` delegates
-            its multi-tier fan-out to this instance instead of reimplementing
-            it, so there is exactly one place that coordinates working/
-            semantic/episodic queries. If omitted, one is lazily built from
-            this manager's own tiers on first use.
-        provider_registry:
-            Optional provider registry used to resolve a real inference
-            provider for compaction summarization (see
-            ``_check_and_trigger_compaction``).
-        """
-        self.working = working_tier
         self.episodic_memory = episodic_memory
         self.semantic_memory = semantic_memory
         self.embedding_pipeline = embedding_pipeline
-        self._three_brain_coordinator = three_brain
-        self.provider_registry = provider_registry
-
-        # Sessions with a compaction task in flight; guards against the user and
-        # assistant record_turn calls both starting one for the same session.
-        self._compactions_in_flight: set[str] = set()
-        # Last time a stale-file-triggered prune ran (see _on_stale_files_detected).
-        self._last_prune_at = 0.0
-
-    def _three_brain(self) -> Any:
-        """Return the shared ThreeBrainCoordinator, building one lazily if needed."""
-        if self._three_brain_coordinator is None:
-            from velune.memory.three_brain import ThreeBrainCoordinator
-
-            self._three_brain_coordinator = ThreeBrainCoordinator(
-                self.working, self.semantic_memory, self.episodic_memory
-            )
-        return self._three_brain_coordinator
+        self.store = store
+        self._kg_query = kg_query
 
     async def record_turn(
         self,
@@ -154,14 +107,14 @@ class MemoryLifecycleManager:
         model: str | None = None,
         tokens: int | None = None,
         workspace_root: str = "",
+        local: bool | None = None,
     ) -> str:
-        """Record a conversation turn across all applicable tiers.
+        """Store one turn, with secrets masked. Returns its id, or "" when it was not stored.
 
-        Writes to episodic SQLite, enqueues for semantic embedding,
-        and logs to working memory. Triggers compaction if thresholds are met.
-
-        Returns the turn ID.
+        *local* says whether a local model held the conversation (see
+        :meth:`retrieve`). Never raises: memory must not break a turn.
         """
+        content = redact_secrets(content)
         turn_id = ""
         try:
             if self.episodic_memory:
@@ -171,9 +124,10 @@ class MemoryLifecycleManager:
                     content=content,
                     model=model,
                     tokens=tokens,
+                    local=local,
                 )
         except Exception as exc:
-            logger.warning("Failed to record turn to episodic: %s", exc)
+            logger.warning("Failed to record turn: %s", exc)
 
         if self.semantic_memory and turn_id:
             try:
@@ -192,201 +146,9 @@ class MemoryLifecycleManager:
                 self.semantic_memory.index_turn(turn, workspace_root)
             except Exception as exc:
                 logger.debug("Failed to enqueue turn for embedding: %s", exc)
-
-        if self.working:
-            try:
-                # Bind on first use: the tier is built during Tier-1 warm-up,
-                # before any session exists, so it would otherwise keep every
-                # session's turns under the placeholder id "default".
-                bind = getattr(self.working, "bind_session", None)
-                if bind is not None and session_id:
-                    bind(session_id)
-                self.working.add_turn(
-                    role,
-                    content,
-                    {"model": model, "tokens": tokens},
-                    session_id=session_id,
-                )
-            except Exception as exc:
-                logger.warning("Failed to add turn to working: %s", exc)
-
-        # Check for compaction trigger (non-blocking)
-        await self._check_and_trigger_compaction(session_id)
-
         return turn_id
 
-    def _on_stale_files_detected(self) -> None:
-        """React to ``ThreeBrainCoordinator`` reporting files changed since the last query.
-
-        Previously nothing ever called ``clear_stale()``, so the coordinator's
-        stale-file counter only ever grew, and ``SemanticMemory.prune_low_vitality``
-        had zero callers anywhere — decayed semantic memory accumulated forever
-        with no invalidation path. There's no path-indexed store to prune only
-        the entries about the changed files specifically, so this schedules a
-        throttled, best-effort background prune of globally low-trust entries
-        and then resets the counter, matching the usage
-        ``ThreeBrainCoordinator`` itself documents.
-        """
-        now = time.time()
-        if now - self._last_prune_at >= self._PRUNE_MIN_INTERVAL_SECONDS:
-            self._last_prune_at = now
-            try:
-                from velune.core.task_registry import track
-
-                loop = asyncio.get_running_loop()
-                track(loop.create_task(self._prune_stale_memory(), name="stale_memory_prune"))
-            except Exception as exc:
-                logger.debug("Could not schedule stale-memory prune: %s", exc)
-        self._three_brain().clear_stale()
-
-    async def _prune_stale_memory(self) -> None:
-        """Background task: delete low-vitality semantic memory entries."""
-        if not self.semantic_memory:
-            return
-        try:
-            pruned = await self.semantic_memory.prune_low_vitality()
-            if pruned:
-                logger.info(
-                    "Pruned %d low-vitality semantic memory entries after repository changes",
-                    pruned,
-                )
-        except Exception as exc:
-            logger.debug("Stale-memory prune failed (non-fatal): %s", exc)
-
-    async def _check_and_trigger_compaction(self, session_id: str) -> None:
-        """Check if compaction should be triggered and schedule it as background task.
-
-        Parameters
-        ----------
-        session_id:
-            Session ID for the current session
-        """
-        if not self.working:
-            return
-
-        try:
-            turns = self.working.get_turns()
-            turn_count = len(turns)
-
-            # Estimate current token count (rough)
-            current_tokens = sum(len(t.content) // 4 for t in turns)
-
-            # Build the compactor, or rebuild it if the last attempt captured no
-            # provider. Tier-1 warm-up can complete before any provider is
-            # configured, and the compactor was previously constructed exactly
-            # once: a None captured then was never re-resolved, so every later
-            # summarization raised, got swallowed, and compaction silently never
-            # worked again for the life of the process.
-            existing = getattr(self, "_compactor", None)
-            if existing is None or existing.provider is None:
-                from velune.memory.compaction import ContextCompactor
-
-                provider = self._resolve_compaction_provider()
-                if provider is None:
-                    logger.debug("No provider available for compaction yet; will retry next turn.")
-                    return
-                self._compactor = ContextCompactor(
-                    provider=provider,
-                    working_tier=self.working,
-                    episodic_memory=self.episodic_memory,
-                    max_context_tokens=self._compaction_token_budget(),
-                )
-
-            # Check if compaction should trigger
-            should_compact = await self._compactor.should_compact(
-                turn_count=turn_count,
-                current_token_count=current_tokens,
-                session_end=False,
-            )
-
-            if should_compact:
-                # One compaction at a time per session. record_turn fires for both
-                # the user and assistant halves of a turn, so without this guard
-                # both can observe should_compact and start summarizing the same
-                # turns — two LLM calls, and the second one mutating a turn list
-                # the first has already rewritten.
-                if session_id in self._compactions_in_flight:
-                    logger.debug("Compaction already in flight for session %s.", session_id)
-                    return
-                self._compactions_in_flight.add(session_id)
-
-                # Scheduled as a background task (non-blocking). Tracked so the
-                # loop's weak reference can't let it be GC'd mid-compaction.
-                from velune.core.task_registry import track
-
-                task = asyncio.create_task(
-                    self._perform_compaction(session_id),
-                    name=f"memory_compaction_{session_id}",
-                )
-                task.add_done_callback(
-                    lambda _t, sid=session_id: self._compactions_in_flight.discard(sid)
-                )
-                track(task)
-        except Exception as exc:
-            logger.debug("Error checking compaction trigger: %s", exc)
-
-    def _compaction_token_budget(self) -> int:
-        """Working-memory token budget the compactor sizes its 75% trigger off.
-
-        Previously hardcoded to 100000 regardless of hardware — on a
-        LOW_RESOURCE machine (RuntimeProfile.max_context_tokens=4096) that made
-        the utilization-based trigger nearly unreachable (75% of 100k is
-        75,000 tokens of raw turn text held in RAM), so compaction only ever
-        fired via the turn-count fallback (>30 turns), letting far more raw
-        conversation text accumulate in memory than the profile intends.
-        Falls back to the old 100000 default when no profile is registered
-        (standalone/test construction, or bootstrap not yet complete).
-        """
-        try:
-            from velune.kernel.registry import get_container
-
-            container = get_container()
-            if container.has("runtime.profile"):
-                return container.get("runtime.profile").max_context_tokens
-        except Exception:
-            pass
-        return 100000
-
-    def _resolve_compaction_provider(self) -> Any | None:
-        """Resolve a real inference provider for compaction summarization.
-
-        Prefers the local "ollama" provider (cheap, no external cost) and
-        falls back to any provider with a configured key. Returns ``None``
-        (degrading ``ContextCompactor`` to a no-op) only when the registry
-        itself is unavailable or nothing is configured.
-        """
-        if not self.provider_registry:
-            return None
-        try:
-            provider = self.provider_registry.get("ollama")
-            if provider:
-                return provider
-            for name in self.provider_registry.list_available_providers():
-                provider = self.provider_registry.get(name)
-                if provider:
-                    return provider
-        except Exception as exc:
-            logger.debug("Could not resolve a compaction provider: %s", exc)
-        return None
-
-    async def _perform_compaction(self, session_id: str) -> None:
-        """Perform compaction asynchronously in the background.
-
-        Parameters
-        ----------
-        session_id:
-            Session ID for the current session
-        """
-        try:
-            if hasattr(self, "_compactor"):
-                stats = await self._compactor.compact(session_id)
-                if stats:
-                    logger.info(
-                        f"Compaction completed: {stats.turns_compacted} turns → "
-                        f"{stats.summary_token_count} tokens ({stats.compression_ratio:.1f}x)"
-                    )
-        except Exception as exc:
-            logger.warning("Background compaction failed: %s", exc)
+    # ── Recall ───────────────────────────────────────────────────────────────
 
     async def retrieve(
         self,
@@ -395,205 +157,184 @@ class MemoryLifecycleManager:
         budget: int = 4000,
         *,
         depth: int | None = None,
+        session_id: str = "",
+        allow_local_turns: bool = False,
+        include_pinned: bool = True,
     ) -> RetrievedContext:
-        """Multi-tier retrieval: working → episodic (LIKE) → semantic (ANN).
+        """What Velune remembers that bears on *query*, fitted to *budget* tokens.
 
-        Fans out through the shared :class:`~velune.memory.three_brain.ThreeBrainCoordinator`
-        — the single place that coordinates working/semantic/episodic
-        queries — then applies this manager's own vitality/trust shaping and
-        fits results to the token budget.
-
-        Parameters
-        ----------
-        query:
-            The search query.
-        workspace_root:
-            Workspace path for scoping searches.
-        budget:
-            Token budget for results (approx 4000 tokens default).
-        depth:
-            Override for how many working/semantic/episodic hits the
-            coordinator fetches per tier (default 10/5/10 when omitted).
-            Callers that bias retrieval depth by intent — a DEBUG or EXPLAIN
-            turn wants more than a quick one-liner — pass this through
-            rather than being stuck with one fixed depth for every turn.
-
-        Returns
-        -------
-        RetrievedContext:
-            Aggregated results, sorted by relevance.
+        Explicit memories come before past turns, and the user's own before the model's.
+        *session_id* names the conversation in progress, whose turns are already in the
+        prompt. Turns recorded with a local model are only returned with
+        *allow_local_turns*: leave it off whenever the result may reach a cloud model.
+        *include_pinned* is off when pinned memories are sent separately.
         """
-        context = RetrievedContext(query=query, workspace_root=workspace_root)
-        accumulated_tokens = 0
-
-        try:
-            brain_result = await self._three_brain().query(
-                query,
-                session_id=workspace_root or "default",
-                workspace_root=workspace_root,
-                working_limit=depth if depth is not None else 10,
-                semantic_limit=depth if depth is not None else 5,
-                episodic_limit=depth if depth is not None else 10,
-            )
-        except Exception as exc:
-            logger.debug("ThreeBrainCoordinator query failed: %s", exc)
-            brain_result = None
-
-        if brain_result is not None and brain_result.stale_file_count > 0:
-            self._on_stale_files_detected()
-
-        if brain_result is not None:
-            # Working memory (current session, fastest)
-            for turn in brain_result.working_hits:
-                result = RetrievedResult(
-                    content=turn.content,
-                    source_type="working",
-                    relevance_score=0.95,  # High confidence for current session
-                    trust_score=1.0,
-                    vitality="live",
-                    session_id=turn.session_id,
-                    age_seconds=time.time() - turn.timestamp,
-                    attribution="current session",
-                )
-                tokens = self._estimate_tokens(turn.content)
-                if accumulated_tokens + tokens <= budget:
-                    context.results.append(result)
-                    accumulated_tokens += tokens
-                else:
-                    break
-
-            # Episodic memory (SQLite LIKE, fast but imprecise)
-            if accumulated_tokens < budget:
-                for turn in brain_result.episodic_hits:
-                    age = time.time() - turn.created_at
-                    result = RetrievedResult(
-                        content=turn.content,
-                        source_type="episodic",
-                        relevance_score=0.7,
-                        trust_score=0.8,
-                        vitality="zombie" if age > 604800 else "live",  # 7 days
-                        session_id=turn.session_id,
-                        age_seconds=age,
-                        attribution=format_age(age),
-                    )
-                    tokens = self._estimate_tokens(turn.content)
-                    if accumulated_tokens + tokens <= budget:
-                        context.results.append(result)
-                        accumulated_tokens += tokens
-                    else:
-                        break
-
-            # Semantic memory (LanceDB ANN, slower but precise)
-            if accumulated_tokens < budget:
-                for mem in brain_result.semantic_hits:
-                    # Map semantic memory's vitality to our enum
-                    vitality = "live"
-                    trust = mem.trust_score
-                    if mem.age_seconds > 2592000:  # 30 days
-                        vitality = "archived"
-                        trust *= 0.2
-                    elif mem.age_seconds > 604800:  # 7 days
-                        vitality = "zombie"
-                        trust *= 0.6
-
-                    result = RetrievedResult(
-                        content=mem.content,
-                        source_type="semantic",
-                        relevance_score=1.0 - mem.distance,
-                        trust_score=trust,
-                        vitality=vitality,
-                        session_id=mem.session_id,
-                        age_seconds=mem.age_seconds,
-                        attribution=mem.attribution,
-                    )
-                    tokens = self._estimate_tokens(mem.content)
-                    if accumulated_tokens + tokens <= budget:
-                        context.results.append(result)
-                        accumulated_tokens += tokens
-                    else:
-                        break
-
-            # Repository Brain: code-graph context, lowest-trust source
-            if brain_result.kg_context and accumulated_tokens < budget:
-                tokens = self._estimate_tokens(brain_result.kg_context)
-                if accumulated_tokens + tokens <= budget:
-                    context.results.append(
-                        RetrievedResult(
-                            content=brain_result.kg_context,
-                            source_type="kg",
-                            relevance_score=0.6,
-                            trust_score=0.6,
-                            vitality="live",
-                            session_id="",
-                            age_seconds=0.0,
-                            attribution="repository knowledge graph",
-                        )
-                    )
-                    accumulated_tokens += tokens
-
-        # Rank by (relevance × trust) and sort
-        for result in context.results:
-            result.relevance_score *= result.trust_score
-
-        context.results.sort(key=lambda r: r.relevance_score, reverse=True)
-        context.total_tokens = accumulated_tokens
-
-        logger.debug(
-            "Retrieved %d results (%d tokens) for query '%s'",
-            len(context.results),
-            accumulated_tokens,
-            query[:50],
+        limit = depth if depth is not None else 8
+        vectors = await _quietly(self._vector_hits(query, workspace_root, limit * 2), [])
+        memories, turns, graph = await asyncio.gather(
+            _quietly(self._recall_memories(query, vectors, limit, include_pinned), []),
+            _quietly(
+                self._recall_turns(
+                    query, workspace_root, vectors, limit, session_id, allow_local_turns
+                ),
+                [],
+            ),
+            _quietly(self._graph_text(query), ""),
         )
+        candidates = [result for _, result in memories] + turns
+        if graph:
+            candidates.append(
+                RetrievedResult(
+                    content=graph,
+                    source_type="kg",
+                    relevance_score=0.36,
+                    trust_score=0.6,
+                    attribution="repository knowledge graph",
+                )
+            )
+
+        context = RetrievedContext(query=query, workspace_root=workspace_root)
+        for result in candidates:
+            cost = self._estimate_tokens(result.content)
+            if context.total_tokens + cost <= budget:
+                context.results.append(result)
+                context.total_tokens += cost
+        if self.store is not None:
+            kept = {id(result) for result in context.results}
+            used = [memory for memory, result in memories if id(result) in kept]
+            if used:
+                await self.store.mark_used(used)
         return context
 
-    async def health(self) -> MemoryHealth:
-        """Return health metrics across all memory tiers.
+    async def _vector_hits(self, query: str, workspace_root: str, limit: int) -> list[Any]:
+        if not self.semantic_memory:
+            return []
+        hits = await self.semantic_memory.search(query, workspace_root, limit=limit)
+        return [h for h in hits if h.turn_id and h.distance <= _MAX_VECTOR_DISTANCE]
 
-        Returns
-        -------
-        MemoryHealth:
-            Metrics including turn counts, queue depth, and store size.
-        """
-        health = MemoryHealth(timestamp=time.time())
-
-        if self.working:
-            health.working_memory_turns = len(self.working.get_turns())
-
-        if self.episodic_memory:
-            try:
-                sessions = await self.episodic_memory.list_recent_sessions(
-                    workspace_root="", limit=1000
+    async def _recall_memories(
+        self, query: str, vectors: list[Any], limit: int, include_pinned: bool
+    ) -> list[tuple[Any, RetrievedResult]]:
+        if self.store is None:
+            return []
+        found = {m.id: m for m in await self.store.search(query, limit)}
+        # Vectors only name candidates; the text always comes from the database, so a
+        # deleted or edited memory cannot return through an old vector.
+        by_id = {m.id: m for m in await self.store.entries()}
+        for hit in vectors:
+            if hit.source_type == "memory" and hit.turn_id in by_id:
+                found.setdefault(hit.turn_id, by_id[hit.turn_id])
+        chosen = [m for m in found.values() if include_pinned or not m.pinned]
+        chosen.sort(key=lambda m: m.origin != "user")
+        now = time.time()
+        results = []
+        for rank, memory in enumerate(chosen[:limit]):
+            mine = memory.origin == "user"
+            trust = 1.0 if mine else 0.7
+            age = max(0.0, now - memory.updated_at)
+            results.append(
+                (
+                    memory,
+                    RetrievedResult(
+                        content=memory.text,
+                        source_type="memory",
+                        relevance_score=trust * (1.0 - 0.02 * min(rank, 10)),
+                        trust_score=trust,
+                        session_id=memory.session_id or "",
+                        age_seconds=age,
+                        attribution=f"saved {'by you' if mine else 'by Velune'}, {format_age(age)}",
+                        trusted=mine,
+                    ),
                 )
-                health.episodic_sessions = len(sessions)
-            except Exception as exc:
-                logger.debug("Failed to count episodic sessions: %s", exc)
+            )
+        return results
 
+    async def _recall_turns(
+        self,
+        query: str,
+        workspace_root: str,
+        vectors: list[Any],
+        limit: int,
+        session_id: str,
+        allow_local: bool,
+    ) -> list[RetrievedResult]:
+        if not self.episodic_memory:
+            return []
+        rules = {"exclude_session": session_id, "include_local": allow_local}
+        terms = words(query)
+        found = await self.episodic_memory.search_by_content(
+            query, workspace_root, limit=limit * 3, **rules
+        )
+        # One shared word is a coincidence in a long history, unless the query has only one.
+        needed = min(2, len(terms))
+        worded = [turn for turn in found if overlap(terms, turn.content) >= needed]
+        turns = {turn.id: turn for turn in worded}
+        near = [h.turn_id for h in vectors if h.source_type != "memory"]
+        turns.update(await self.episodic_memory.get_turns(near, **rules))
+
+        scores: dict[str, float] = {}
+        for ranking in ([turn.id for turn in worded], [i for i in near if i in turns]):
+            for rank, turn_id in enumerate(ranking):
+                scores[turn_id] = scores.get(turn_id, 0.0) + 1 / (_RRF_K + 1 + rank)
+        now = time.time()
+        results = []
+        for turn_id, score in scores.items():
+            turn = turns[turn_id]
+            age = max(0.0, now - turn.created_at)
+            vitality, trust = "live", 0.6
+            if age > _MONTH_S:
+                vitality, trust = "archived", 0.36
+            elif age > _WEEK_S:
+                vitality, trust = "zombie", 0.48
+            results.append(
+                RetrievedResult(
+                    content=turn.content,
+                    source_type="episodic",
+                    relevance_score=trust * min(1.0, score * (_RRF_K + 1)),
+                    trust_score=trust,
+                    vitality=vitality,
+                    session_id=turn.session_id,
+                    age_seconds=age,
+                    attribution=format_age(age),
+                )
+            )
+        results.sort(key=lambda r: r.relevance_score, reverse=True)
+        return results[:limit]
+
+    async def _graph_text(self, query: str) -> str:
+        """The code graph's summary with the symbols *query* names, or ""."""
+        if self._kg_query is None:
+            return ""
+        summary = await self._kg_query.summary_text()
+        hits = await self._kg_query.find_by_label(query)
+        if not hits:
+            return "" if "No repository" in summary else summary
+        lines = [f"  [{n.node_type.value}] {n.label} @ {n.file_path or 'unknown'}" for n in hits]
+        return summary + "\nMatching symbols:\n" + "\n".join(lines[:10])
+
+    # ── Status ───────────────────────────────────────────────────────────────
+
+    async def health(self) -> MemoryHealth:
+        """Counts for every store, and the reason for any that is off."""
+        health = MemoryHealth(timestamp=time.time())
+        if self.store is not None:
+            memories = await _quietly(self.store.entries(), [])
+            health.user_memories = sum(m.scope == "user" for m in memories)
+            health.project_memories = len(memories) - health.user_memories
+            health.auto_saved = sum(m.origin == "model" for m in memories)
+            health.user_off_reason = self.store.user_off_reason
+        if self.episodic_memory:
+            health.episodic_sessions = await _quietly(self.episodic_memory.count_sessions(), 0)
+            health.episodic_turns = await _quietly(self.episodic_memory.count_turns(), 0)
+            health.turns_pending = await _quietly(self.episodic_memory.count_unclean(), 0)
         if self.embedding_pipeline:
-            health.embedding_queue_depth = self.embedding_pipeline._queue.qsize()
-
-        if hasattr(self.semantic_memory, "_store") and self.semantic_memory._store:
-            store = self.semantic_memory._store
-            try:
-                health.semantic_indexed_count = store.table_size()
-            except Exception as exc:
-                logger.debug("Failed to read semantic indexed count: %s", exc)
-            try:
-                import os
-
-                # LanceDBStore's attribute is `_store_path` — this previously
-                # read the never-set `_path`, so lancedb_size_mb was silently
-                # always 0.0 regardless of how much was actually indexed.
-                store_path = getattr(store, "_store_path", None)
-                if store_path and os.path.isdir(store_path):
-                    total_size = sum(
-                        os.path.getsize(os.path.join(root, f))
-                        for root, _, files in os.walk(store_path)
-                        for f in files
-                    )
-                    health.lancedb_size_mb = total_size / (1024 * 1024)
-            except Exception as exc:
-                logger.debug("Failed to measure LanceDB size: %s", exc)
-
+            health.embedding_queue_depth = self.embedding_pipeline.pending
+            health.semantic_off_reason = self.embedding_pipeline.off_reason
+        vectors = getattr(self.semantic_memory, "_store", None)
+        if vectors is not None:
+            health.semantic_off_reason = vectors.off_reason or health.semantic_off_reason
+            health.semantic_indexed_count = vectors.table_size
+            health.lancedb_size_mb = await asyncio.to_thread(_size_mb, vectors._store_path)
         return health
 
     @staticmethod
@@ -602,53 +343,64 @@ class MemoryLifecycleManager:
         return max(1, len(text) // 4)
 
 
-async def read_memory_health(workspace: Path) -> MemoryHealth:
-    """Compute :class:`MemoryHealth` for *workspace* from a cold start.
+async def _quietly(work: Awaitable[T], default: T) -> T:
+    """The result of *work*, or *default* if it fails: one broken store must not cost the rest."""
+    try:
+        return await work
+    except Exception as exc:
+        logger.debug("Memory lookup failed: %s", exc)
+        return default
 
-    For callers that run before (or without) the full Tier-1 memory
-    subsystem bootstrap — currently just ``velune doctor``, which is a
-    deliberately fast/standalone diagnostic that never builds the shared
-    runtime container. Opens just enough — a SQLite pool and a LanceDB store,
-    no embedding pipeline or provider needed since :meth:`MemoryLifecycleManager.health`
-    doesn't touch either — to answer the same ``health()`` this manager's
-    container-registered instance answers, so ``doctor``, ``velune memory
-    stats``, and the REPL's ``/memory`` never disagree about the numbers.
-    Working-tier turns are always 0 here: an in-process turn buffer from a
-    live REPL session isn't visible to a separate ``doctor`` process, which
-    is honest, not wrong.
+
+def _size_mb(path: Any) -> float:
+    total = 0
+    for root, _, files in os.walk(path):
+        for name in files:
+            try:
+                total += os.path.getsize(os.path.join(root, name))
+            except OSError:
+                pass  # removed while we were looking
+    return total / (1024 * 1024)
+
+
+async def read_memory_health(workspace: Path) -> MemoryHealth:
+    """:class:`MemoryHealth` for *workspace* without a running session, for ``velune doctor``.
+
+    Opens the existing files and changes nothing in them: no migration, no new database.
     """
-    from velune.core.paths import cognitive_db_path, lancedb_store_path
+    from velune.core.paths import cognitive_db_path, lancedb_store_path, user_memory_db_path
     from velune.memory.storage.lancedb_store import LanceDBStore
     from velune.memory.storage.sqlite_pool import SQLiteConnectionPool
+    from velune.memory.store import MemoryStore
     from velune.memory.tiers.episodic import EpisodicMemory
     from velune.memory.tiers.semantic import SemanticMemory
-    from velune.memory.tiers.working import WorkingMemoryTier
 
     pool = SQLiteConnectionPool(cognitive_db_path(workspace))
-    store = LanceDBStore(lancedb_store_path(workspace))
+    user_path = user_memory_db_path()
+    user_pool = SQLiteConnectionPool(user_path) if user_path.exists() else None
+    vectors = LanceDBStore(lancedb_store_path(workspace))
+    closing: list[Any] = []
     try:
-        await pool.startup()
-    except Exception as exc:
-        logger.debug("read_memory_health: SQLite pool startup failed: %s", exc)
-    try:
-        await store.startup()
-    except Exception as exc:
-        logger.debug("read_memory_health: LanceDB store startup failed: %s", exc)
-
-    manager = MemoryLifecycleManager(
-        working_tier=WorkingMemoryTier(),
-        episodic_memory=EpisodicMemory(pool),
-        semantic_memory=SemanticMemory(store, None),
-        embedding_pipeline=None,
-    )
-    try:
+        for part in (pool, user_pool, vectors):
+            if part is None:
+                continue
+            closing.append(part)
+            try:
+                await part.startup()
+            except Exception as exc:
+                logger.debug("read_memory_health: could not open %s: %s", type(part).__name__, exc)
+        store = MemoryStore(pool, user_pool)
+        store.open_existing_user_table()
+        manager = MemoryLifecycleManager(
+            episodic_memory=EpisodicMemory(pool),
+            semantic_memory=SemanticMemory(vectors, None),
+            embedding_pipeline=None,
+            store=store,
+        )
         return await manager.health()
     finally:
-        try:
-            await pool.shutdown()
-        except Exception as exc:
-            logger.debug("read_memory_health: SQLite pool shutdown failed: %s", exc)
-        try:
-            await store.shutdown()
-        except Exception as exc:
-            logger.debug("read_memory_health: LanceDB store shutdown failed: %s", exc)
+        for part in closing:
+            try:
+                await part.shutdown()
+            except Exception as exc:
+                logger.debug("read_memory_health: shutdown failed: %s", exc)

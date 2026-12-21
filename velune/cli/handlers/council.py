@@ -300,7 +300,7 @@ async def cmd_dashboard(repl: VeluneREPL, args: str) -> None:
             live=live,
         )
     )
-    repl.console.print(f"[{design.FAINT}]/dashboard again to refresh · /jobs for details[/]")
+    repl.console.print(f"[{design.MUTED}]/dashboard again to refresh · /jobs for details[/]")
 
 
 async def _submit_background_job(

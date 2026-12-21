@@ -23,6 +23,7 @@ from velune.providers.adapters._messages import openai_messages
 from velune.providers.adapters._toolcalls import (
     OpenAIStreamToolAccumulator,
     attach_openai_tools,
+    openai_usage,
     parse_openai_tool_calls,
 )
 from velune.providers.base import ModelProvider
@@ -121,7 +122,9 @@ class OpenAICompatProvider(ModelProvider):
                     if tool_calls
                     else (data["choices"][0].get("finish_reason") or "stop")
                 ),
-                tokens_used=data.get("usage", {}).get("total_tokens", 0),
+                tokens_used=(data.get("usage") or {}).get("total_tokens", 0),
+                prompt_tokens=(data.get("usage") or {}).get("prompt_tokens") or 0,
+                completion_tokens=(data.get("usage") or {}).get("completion_tokens") or 0,
                 latency_ms=latency,
                 tool_calls=tool_calls,
             )
@@ -154,11 +157,17 @@ class OpenAICompatProvider(ModelProvider):
                             break
                         try:
                             data = json.loads(data_str)
+                            usage = openai_usage(data)
+                            if not data.get("choices"):  # the final, usage-only frame
+                                if usage:
+                                    yield StreamChunk(content="", metadata=usage)
+                                continue
                             delta = data["choices"][0]["delta"]
                             accumulator.add(delta.get("tool_calls"))
                             yield StreamChunk(
                                 content=delta.get("content") or "",
                                 finish_reason=data["choices"][0].get("finish_reason"),
+                                metadata=usage,
                             )
                         except (json.JSONDecodeError, KeyError):
                             continue

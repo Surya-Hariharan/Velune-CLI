@@ -80,11 +80,11 @@ def _render(console: Console, report: ContextReport) -> None:
         sha = (report.head_sha or "")[:8]
         header.append(f"{report.git_branch}", style=design.INFO)
         if sha:
-            header.append(f"  @ {sha}", style=design.FAINT)
+            header.append(f"  @ {sha}", style=design.MUTED)
         header.append("\n")
     header.append("Index      ", style=design.MUTED)
     header.append(fresh_label, style=f"bold {fresh_color}")
-    header.append(f"   ·   indexed {relative_time(report.last_indexed_at)}", style=design.FAINT)
+    header.append(f"   ·   indexed {relative_time(report.last_indexed_at)}", style=design.MUTED)
     console.print(Panel(header, box=ROUNDED, border_style=design.FAINT, padding=(1, 2)))
 
     # --- Index summary + language breakdown ---
@@ -118,7 +118,7 @@ def _render(console: Console, report: ContextReport) -> None:
             if i:
                 areas.append("   ", style=design.FAINT)
             areas.append(f"{area} ", style=design.ACCENT_SOFT)
-            areas.append(f"({n})", style=design.FAINT)
+            areas.append(f"({n})", style=design.MUTED)
         console.print(
             Panel(
                 areas,
@@ -143,7 +143,7 @@ def _render(console: Console, report: ContextReport) -> None:
     store_table.add_column("Size", justify="right", style="default")
     store_table.add_column("Status", justify="right")
     for s in report.storage:
-        status = f"[{design.OK}]present[/]" if s.exists else f"[{design.FAINT}]absent[/]"
+        status = f"[{design.OK}]present[/]" if s.exists else f"[{design.MUTED}]absent[/]"
         size = human_bytes(s.size_bytes) if s.exists else "—"
         store_table.add_row(s.name, size, status)
     console.print(store_table)
@@ -185,4 +185,4 @@ def _render(console: Console, report: ContextReport) -> None:
             padding=(1, 2),
         )
     )
-    console.print(f"[{design.FAINT}]Ignored: {', '.join(report.ignored_dirs)}[/]")
+    console.print(f"[{design.MUTED}]Ignored: {', '.join(report.ignored_dirs)}[/]")

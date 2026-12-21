@@ -81,6 +81,8 @@ ability to write files or run commands on your machine. The four
 Velune-native tools (`velune_ask`, `velune_search_memory`,
 `velune_get_symbols`, `velune_estimate_blast_radius`) are always available
 regardless of this flag; they're read-only by construction.
+`velune_search_memory` leaves out turns recorded with a local model, because the client may send
+what it receives to a cloud model.
 
 `velune_ask` (and `sampling/createMessage`) runs a council (`velune/swarm/`) in Plan mode
 through the server's own runtime, so the server has to be started with `velune mcp serve`.

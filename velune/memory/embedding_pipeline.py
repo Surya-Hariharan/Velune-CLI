@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -124,6 +125,11 @@ class EmbeddingPipeline:
         self._queue: asyncio.Queue[EmbedQueueItem] = asyncio.Queue(maxsize=_QUEUE_MAXSIZE)
         self._worker_task: asyncio.Task | None = None
         self._running = False
+        #: Asked just before a vector is written: is this turn or memory still stored?
+        self.still_stored: Callable[[str], Awaitable[bool]] | None = None
+        # Held while writing or deleting vectors, so a delete cannot fall between the
+        # check above and the write it guards.
+        self.write_lock = asyncio.Lock()
         self._backoff = _BACKOFF_BASE
         # State-transition logging: a down embedding provider (Ollama not
         # running, no model pulled, ...) produces the exact same failure for
@@ -166,6 +172,20 @@ class EmbeddingPipeline:
 
     # ── Background-queue interface ─────────────────────────────────────────────
 
+    @property
+    def pending(self) -> int:
+        """How many items wait to be embedded."""
+        return self._queue.qsize()
+
+    @property
+    def off_reason(self) -> str:
+        """Why nothing is being embedded, in words a user can act on; "" while it works."""
+        if self._provider is None:
+            return "Ollama is not connected"
+        if self._consecutive_failures:
+            return f"Ollama is not answering, or the model {self._model_id} is missing"
+        return ""
+
     def enqueue(self, item: EmbedQueueItem) -> None:
         """Non-blocking enqueue.  Silently drops the item when the queue is full."""
         try:
@@ -195,7 +215,11 @@ class EmbeddingPipeline:
             created_at=item.created_at,
             trust_score=1.0,
         )
-        await self._store.upsert([record])
+        async with self.write_lock:
+            if self.still_stored is not None and not await self.still_stored(item.turn_id):
+                logger.debug("Skipped the vector of %s: it was deleted.", item.turn_id)
+                return
+            await self._store.upsert([record])
         logger.debug(
             "Indexed %s (session=%s, role=%s)",
             item.record_id,

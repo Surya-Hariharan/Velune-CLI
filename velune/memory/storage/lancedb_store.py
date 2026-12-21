@@ -15,7 +15,9 @@ import asyncio
 import logging
 import os
 import time
+import warnings
 from dataclasses import dataclass, field
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -83,6 +85,8 @@ class LanceDBStore:
             "true",
             "yes",
         )
+        #: Why the store is off, in words a user can act on; "" while it works.
+        self.off_reason = "VELUNE_SKIP_LANCEDB is set" if self._degraded else ""
         if self._degraded:
             logger.warning("VELUNE_SKIP_LANCEDB set — LanceDB running in degraded mode.")
 
@@ -105,9 +109,11 @@ class LanceDBStore:
                 "Enable with: pip install 'velune-cli[rag]'",
                 exc,
             )
+            self.off_reason = "needs the optional extra: pip install 'velune-cli[rag]'"
             self._degraded = True
         except Exception as exc:
             logger.error("LanceDB startup failed; falling back to degraded mode: %s", exc)
+            self.off_reason = f"the index could not be opened ({type(exc).__name__})"
             self._degraded = True
 
     async def initialize(self) -> None:
@@ -181,34 +187,33 @@ class LanceDBStore:
         ]
         self._table.add(rows)
 
-    async def delete(self, ids: list[str]) -> None:
-        """Delete records by their string IDs."""
-        if self._degraded or not ids or self._table is None:
-            return
+    async def delete_turns(self, turn_ids: list[str]) -> bool:
+        """Delete the vectors of these turns or memories. False when some may remain."""
+        if not turn_ids:
+            return True
+        if self._degraded or self._table is None:
+            # Vectors written while the extra was installed are still on disk.
+            return not (self._store_path.is_dir() and any(self._store_path.iterdir()))
         try:
-            await asyncio.to_thread(self._delete_sync, ids)
+            await asyncio.to_thread(self._delete_turns_sync, turn_ids)
         except Exception as exc:
             logger.error("LanceDB delete failed: %s", exc)
+            return False
+        return True
 
-    def _delete_sync(self, ids: list[str]) -> None:
-        ids_clause = ", ".join(f"'{_esc(i)}'" for i in ids)
-        self._table.delete(f"id IN ({ids_clause})")
-
-    async def prune_by_trust(self, threshold: float) -> int:
-        """Delete records whose trust_score falls below *threshold*.  Returns count deleted."""
-        if self._degraded or self._table is None:
-            return 0
+    def _delete_turns_sync(self, turn_ids: list[str]) -> None:
+        for start in range(0, len(turn_ids), 200):
+            clause = ", ".join(f"'{_esc(i)}'" for i in turn_ids[start : start + 200])
+            self._table.delete(f"turn_id IN ({clause})")
+        # Deleting only marks rows; rewriting the files is what removes the text.
         try:
-            return await asyncio.to_thread(self._prune_sync, threshold)
+            with warnings.catch_warnings():
+                # It warns that other readers of old versions will fail. They return no
+                # results, and a warning on stderr would tear the full-screen UI.
+                warnings.simplefilter("ignore")
+                self._table.optimize(cleanup_older_than=timedelta(0))
         except Exception as exc:
-            logger.error("LanceDB prune failed: %s", exc)
-            return 0
-
-    def _prune_sync(self, threshold: float) -> int:
-        before = len(self._table)
-        self._table.delete(f"trust_score < {threshold}")
-        after = len(self._table)
-        return max(0, before - after)
+            logger.debug("LanceDB clean-up skipped: %s", exc)
 
     # ── Search ─────────────────────────────────────────────────────────────────
 
@@ -237,6 +242,9 @@ class LanceDBStore:
 
         query = np.array(embedding, dtype=np.float32)
         q = self._table.search(query, vector_column_name="embedding")
+        # Cosine: Ollama's vectors are not unit length, so the default (L2) distance has no
+        # fixed scale to compare against. ``metric`` is the name older releases use.
+        q = (q.distance_type if hasattr(q, "distance_type") else q.metric)("cosine")
 
         if workspace_root:
             safe = _esc(workspace_root)

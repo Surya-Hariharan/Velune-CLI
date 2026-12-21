@@ -19,6 +19,7 @@ Application with no style registry. The colors therefore come straight from
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 from prompt_toolkit.formatted_text import StyleAndTextTuples
 from prompt_toolkit.layout.containers import AnyContainer, VSplit, Window
@@ -28,21 +29,56 @@ from prompt_toolkit.widgets import Frame
 
 from velune.cli import design
 
-# Panel background. Applied to the Frame and to every Window inside it so that
-# fragments carrying only a foreground color inherit the surfaced background.
-PANEL_STYLE = f"bg:{design.SURFACE} fg:{design.FAINT}"
+if TYPE_CHECKING:
+    # Looked up on every access by ``__getattr__`` below.
+    PANEL_STYLE: str
+    TITLE: str
+    LABEL: str
+    QUERY: str
+    GROUP: str
+    ROW: str
+    SELECTED: str
+    TEXT: str
+    CODE: str
+    MUTED: str
+    WARNING: str
 
-# Fragment styles, mirroring the palette.* style names one-for-one.
-TITLE = f"bg:{design.SURFACE} fg:{design.WHITE} bold"
-LABEL = f"bg:{design.SURFACE} fg:{design.MUTED} bold"
-QUERY = f"bg:{design.SURFACE} fg:{design.ACCENT} bold"
-GROUP = f"bg:{design.SURFACE} fg:{design.MUTED} bold"
-ROW = f"bg:{design.SURFACE} fg:{design.WHITE}"
-SELECTED = f"bg:{design.LIGHT_BG} fg:{design.ACCENT_SOFT} bold"
-TEXT = f"bg:{design.SURFACE} fg:{design.WHITE}"
-CODE = f"bg:{design.SURFACE} fg:{design.ACCENT_SOFT}"
-MUTED = f"bg:{design.SURFACE} fg:{design.FAINT}"
-WARNING = f"bg:{design.SURFACE} fg:{design.WARN}"
+
+def _styles() -> dict[str, str]:
+    """The fragment styles in the active theme, mirroring the palette.* names one-for-one."""
+    surface = f"bg:{design.SURFACE}"
+    return {
+        # For the Frame and every Window in it, so that fragments with only a
+        # foreground colour inherit the panel's background.
+        "PANEL_STYLE": f"{surface} fg:{design.FAINT}",
+        "TITLE": f"{surface} fg:{design.WHITE} bold",
+        "LABEL": f"{surface} fg:{design.MUTED} bold",
+        "QUERY": f"{surface} fg:{design.ACCENT} bold",
+        "GROUP": f"{surface} fg:{design.MUTED} bold",
+        "ROW": f"{surface} fg:{design.WHITE}",
+        "SELECTED": f"bg:{design.LIGHT_BG} fg:{design.ACCENT_SOFT} bold",
+        "TEXT": f"{surface} fg:{design.WHITE}",
+        "CODE": f"{surface} fg:{design.ACCENT_SOFT}",
+        "MUTED": f"{surface} fg:{design.MUTED}",
+        "WARNING": f"{surface} fg:{design.WARN}",
+    }
+
+
+def __getattr__(name: str) -> str:
+    """``panel.TITLE`` and friends, computed when read.
+
+    As plain constants they were fixed at import, so every picker kept the first theme
+    after the user switched to another.
+    """
+    try:
+        return _styles()[name]
+    except KeyError:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}") from None
+
+
+def _panel_style() -> str:
+    """The panel background as a callable, for containers that outlive a theme change."""
+    return _styles()["PANEL_STYLE"]
 
 
 def framed(body: AnyContainer, title: str | Callable[[], str]) -> Frame:
@@ -57,7 +93,10 @@ def framed(body: AnyContainer, title: str | Callable[[], str]) -> Frame:
         text = title() if callable(title) else title
         return [(f"bg:{design.SURFACE} fg:{design.ACCENT} bold", f" {text.upper()} ")]
 
-    return Frame(body, title=_caption, style=PANEL_STYLE)
+    frame = Frame(body, title=_caption)
+    # Frame only takes a fixed string, but the container it builds accepts a callable.
+    frame.container.style = lambda: f"class:frame {_panel_style()}"
+    return frame
 
 
 def two_pane(
@@ -69,15 +108,15 @@ def two_pane(
         content=FormattedTextControl(left),
         width=Dimension(min=20, preferred=34),
         dont_extend_width=False,
-        style=PANEL_STYLE,
+        style=_panel_style,
     )
-    divider = Window(width=1, char="|", style=PANEL_STYLE)
+    divider = Window(width=1, char="|", style=_panel_style)
     right_window = Window(
         content=FormattedTextControl(right),
         width=Dimension(min=20, weight=2),
-        style=PANEL_STYLE,
+        style=_panel_style,
     )
-    return VSplit([left_window, divider, right_window], padding=1, padding_style=PANEL_STYLE)
+    return VSplit([left_window, divider, right_window], padding=1, padding_style=_panel_style)
 
 
 def window_start(total: int, selected: int, limit: int) -> int:

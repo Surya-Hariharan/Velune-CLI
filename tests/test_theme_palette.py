@@ -35,9 +35,13 @@ def _restore_default_theme():
 # --- Part 2B: the registry ----------------------------------------------------
 
 
-def test_five_themes_are_registered():
+def test_every_theme_is_registered_with_the_default_first():
     ids = [theme.id for theme in themes.list_themes()]
-    assert ids == ["velune", "amber", "emerald", "crimson", "azure"]
+    assert ids == [
+        *("velune", "amber", "emerald", "crimson", "azure"),
+        *("graphite", "abyss", "verdigris", "orchid", "solstice"),
+        *("glacier", "ember", "mulberry", "lichen", "nocturne"),
+    ]
 
 
 def test_velune_is_the_default_and_comes_first():
@@ -246,7 +250,7 @@ def test_filtering_matches_id_and_display_name():
     # so typing what you can see has to work.
     assert [t.id for t in model.matches("Amber Gold")] == ["amber"]
     assert [t.id for t in model.matches("nonexistent")] == []
-    assert len(model.matches("")) == 5
+    assert len(model.matches("")) == len(themes.list_themes())
 
 
 def test_arrow_navigation_wraps_like_the_other_palettes():
@@ -257,7 +261,7 @@ def test_arrow_navigation_wraps_like_the_other_palettes():
     model.move("", -1)
     assert model.selected("").id == "velune"
     model.move("", -1)
-    assert model.selected("").id == "azure", "up from the first row should wrap to the last"
+    assert model.selected("").id == themes.list_themes()[-1].id, "up from the first row should wrap to the last"
 
 
 def test_palette_reuses_the_shared_float_geometry():

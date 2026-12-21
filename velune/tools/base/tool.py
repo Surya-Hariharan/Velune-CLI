@@ -29,6 +29,9 @@ class ToolPermission(StrEnum):
     # precise decision is made by the permission gate on the described actions.
     INTEGRATION_READ = "integration.read"
     INTEGRATION_WRITE = "integration.write"
+    # Velune's own memory store. Granted to the chat only: no council profile and no MCP
+    # client has it.
+    MEMORY_WRITE = "memory.write"
 
 
 @dataclass(slots=True)

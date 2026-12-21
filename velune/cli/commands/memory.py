@@ -1,240 +1,235 @@
-"""Inspect and clear Velune memory tiers."""
+"""``velune memory``: the same actions as ``/memory``, for the terminal and for scripts."""
 
 from __future__ import annotations
+
+import json
+import sys
+import time
+from collections.abc import Awaitable, Callable
+from typing import Any
 
 import typer
 from rich.console import Console
 
+from velune.cli import ui
 from velune.cli.context import CLIContext
 from velune.cli.display.memory_view import MemoryDisplayView
+from velune.memory.store import MemoryRejected
 
 console = Console()
-memory_cmd = typer.Typer(help="Inspect or clear AI memory tiers.")
+memory_cmd = typer.Typer(help="See, add, edit and delete what Velune remembers.")
+
+_ID = typer.Argument(..., help="Memory id, or the start of one")
+_KIND = "fact, preference, convention or decision"
 
 
-@memory_cmd.command("stats")
-def memory_stats(ctx: typer.Context) -> None:
-    """Show live memory health plus registered policy configuration.
-
-    Health metrics (session/index counts, queue depth, store size) come from
-    ``MemoryLifecycleManager.health()`` — the same call ``velune doctor`` and
-    the REPL's ``/memory`` use, so all three agree on the numbers.
-    """
+def _run(ctx: typer.Context, action: Callable[[Any, CLIContext], Awaitable[Any]]) -> Any:
+    """Run *action* with the stores open. A refusal is printed and exits with 1."""
     cli_context = ctx.obj
     if not isinstance(cli_context, CLIContext):
         raise typer.BadParameter("CLI context was not properly initialized")
-
     from velune.core.event_loop import submit
 
-    submit(_memory_stats_async(cli_context))
+    async def work() -> Any:
+        lifecycle = cli_context.container.get("runtime.lifecycle")
+        try:
+            await lifecycle.startup()
+            return await action(cli_context.container.get("runtime.memory_store"), cli_context)
+        finally:
+            # Also after a failure: a store left open keeps the process alive.
+            await lifecycle.shutdown()
 
-
-async def _memory_stats_async(cli_context: CLIContext) -> None:
-    stats = {"workspace": str(cli_context.workspace)}
-
-    health = None
-    lifecycle = cli_context.container.get("runtime.lifecycle")
     try:
-        await lifecycle.startup()
-        manager = cli_context.container.get("runtime.memory_lifecycle")
-        if manager:
-            health = await manager.health()
-    except Exception as exc:
-        if not cli_context.json_mode:
-            console.print(f"[yellow]Could not read live memory health: {exc}[/yellow]")
-    finally:
-        # Without this, the SQLite pool / LanceDB store / embedding pipeline
-        # startup() just opened above keep background tasks alive and the
-        # process never exits — memory_inspect (right below) has the same
-        # startup()/shutdown() pairing for the same reason.
-        await lifecycle.shutdown()
-
-    if cli_context.json_mode:
-        import json
-
-        payload = dict(stats)
-        if health is not None:
-            payload["health"] = health.to_dict()
-        print(json.dumps(payload))
-        return
-
-    display = MemoryDisplayView(console)
-    if health is not None:
-        display.render_memory_health(health)
-    display.render_memory_architecture(stats)
+        return submit(work())
+    except MemoryRejected as exc:
+        if cli_context.json_mode:
+            print(json.dumps({"error": str(exc)}))
+        else:
+            console.print(str(exc), style="yellow", markup=False)
+        raise typer.Exit(code=1) from exc
 
 
-@memory_cmd.command("inspect")
-def memory_inspect(
-    ctx: typer.Context,
-    tier: str = typer.Option(
-        "all", "--tier", "-t", help="Memory tier to inspect (working, episodic, all)"
-    ),
-    limit: int = typer.Option(10, "--limit", "-l", min=1, help="Number of records to show"),
-    session_id: str = typer.Option(
-        "", "--session", "-s", help="Filter by session ID (empty = all)"
-    ),
-) -> None:
-    """Show recent memory records, optionally for a single session."""
-    cli_context = ctx.obj
-    if not isinstance(cli_context, CLIContext):
-        raise typer.BadParameter("CLI context was not properly initialized")
-
-    from velune.core.event_loop import submit
-
-    submit(_memory_inspect_async(cli_context, _memory_tier(tier), limit, session_id))
+def _json(ctx: typer.Context) -> bool:
+    return bool(getattr(ctx.obj, "json_mode", False))
 
 
-async def _memory_inspect_async(
-    cli_context: CLIContext,
-    tier: str,
-    limit: int,
-    session_id: str,
-) -> None:
-    container = cli_context.container
-    lifecycle = container.get("runtime.lifecycle")
-
-    records: list[dict] = []
-    errors: list[str] = []
-    try:
-        await lifecycle.startup()
-        if tier in ("working", "all"):
-            try:
-                working = container.get("runtime.working_memory")
-                turns = [
-                    turn
-                    for turn in working.get_turns()
-                    if not session_id or turn.session_id == session_id
-                ]
-                records.extend(
-                    _memory_record(
-                        f"wrk-{turn.timestamp:.0f}",
-                        "working",
-                        turn.role,
-                        turn.content,
-                        turn.session_id,
-                    )
-                    for turn in turns[-limit:]
-                )
-            except Exception as exc:
-                errors.append(f"working: {exc}")
-
-        if tier in ("episodic", "all"):
-            try:
-                episodic = container.get("runtime.episodic_session_memory")
-                for turn_id, saved_session, role, content in await episodic.inspect_turns(
-                    session_id, limit
-                ):
-                    records.append(
-                        _memory_record(f"eps-{turn_id}", "episodic", role, content, saved_session)
-                    )
-            except Exception as exc:
-                errors.append(f"episodic: {exc}")
-    finally:
-        await lifecycle.shutdown()
-
-    if cli_context.json_mode:
-        import json
-
-        payload: dict[str, list] = {"records": records[:limit]}
-        if errors:
-            payload["errors"] = errors
-        print(json.dumps(payload))
+def _done(ctx: typer.Context, message: str, **data: Any) -> None:
+    if _json(ctx):
+        print(json.dumps(data))
     else:
-        for error in errors:
-            console.print(f"Could not read memory ({error}).", markup=False)
-        display = MemoryDisplayView(console)
-        if records:
-            display.render_memory_records_table(records[:limit], tier)
-        elif not errors:
-            scope = f" for session '{session_id}'" if session_id else ""
-            console.print(f"No memory records found{scope}.", style="dim", markup=False)
+        console.print(ui.success(message))
 
 
-def _memory_record(turn_id: str, tier: str, role: str, content: str, session_id: str) -> dict:
-    return {
-        "id": turn_id,
-        "tier": tier,
-        "importance": 0.0,
-        "content_preview": content[:120] + "…" if len(content) > 120 else content,
-        "status": role,
-        "session_id": session_id,
-    }
+def _rows(keys: tuple[str, ...], rows: list[tuple[str, ...]]) -> list[dict[str, str]]:
+    return [dict(zip(keys, row, strict=True)) for row in rows]
 
 
-@memory_cmd.command("clear")
-def memory_clear(
+@memory_cmd.command("list")
+def memory_list(
     ctx: typer.Context,
-    tier: str = typer.Argument(..., help="Memory tier to clear (working, episodic, all)"),
-    session_id: str = typer.Option("default", "--session", "-s", help="Session ID to clear"),
-    confirm: bool = typer.Option(False, "--confirm", "-y", help="Skip safety prompt"),
+    history: bool = typer.Option(False, "--history", help="List recorded turns instead"),
+    session: str = typer.Option("", "--session", "-s", help="Recorded turns of one session"),
+    limit: int = typer.Option(20, "--limit", "-l", min=1, help="With --history: how many"),
 ) -> None:
-    """Clear working memory or SQLite history for one session.
+    """List saved memories, or the turns recorded in past sessions."""
+    if history or session:
 
-    Saved transcripts and semantic memory are stored separately.
+        async def turns(_store: Any, cli: CLIContext) -> Any:
+            episodic = cli.container.get("runtime.episodic_session_memory")
+            return await episodic.inspect_turns(session, limit)
+
+        found = _run(ctx, turns)
+        if _json(ctx):
+            print(json.dumps({"turns": _rows(("id", "session_id", "role", "content"), found)}))
+        elif found:
+            MemoryDisplayView(console).render_turns(found)
+        else:
+            console.print("No recorded turns.", style="dim")
+        return
+    memories = _run(ctx, lambda store, _: store.entries())
+    if _json(ctx):
+        print(json.dumps({"memories": [m.to_dict() for m in memories]}))
+    else:
+        MemoryDisplayView(console).render_memories(memories)
+
+
+@memory_cmd.command("add")
+def memory_add(
+    ctx: typer.Context,
+    text: str = typer.Argument(..., help="What to remember"),
+    user: bool = typer.Option(False, "--user", help="For every project, not just this one"),
+    kind: str = typer.Option("fact", "--kind", help=_KIND),
+    pin: bool = typer.Option(False, "--pin", help="Send it with every message"),
+) -> None:
+    """Remember something."""
+    scope = "user" if user else "project"
+    memory, created = _run(
+        ctx, lambda store, _: store.add(text, scope=scope, kind=kind, pinned=pin)
+    )
+    message = f"Remembered ({memory.id})." if created else f"Already remembered ({memory.id})."
+    _done(ctx, message, created=created, memory=memory.to_dict())
+
+
+@memory_cmd.command("search")
+def memory_search(
+    ctx: typer.Context, words: str = typer.Argument(..., help="Words to find")
+) -> None:
+    """Search memories and past sessions."""
+
+    async def search(store: Any, _: CLIContext) -> Any:
+        return await store.search(words), await store.search_history(words)
+
+    memories, turns = _run(ctx, search)
+    if _json(ctx):
+        found = _rows(("when", "session_id", "role", "content"), turns)
+        print(json.dumps({"memories": [m.to_dict() for m in memories], "turns": found}))
+        return
+    view = MemoryDisplayView(console)
+    if memories:
+        view.render_memories(memories)
+    if turns:
+        view.render_turns(turns)
+    if not memories and not turns:
+        console.print("Nothing found.", style="dim")
+
+
+@memory_cmd.command("show")
+def memory_show(ctx: typer.Context, memory_id: str = _ID) -> None:
+    """Show one memory in full."""
+    memory = _run(ctx, lambda store, _: store.get(memory_id))
+    if _json(ctx):
+        print(json.dumps(memory.to_dict()))
+    else:
+        MemoryDisplayView(console).render_memory(memory, time.time())
+
+
+@memory_cmd.command("edit")
+def memory_edit(
+    ctx: typer.Context,
+    memory_id: str = _ID,
+    text: str = typer.Argument("", help="New text"),
+    kind: str = typer.Option("", "--kind", help=_KIND),
+    pin: bool | None = typer.Option(None, "--pin/--unpin", help="Send it with every message"),
+    user: bool | None = typer.Option(None, "--user/--project", help="Where it applies"),
+) -> None:
+    """Change a memory's text, kind, pin or scope."""
+    if not text and not kind and pin is None and user is None:
+        raise typer.BadParameter("Give the new text or an option to change.")
+    scope = None if user is None else "user" if user else "project"
+    memory = _run(
+        ctx,
+        lambda store, _: store.update(
+            memory_id, text=text or None, kind=kind or None, pinned=pin, scope=scope
+        ),
+    )
+    _done(ctx, f"Updated ({memory.id}).", memory=memory.to_dict())
+
+
+@memory_cmd.command("forget")
+def memory_forget(
+    ctx: typer.Context,
+    what: str = typer.Argument(..., help="A memory id, or: session, auto, history"),
+    session: str = typer.Option("", "--session", "-s", help="With session: which one"),
+    older_than: float | None = typer.Option(None, "--older-than", min=0, help="With history: days"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Do not ask"),
+) -> None:
+    """Delete a memory, a session's turns, everything saved automatically, or old history.
+
+    Saved transcripts in ~/.velune/sessions are separate and are not touched.
     """
-    cli_context = ctx.obj
-    if not isinstance(cli_context, CLIContext):
-        raise typer.BadParameter("CLI context was not properly initialized")
+    if what == "session" and not session.strip():
+        raise typer.BadParameter("Name the session.", param_hint="--session")
+    if what == "history" and older_than is None:
+        raise typer.BadParameter("Say how many days to keep.", param_hint="--older-than")
+    target = {
+        "session": f"the recorded turns of session {session}",
+        "auto": "everything Velune saved by itself in this project",
+        "history": f"every recorded turn older than {older_than or 0:g} days",
+    }.get(what, f"memory {what}")
+    if not yes:
+        if _json(ctx) or not sys.stdin.isatty():
+            raise typer.BadParameter("Nobody is here to confirm. Add --yes.", param_hint="--yes")
+        typer.confirm(f"Delete {target}? This cannot be undone.", abort=True)
 
-    tier = _memory_tier(tier)
-    if tier in ("episodic", "all") and not session_id.strip():
-        raise typer.BadParameter("A session ID is required.", param_hint="--session")
+    async def forget(store: Any, _: CLIContext) -> Any:
+        if what == "session":
+            return await store.forget_session(session)
+        if what == "auto":
+            return await store.forget_auto()
+        if what == "history":
+            return await store.forget_history(older_than)
+        return await store.forget(what)
 
-    if not cli_context.json_mode and not confirm:
-        typer.confirm(
-            f"Are you sure you want to purge '{tier}' memory tier"
-            + (f" for session '{session_id}'" if session_id else "")
-            + "?",
-            abort=True,
+    done = _run(ctx, forget)
+    if not _json(ctx) and not done.count:
+        console.print("There was nothing to delete.", style="dim")
+        return
+    _done(ctx, f"Deleted {done.count}.", deleted=done.count, vectors_removed=done.vectors_removed)
+    if not _json(ctx) and not done.vectors_removed:
+        console.print(
+            ui.warning(
+                "The meaning index still holds a copy, because its extra is not installed. "
+                "`velune purge-data -c memory` removes the files."
+            )
         )
 
-    from velune.core.event_loop import submit
 
-    submit(_memory_clear_async(cli_context, tier, session_id))
+@memory_cmd.command("status")
+def memory_status(ctx: typer.Context) -> None:
+    """Show what is stored, and why anything is switched off."""
+    from velune.tools.memory import auto_save_enabled
 
+    async def status(store: Any, cli: CLIContext) -> Any:
+        manager = cli.container.get("runtime.memory_lifecycle")
+        return await manager.health(), (await store.pinned())[1]
 
-async def _memory_clear_async(cli_context: CLIContext, tier: str, session_id: str) -> None:
-    container = cli_context.container
-    lifecycle = container.get("runtime.lifecycle")
-    cleared: list[str] = []
-    errors: list[str] = []
-    try:
-        await lifecycle.startup()
-        if tier in ("working", "all"):
-            try:
-                working = container.get("runtime.working_memory")
-                if working.get_turns():
-                    working.clear()
-                    cleared.append("working")
-            except Exception as exc:
-                errors.append(f"working: {exc}")
-
-        if tier in ("episodic", "all"):
-            try:
-                episodic = container.get("runtime.episodic_session_memory")
-                if await episodic.clear_session(session_id):
-                    cleared.append(f"episodic[session={session_id}]")
-            except Exception as exc:
-                errors.append(f"episodic: {exc}")
-    finally:
-        await lifecycle.shutdown()
-
-    if cli_context.json_mode:
-        import json
-
-        print(json.dumps({"success": not errors, "cleared": cleared, "errors": errors}))
-    else:
-        for c in cleared:
-            console.print(f"Cleared {c} memory.", style="green", markup=False)
-        for e in errors:
-            console.print(f"Error clearing {e}", style="red", markup=False)
-        if not cleared and not errors:
-            console.print("[dim]Nothing to clear.[/dim]")
+    health, left_out = _run(ctx, status)
+    enabled = auto_save_enabled(ctx.obj.container.get("runtime.config"), ctx.obj.workspace)
+    if _json(ctx):
+        payload = {"workspace": str(ctx.obj.workspace), "auto_save": enabled}
+        print(json.dumps({**payload, "health": health.to_dict()}))
+        return
+    MemoryDisplayView(console).render_status(health, auto_save=enabled, left_out=left_out)
 
 
-def _memory_tier(value: str) -> str:
-    tier = value.lower()
-    if tier not in ("working", "episodic", "all"):
-        raise typer.BadParameter("Choose working, episodic, or all.")
-    return tier
+memory_cmd.command("stats", hidden=True)(memory_status)  # the old name

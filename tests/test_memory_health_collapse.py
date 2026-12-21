@@ -1,158 +1,69 @@
-"""Collapsing the three previously-disagreeing memory-health surfaces
-(``velune memory stats``, ``velune doctor``, the REPL's ``/memory``) onto one
-canonical source: ``MemoryLifecycleManager.health()`` — or, for ``doctor``
-(a deliberately fast/standalone diagnostic with no shared runtime container),
-``read_memory_health()``, which computes the exact same metrics from scratch.
+"""Every place that reports on memory shows the same numbers, and the real ones.
 
-Also covers two bugs found while wiring this: ``lancedb_size_mb`` read the
-wrong attribute name and was silently always 0.0, and ``commands/memory.py``'s
-new async stats path hung forever the first time around because it opened
-the SQLite pool / LanceDB store via ``lifecycle.startup()`` but never called
-``lifecycle.shutdown()`` — the background tasks that startup() spins up kept
-the process alive indefinitely.
+``/memory status``, ``velune memory status`` and ``velune doctor`` all use
+``MemoryLifecycleManager.health()``. Two of its counts were always 0: one because the vector
+store's ``table_size`` is a property and was called, the other because sessions were looked up
+under an empty workspace. A callable mock hid the first, so these tests use real stores.
 """
 
 from __future__ import annotations
 
-import importlib.util
+import io
 from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from rich.console import Console
 
-from velune.cli.commands.memory import _memory_stats_async
 from velune.cli.display.memory_view import MemoryDisplayView
-from velune.cli.handlers.memory import cmd_memory
-from velune.memory.lifecycle import MemoryHealth, read_memory_health
+from velune.memory.lifecycle import MemoryHealth, MemoryLifecycleManager, read_memory_health
+from velune.memory.storage.lancedb_store import LanceDBStore
+from velune.memory.storage.sqlite_pool import SQLiteConnectionPool
+from velune.memory.store import MemoryStore
+from velune.memory.tiers.episodic import EpisodicMemory
+from velune.memory.tiers.semantic import SemanticMemory
 
 
 def _health(**overrides) -> MemoryHealth:
-    base = dict(
-        working_memory_turns=3,
-        episodic_sessions=2,
-        semantic_indexed_count=17,
-        embedding_queue_depth=1,
-        lancedb_size_mb=4.2,
-    )
-    base.update(overrides)
-    return MemoryHealth(**base)
+    base = {"episodic_sessions": 2, "semantic_indexed_count": 17, "lancedb_size_mb": 4.2}
+    return MemoryHealth(**{**base, **overrides})
 
 
-# ---------------------------------------------------------------------------
-# read_memory_health — the standalone path doctor uses
-# ---------------------------------------------------------------------------
+async def test_health_counts_what_is_really_stored(tmp_path):
+    pool = SQLiteConnectionPool(tmp_path / "c.db")
+    await pool.startup()
+    episodic = EpisodicMemory(pool)
+    await episodic.initialize()
+    await episodic.start_session(str(tmp_path), "m", "normal", session_id="s1")
+    await episodic.record_turn("s1", "user", "hello")
+    vectors = LanceDBStore(tmp_path / "vectors")
+    vectors._table, vectors._degraded = [1, 2, 3], False  # only its length is read
+    store = MemoryStore(pool, None)
+    await store.initialize()
+    await store.add("use pnpm")
+    manager = MemoryLifecycleManager(episodic, SemanticMemory(vectors, None), None, store=store)
+    try:
+        health = await manager.health()
+    finally:
+        await pool.shutdown()
+    assert (health.episodic_sessions, health.episodic_turns) == (1, 1)
+    assert health.semantic_indexed_count == 3
+    assert health.project_memories == 1
 
 
-async def test_read_memory_health_cold_start_never_raises(tmp_path):
+async def test_read_memory_health_never_raises_or_creates_the_user_database(tmp_path, monkeypatch):
+    monkeypatch.setenv("VELUNE_DATA_HOME", str(tmp_path / "data"))
     health = await read_memory_health(tmp_path)
-    assert health.working_memory_turns == 0
-    assert health.episodic_sessions == 0
-    assert health.semantic_indexed_count == 0
-    assert health.lancedb_size_mb >= 0.0
+    assert (health.episodic_sessions, health.project_memories, health.user_memories) == (0, 0, 0)
+    assert not (tmp_path / "data" / "user_memory.db").exists()
 
 
-@pytest.mark.skipif(
-    importlib.util.find_spec("lancedb") is None,
-    reason="needs the [rag] extra (lancedb)",
-)
-async def test_read_memory_health_populates_lancedb_size_after_fix(tmp_path):
-    """Regression: MemoryLifecycleManager.health() previously read
-    semantic_memory._store._path (doesn't exist — the real attribute is
-    _store_path), so lancedb_size_mb was silently always 0.0 no matter how
-    much was actually indexed. A freshly created LanceDB directory already
-    has nonzero bytes on disk once opened."""
-    health = await read_memory_health(tmp_path)
-    assert health.lancedb_size_mb > 0.0
-
-
-# ---------------------------------------------------------------------------
-# MemoryLifecycleManager.health() — semantic_indexed_count wiring
-# ---------------------------------------------------------------------------
-
-
-async def test_health_reads_semantic_indexed_count_from_store_table_size():
-    from velune.memory.lifecycle import MemoryLifecycleManager
-
-    store = MagicMock()
-    store.table_size.return_value = 42
-    semantic_memory = SimpleNamespace(_store=store)
-
-    manager = MemoryLifecycleManager(
-        working_tier=None,
-        episodic_memory=None,
-        semantic_memory=semantic_memory,
-        embedding_pipeline=None,
+def test_status_says_why_a_store_is_off():
+    out = io.StringIO()
+    view = MemoryDisplayView(Console(file=out, width=140))
+    view.render_status(
+        _health(semantic_off_reason="Ollama is not connected"), auto_save=True, left_out=[]
     )
-    health = await manager.health()
-    assert health.semantic_indexed_count == 42
-
-
-# ---------------------------------------------------------------------------
-# MemoryDisplayView.render_memory_health — shared table, no more "Qdrant"
-# ---------------------------------------------------------------------------
-
-
-def test_render_memory_health_never_mentions_qdrant():
-    import io
-
-    from rich.console import Console
-
-    buf = io.StringIO()
-    console = Console(file=buf, force_terminal=False, width=100)
-    MemoryDisplayView(console).render_memory_health(_health())
-    output = buf.getvalue()
-    assert "Qdrant" not in output
-    assert "LanceDB" in output
-    assert "17" in output  # semantic_indexed_count
-    assert "4.2" in output  # lancedb_size_mb
-
-
-# ---------------------------------------------------------------------------
-# REPL /memory — routes through the manager, no hardcoded placeholders
-# ---------------------------------------------------------------------------
-
-
-async def test_cmd_memory_renders_health_from_manager():
-    printed: list[str] = []
-    manager = MagicMock()
-    manager.health = AsyncMock(return_value=_health())
-    working = MagicMock()
-    working.get_recent_turns.return_value = []
-
-    repl = SimpleNamespace(
-        console=SimpleNamespace(print=lambda *a, **k: printed.append(" ".join(map(str, a)))),
-        container=SimpleNamespace(
-            get=lambda key: {
-                "runtime.working_memory": working,
-                "runtime.memory_lifecycle": manager,
-            }[key]
-        ),
-    )
-
-    await cmd_memory(repl, "")
-
-    manager.health.assert_awaited_once()
-    assert not any("Qdrant" in line for line in printed)
-
-
-async def test_cmd_memory_degrades_when_manager_missing():
-    printed: list[str] = []
-    working = MagicMock()
-    working.get_recent_turns.return_value = []
-
-    def _get(key):
-        if key == "runtime.working_memory":
-            return working
-        raise KeyError(key)
-
-    repl = SimpleNamespace(
-        console=SimpleNamespace(print=lambda *a, **k: printed.append(" ".join(map(str, a)))),
-        container=SimpleNamespace(get=_get),
-    )
-
-    await cmd_memory(repl, "")
-    assert any("not available" in line for line in printed)
+    assert "Ollama is not connected. Word search still works." in out.getvalue()
 
 
 # ---------------------------------------------------------------------------
@@ -204,61 +115,3 @@ def test_check_memory_health_degrades_on_error(monkeypatch, existing_memory_stor
     result = doctor_module._check_memory_health()
     assert result["status"] == "warn"
     assert "disk full" in result["message"]
-
-
-# ---------------------------------------------------------------------------
-# commands/memory.py's stats path — regression test for the shutdown hang
-# ---------------------------------------------------------------------------
-
-
-async def test_memory_stats_async_always_shuts_down_lifecycle_even_on_error():
-    """Regression: the first version of this function called
-    lifecycle.startup() but never lifecycle.shutdown() — the background
-    tasks startup() spins up (SQLite pool, LanceDB store, embedding
-    pipeline) kept the process alive forever. manager.health() raising here
-    must not skip shutdown()."""
-    lifecycle = MagicMock()
-    lifecycle.startup = AsyncMock()
-    lifecycle.shutdown = AsyncMock()
-    manager = MagicMock()
-    manager.health = AsyncMock(side_effect=RuntimeError("boom"))
-
-    cli_context = SimpleNamespace(
-        workspace="/ws",
-        json_mode=True,
-        container=SimpleNamespace(
-            get=lambda key: {
-                "runtime.lifecycle": lifecycle,
-                "runtime.memory_lifecycle": manager,
-            }[key]
-        ),
-    )
-
-    await _memory_stats_async(cli_context)
-
-    lifecycle.startup.assert_awaited_once()
-    lifecycle.shutdown.assert_awaited_once()
-
-
-async def test_memory_stats_async_shuts_down_on_the_happy_path():
-    lifecycle = MagicMock()
-    lifecycle.startup = AsyncMock()
-    lifecycle.shutdown = AsyncMock()
-    manager = MagicMock()
-    manager.health = AsyncMock(return_value=_health())
-
-    cli_context = SimpleNamespace(
-        workspace="/ws",
-        json_mode=True,
-        container=SimpleNamespace(
-            get=lambda key: {
-                "runtime.lifecycle": lifecycle,
-                "runtime.memory_lifecycle": manager,
-            }[key]
-        ),
-    )
-
-    await _memory_stats_async(cli_context)
-
-    lifecycle.startup.assert_awaited_once()
-    lifecycle.shutdown.assert_awaited_once()

@@ -44,7 +44,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from velune.core.paths import COGNITIVE_DB_NAME, LANCEDB_STORE_NAME, QDRANT_STORE_NAME
+from velune.core.paths import (
+    COGNITIVE_DB_NAME,
+    LANCEDB_STORE_NAME,
+    QDRANT_STORE_NAME,
+    USER_MEMORY_DB_NAME,
+)
 from velune.lifecycle.errors import ExitCode, LifecycleError, LifecycleResult
 
 COMMAND = "purge-data"
@@ -132,7 +137,7 @@ CATEGORIES: tuple[Category, ...] = (
         ),
         True,
         False,
-        "Per-workspace memory databases and vector stores (user content).",
+        "Memories, per-workspace databases and vector stores (user content).",
     ),
 )
 BY_NAME = {c.name: c for c in CATEGORIES}
@@ -352,6 +357,14 @@ def build_plan(selected: tuple[str, ...], roots: Roots | None = None) -> Plan:
 
 
 def _plan_memory(plan: Plan, cat: Category, root: Path) -> None:
+    # Memories that apply to every project sit beside the per-workspace folders.
+    for suffix in ("", "-wal", "-shm"):
+        path = root / f"{USER_MEMORY_DB_NAME}{suffix}"
+        if _exists(path):
+            target = _scan(path, root)
+            target.category = "memory"
+            target.root_label = cat.root
+            plan.targets.append(target)
     base = root / "workspaces"
     if not _exists(base):
         plan.missing.append("memory: workspaces")

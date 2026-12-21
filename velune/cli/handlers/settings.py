@@ -18,48 +18,29 @@ _log = logging.getLogger("velune.cli.handlers.settings")
 
 
 async def cmd_config(repl: VeluneREPL, args: str) -> None:
-    """Show current system configuration settings."""
-    import logging as _logging
-    from pathlib import Path
+    """Render only safe settings, without dumping provider or hook configuration."""
+    from rich.text import Text
 
     from velune.cli import ui
+    from velune.cli.theme_state import configured_theme_id
 
-    config = repl.runtime.config
-
-    table = Table(
-        box=None,
-        pad_edge=False,
-        padding=design.PADDING_DEFAULT,
-    )
-    for col in ("Setting", "Value"):
-        table.add_column(col, style=design.MUTED)
-
-    table.add_row("Config Path", str(repl.runtime.config_path or "default (memory)"))
-    table.add_row("Workspace Root", str(repl.runtime.workspace or Path.cwd()))
-    verbose = _logging.getLogger("velune").getEffectiveLevel() <= _logging.DEBUG
-    table.add_row("Log Level", "DEBUG" if verbose else "INFO")
-
-    if hasattr(config, "model_dump"):
-        dump = config.model_dump()
-    elif hasattr(config, "dict"):
-        dump = config.dict()  # type: ignore
-    else:
-        dump = {}
-
-    def flatten_dict(d: dict, prefix: str = "") -> None:
-        for k, v in d.items():
-            name = f"{prefix}{k}"
-            if isinstance(v, dict):
-                flatten_dict(v, prefix=f"{name}.")
-            else:
-                table.add_row(name, str(v))
-
-    flatten_dict(dump)
-
-    repl.console.print(ui.header("Velune System Configuration"))
-    repl.console.print(ui.rule())
+    runtime = repl.runtime
+    model = getattr(repl, "active_model", None)
+    mode = getattr(getattr(repl, "_mode_manager", None), "current", None)
+    table = Table(box=None, pad_edge=False, padding=design.PADDING_DEFAULT, show_header=False)
+    table.add_column(style=design.MUTED)
+    table.add_column(overflow="fold")
+    for label, value in [
+        ("Workspace", runtime.workspace or Path.cwd()),
+        ("Provider", getattr(model, "provider_id", None) or "None selected"),
+        ("Model", getattr(model, "model_id", None) or "None selected"),
+        ("Mode", getattr(mode, "value", "manual")),
+        ("Theme", configured_theme_id(runtime.config) or "default"),
+        ("Config", runtime.config_path or "Defaults"),
+    ]:
+        table.add_row(label, Text(str(value)))
+    repl.console.print(ui.header("Configuration"))
     repl.console.print(table)
-    repl.console.print()
 
 
 async def cmd_hooks(repl: VeluneREPL, args: str) -> None:

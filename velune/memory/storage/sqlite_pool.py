@@ -26,6 +26,8 @@ _WRITE_PRAGMAS = (
     "PRAGMA synchronous=NORMAL",
     "PRAGMA cache_size=-64000",  # 64 MB page cache
     "PRAGMA foreign_keys=ON",
+    # Overwrite deleted content with zeros, so forgotten text does not stay in the file.
+    "PRAGMA secure_delete=ON",
     # SQLite defaults to failing immediately (SQLITE_BUSY) on lock
     # contention. The single-writer lock already serializes writes within
     # one process, but a second `velune` process touching the same

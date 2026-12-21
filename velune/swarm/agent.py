@@ -374,7 +374,7 @@ def _from_loop(spec: AgentSpec, result: ToolLoopResult, started: float) -> Agent
         content=content if status == "ok" else "",
         tool_calls=[_call_label(i.call) for i in result.invocations],
         files_touched=_touched(result.invocations),
-        tokens=result.tokens_used,
+        tokens=result.usage.total_tokens,
         elapsed_s=time.perf_counter() - started,
         error=error,
     )

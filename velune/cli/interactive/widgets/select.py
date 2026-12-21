@@ -39,6 +39,8 @@ class Option:
     badge: str | None = None
     badge_style: str | None = None
     disabled: bool = False
+    #: Longer text for a host with a detail pane (the palette form). Searched as well.
+    detail: str = ""
 
 
 # Backwards-compatible alias — picker.py's existing callers construct PickItem.
@@ -73,7 +75,11 @@ class SelectWidget(Widget):
         if not self.filterable or not self._filter:
             return [o for o in self.options if not o.disabled]
         q = self._filter.lower()
-        scored = [(fuzzy_score(q, opt.label), opt) for opt in self.options if not opt.disabled]
+        scored = [
+            (max(fuzzy_score(q, opt.label), 250 if q in opt.detail.lower() else 0), opt)
+            for opt in self.options
+            if not opt.disabled
+        ]
         return [opt for score, opt in sorted(scored, key=lambda t: -t[0]) if score > 0]
 
     # -- driving the widget --------------------------------------------------
@@ -154,7 +160,7 @@ class SelectWidget(Widget):
         last_group: str | None = None
         for i, opt in enumerate(visible):
             if show_groups and opt.group and opt.group != last_group:
-                lines.append((f"fg:{design.FAINT}", f"  — {opt.group} —\n"))
+                lines.append((f"fg:{design.MUTED}", f"  — {opt.group} —\n"))
                 last_group = opt.group
 
             is_sel = i == self._index
@@ -164,7 +170,7 @@ class SelectWidget(Widget):
             if self.multiple:
                 box = "[x]" if opt.id in self._checked else "[ ]"
                 box_style = (
-                    f"bold fg:{design.OK}" if opt.id in self._checked else f"fg:{design.FAINT}"
+                    f"bold fg:{design.OK}" if opt.id in self._checked else f"fg:{design.MUTED}"
                 )
                 lines.append((row_style, f"  {prefix}"))
                 lines.append((box_style, box))

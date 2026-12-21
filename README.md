@@ -143,7 +143,7 @@ Read your diffs.
 These are counted from the code. A test recounts them on every CI run and fails if they are wrong.
 
 <div align="center">
-<img src="https://raw.githubusercontent.com/Surya-Hariharan/Velune-CLI/main/docs/assets/velune-numbers.svg" alt="Counted from the repository: 19 provider adapters, 50 slash commands in 12 categories, 3 memory tiers, 4 council skills with 6 permission profiles, 3 operating systems by 5 Python versions in CI, and 0 analytics services" width="100%">
+<img src="https://raw.githubusercontent.com/Surya-Hariharan/Velune-CLI/main/docs/assets/velune-numbers.svg" alt="Counted from the repository: 19 provider adapters, 53 slash commands in 12 categories, 3 kinds of memory, 4 council skills with 6 permission profiles, 3 operating systems by 5 Python versions in CI, and 0 analytics services" width="100%">
 </div>
 
 ## Know the limits
