@@ -36,5 +36,5 @@ if [[ -n "$base_ref" ]] && base=$(git rev-parse --verify --end-of-options "${bas
   range="$base..$head"
 fi
 
-# Include changes recorded in merge commits, including conflict resolutions.
-exec gitleaks git --redact=100 --no-banner --log-opts="--diff-merges=first-parent $range" .
+# Scan merge resolutions without rescanning the side branch's commits as merge changes.
+exec gitleaks git --redact=100 --no-banner --log-opts="--diff-merges=remerge $range" .

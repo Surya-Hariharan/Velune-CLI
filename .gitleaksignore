@@ -20,6 +20,12 @@ f86f844c1ead02f7cac6e80ee33566347efbb249:tests/test_process_connector.py:generic
 66f4a2fa5cdd6cb2878883c1d2b54c14c55afdc0:tests/test_docker_connector.py:generic-api-key:107
 #   sql_fakes.py:24 - a placeholder database password in the in-memory SQL server fake, used to assert passwords never reach tool output
 02f772e011f3df0d40d97d8770a2803f6d5498f8:tests/sql_fakes.py:generic-api-key:24
+#   Simulated model and token values in the historical swarm, redaction and keystore fixtures.
+0d400b4f130bbd37dd4b08dedbbdc9039d9d7adc:tests/swarm_fakes.py:generic-api-key:18
+49c9d65d0d30a40103f863eeafa906109fda08ac:tests/test_redaction.py:generic-api-key:36
+49c9d65d0d30a40103f863eeafa906109fda08ac:tests/test_redaction.py:generic-api-key:56
+b71578d6a7af168eff311086cbb4a00014f12825:tests/test_week1_integration.py:generic-api-key:66
+b71578d6a7af168eff311086cbb4a00014f12825:tests/test_week1_integration.py:generic-api-key:69
 #   engine/ - names of model tensors, metadata keys and a cache key in tests, and a shader comment; none is a credential
 b22ee387dc13b55618d4670fe9fad0e0666cbc36:engine/core/executor/src/kernel_cache.rs:generic-api-key:523
 b22ee387dc13b55618d4670fe9fad0e0666cbc36:engine/core/families/gemma4/tests/assistant.rs:generic-api-key:392

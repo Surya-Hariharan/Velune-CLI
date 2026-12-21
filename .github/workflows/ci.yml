@@ -171,9 +171,9 @@ jobs:
           if [ -n "$SCAN_BASE" ] && scan_base=$(git rev-parse --verify --end-of-options "${SCAN_BASE}^{commit}" 2>/dev/null); then
             scan_range="${scan_base}..${scan_head}"
           fi
-          # Cover every reachable commit when there is no comparable base,
-          # and include changes introduced in merge commits.
-          ./gitleaks git --redact=100 --no-banner --log-opts="--diff-merges=first-parent $scan_range" .
+          # Cover every reachable commit when there is no comparable base.
+          # Include merge resolutions without rescanning unchanged side-branch patches.
+          ./gitleaks git --redact=100 --no-banner --log-opts="--diff-merges=remerge $scan_range" .
           rm -f gitleaks gitleaks.tar.gz
 
       - name: Check for shell=True usage (P0-2 regression)
