@@ -487,3 +487,31 @@ async def test_a_broken_user_database_does_not_cost_the_project_memories(tmp_pat
         with pytest.raises(MemoryRejected, match="unavailable"):
             await m.store.add("nope", scope="user")
         assert (await m.manager.health()).user_off_reason
+
+
+async def test_a_read_cancelled_while_opening_leaves_no_connection_behind(tmp_path):
+    """A leaked connection's thread kept short commands such as `workspace init` from exiting."""
+    import threading
+
+    from velune.memory.storage.sqlite_pool import SQLiteConnectionPool
+
+    pool = SQLiteConnectionPool(tmp_path / "m.db")
+    await pool.startup()
+
+    async def read():
+        async with pool.read() as conn:
+            await conn.execute("SELECT 1")
+
+    before = threading.active_count()
+    for steps in range(6):  # cancelled at every stage of opening
+        task = asyncio.create_task(read())
+        for _ in range(steps):
+            await asyncio.sleep(0)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    for _ in range(100):  # a closed connection's thread ends a moment later
+        if threading.active_count() <= before:
+            break
+        await asyncio.sleep(0.02)
+    assert threading.active_count() <= before
+    await pool.shutdown()

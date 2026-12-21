@@ -842,6 +842,7 @@ def _repl_for_run(workspace: Path, events: list[str], monkeypatch) -> MagicMock:
     repl._hook_dispatcher = HookDispatcher(workspace=workspace, session_id=None)
     repl._mcp_registry = MCPServerRegistry(workspace=workspace)
     repl._mcp_watch_task = None
+    repl._model_watch = None
     repl._plugin_manager = PluginManager(workspace=workspace)
     repl._ensure_workspace_trust = lambda: VeluneREPL._ensure_workspace_trust(repl)
     return repl

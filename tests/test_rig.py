@@ -269,9 +269,11 @@ def test_sensors_psutil_cannot_read_are_left_out(monkeypatch):
         raise NotImplementedError
 
     for name in ("cpu_freq", "cpu_count", "cpu_percent"):
-        monkeypatch.setattr(psutil, name, broken)
+        monkeypatch.setattr(psutil, name, broken, raising=False)
     monkeypatch.setattr(rig, "_cpu_model", broken)
     cpu = rig.read_cpu()
+    monkeypatch.delattr(psutil, "cpu_freq")  # some Macs have no such function at all
+    assert rig.read_cpu() == cpu
     assert (cpu.model, cpu.cores, cpu.max_mhz, cpu.percent) == (None, None, None, None)
 
 

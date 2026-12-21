@@ -183,7 +183,7 @@ def linux_cpu_model(cpuinfo: str) -> str | None:
 def read_cpu() -> Cpu:
     import psutil
 
-    freq = _safe(psutil.cpu_freq, None)
+    freq = _safe(lambda: psutil.cpu_freq(), None)  # psutil lacks it on some systems
     return Cpu(
         model=_safe(_cpu_model, None) or None,
         arch=platform.machine(),

@@ -37,6 +37,25 @@ _WRITE_PRAGMAS = (
 )
 
 
+async def _connect(path: Path) -> aiosqlite.Connection:
+    """Open a connection that cancellation cannot leave behind.
+
+    Older aiosqlite releases run each connection on a non-daemon thread. If the caller is
+    cancelled while it opens, nobody holds the connection to close it, and the process
+    can never exit. So the opening is always finished, then closed when no longer wanted.
+    """
+
+    async def connect() -> aiosqlite.Connection:
+        return await aiosqlite.connect(str(path))
+
+    opening = asyncio.ensure_future(connect())
+    try:
+        return await asyncio.shield(opening)
+    except asyncio.CancelledError:
+        await (await opening).close()
+        raise
+
+
 def _is_corruption(exc: Exception) -> bool:
     text = str(exc).lower()
     return "malformed" in text or "not a database" in text or "corrupt" in text
@@ -108,7 +127,7 @@ class SQLiteConnectionPool:
         logger.info("SQLiteConnectionPool started at %s", self._db_path)
 
     async def _open_and_verify(self) -> None:
-        self._write_conn = await aiosqlite.connect(str(self._db_path))
+        self._write_conn = await _connect(self._db_path)
         self._write_conn.row_factory = sqlite3.Row
         for pragma in _WRITE_PRAGMAS:
             await self._write_conn.execute(pragma)
@@ -192,7 +211,7 @@ class SQLiteConnectionPool:
         WAL mode allows any number of concurrent readers alongside the
         single writer, so there is no lock here.
         """
-        conn = await aiosqlite.connect(str(self._db_path))
+        conn = await _connect(self._db_path)
         # Everything after the connect is inside the try: a connection left open by a
         # cancelled PRAGMA keeps its (non-daemon) thread, and so the process, alive.
         try:
