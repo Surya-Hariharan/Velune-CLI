@@ -23,6 +23,7 @@ async def cmd_diff(repl: VeluneREPL, args: str) -> None:
     stat = await asyncio.to_thread(
         subprocess.run,
         ["git", "diff", "--stat"],
+        stdin=subprocess.DEVNULL,
         cwd=workspace,
         capture_output=True,
         text=True,
@@ -36,6 +37,7 @@ async def cmd_diff(repl: VeluneREPL, args: str) -> None:
     full = await asyncio.to_thread(
         subprocess.run,
         ["git", "diff"],
+        stdin=subprocess.DEVNULL,
         cwd=workspace,
         capture_output=True,
         text=True,

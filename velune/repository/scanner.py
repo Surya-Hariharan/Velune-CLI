@@ -339,6 +339,7 @@ class FilesystemScanner:
         try:
             res = subprocess.run(
                 ["git", "ls-files", "--cached", "--others", "--exclude-standard", "**/.gitignore"],
+                stdin=subprocess.DEVNULL,
                 cwd=str(self.root_path),
                 capture_output=True,
                 text=True,

@@ -34,6 +34,7 @@ from platformdirs import user_config_dir
 
 from velune.core import privatefile
 from velune.core.filelock import locked
+from velune.core.terminal_guard import screen_owned
 
 logger = logging.getLogger("velune.providers.crypto")
 
@@ -406,7 +407,8 @@ def _prompt_for_passphrase() -> str | None:
     as "skip" rather than propagated, since declining just means falling
     back to the key file.
     """
-    if not sys.stdin.isatty() or _stdin_is_null_device():
+    # The full-screen UI owns the keyboard: a prompt here would hang unseen.
+    if screen_owned() or not sys.stdin.isatty() or _stdin_is_null_device():
         return None
     try:
         import getpass

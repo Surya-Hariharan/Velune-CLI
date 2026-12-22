@@ -186,7 +186,8 @@ async def test_the_repl_redraws_after_a_second_application_closes():
 
     events: list[str] = []
 
-    async def run_async() -> None:
+    async def run_async(*, set_exception_handler: bool) -> None:
+        assert not set_exception_handler  # the REPL's handler must stay in place
         events.append("picker")
         raise KeyboardInterrupt
 

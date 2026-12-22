@@ -28,6 +28,9 @@ Type `/stop` in the fullscreen composer or press Ctrl+C to interrupt the
 foreground task. In plain mode use Ctrl+C while output is streaming.
 Background jobs remain under `/jobs`. Use `/config` to inspect the essentials.
 
+In the fullscreen UI, press Ctrl+L to redraw the screen. Errors and messages that would
+otherwise draw over it are written to `~/.velune/logs/terminal.log`, with secrets masked.
+
 ## Contents
 
 - [The shape of a session](#the-shape-of-a-session)

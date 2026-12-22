@@ -21,6 +21,7 @@ from __future__ import annotations
 import logging
 import os
 
+from velune.core.terminal_guard import screen_owned, subprocess_errlog
 from velune.mcp.transports.base import (
     MCPTransportError,
     ServerConfig,
@@ -70,8 +71,13 @@ class StdioConnection(SessionConnection):
             " ".join(self.config.args),
         )
 
+        # A server's stderr goes straight to the terminal unless it is redirected, which
+        # would draw over the full-screen UI.
+        errlog = subprocess_errlog() if screen_owned() else None
         try:
-            self._transport_ctx = stdio_client(params)
+            self._transport_ctx = (
+                stdio_client(params) if errlog is None else stdio_client(params, errlog=errlog)
+            )
             read, write = await self._transport_ctx.__aenter__()
         except FileNotFoundError:
             raise MCPTransportError(
@@ -81,6 +87,9 @@ class StdioConnection(SessionConnection):
             raise MCPTransportError(
                 f"stdio server '{self.config.name}' failed to start: {exc}"
             ) from exc
+        finally:
+            if errlog is not None:
+                errlog.close()  # the child holds its own handle
 
         try:
             self._session_ctx = ClientSession(read, write)

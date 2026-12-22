@@ -58,7 +58,9 @@ async def run_over(app: Any) -> None:
     The REPL only redraws what it changed itself, so it would leave pieces of *app* behind.
     """
     try:
-        await app.run_async()
+        # Inside the REPL its event-loop error handler stays; prompt_toolkit's would
+        # print over the screen and wait for Enter.
+        await app.run_async(set_exception_handler=_host is None)
     finally:
         if _repaint is not None:
             _repaint()

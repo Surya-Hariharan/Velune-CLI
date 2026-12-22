@@ -46,6 +46,7 @@ def _git(workspace: Path, *args: str) -> subprocess.CompletedProcess:
     try:
         return subprocess.run(
             ["git", *args],
+            stdin=subprocess.DEVNULL,
             cwd=workspace,
             capture_output=True,
             text=True,

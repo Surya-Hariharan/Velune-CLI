@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import functools
 import io
 import logging
@@ -48,6 +47,7 @@ from velune.cli.rendering.markdown import (
 from velune.cli.rendering.segments_to_pt import render_to_fragments
 from velune.cli.statusbar import render_status_bar
 from velune.core.redaction import redact_secrets
+from velune.core.terminal_guard import guard_terminal
 
 _log = logging.getLogger("velune.cli.fullscreen")
 
@@ -181,43 +181,6 @@ def _tag(lines: list[_Line], block: _Block) -> None:
     for line in lines:
         line.block = block
     block.count = len(lines)
-
-
-@contextlib.contextmanager
-def _muted_console_logging():
-    """Keep stray log lines off the screen while the full-screen app owns the terminal.
-
-    Library warnings (stderr handler) and structlog's default stdout printer
-    otherwise get written straight over the composer. File handlers are left
-    alone, so nothing is lost from the log files; everything is restored on exit.
-    """
-    root = logging.getLogger()
-    muted = [
-        (h, h.level)
-        for h in root.handlers
-        if isinstance(h, logging.StreamHandler) and not isinstance(h, logging.FileHandler)
-    ]
-    for handler, _ in muted:
-        handler.setLevel(logging.CRITICAL + 1)
-
-    previous_factory = None
-    try:
-        import structlog
-
-        previous_factory = structlog.get_config().get("logger_factory")
-        structlog.configure(logger_factory=structlog.stdlib.LoggerFactory())
-    except Exception:  # structlog is optional here; never block the UI on it
-        previous_factory = None
-    try:
-        yield
-    finally:
-        for handler, level in muted:
-            handler.setLevel(level)
-        if previous_factory is not None:
-            with contextlib.suppress(Exception):
-                import structlog
-
-                structlog.configure(logger_factory=previous_factory)
 
 
 class _ConsoleSink:
@@ -868,6 +831,11 @@ class FullscreenREPLUI:
         def _(event) -> None:
             self.scroll_to_bottom()
 
+        # Redraw the screen, for when something outside Velune has drawn over it.
+        @kb.add("c-l", eager=True)
+        def _(event) -> None:
+            self.repaint()
+
         # Clipboard actions via OSC 52 — works over SSH/tmux without any
         # platform clipboard tool, since the terminal itself does the copy.
         @kb.add("c-y", eager=True)
@@ -1061,8 +1029,10 @@ class FullscreenREPLUI:
             return
         self._running = True
         try:
-            with _muted_console_logging():
-                await self._app.run_async()
+            with guard_terminal(self.append_system):
+                # prompt_toolkit's own handler would leave the screen, print a raw
+                # traceback and wait for Enter; the guard's handler stays in place.
+                await self._app.run_async(set_exception_handler=False)
         finally:
             self._running = False
 
@@ -1098,7 +1068,12 @@ class FullscreenREPLUI:
     def repaint(self) -> None:
         """Draw the whole screen again, after something else has drawn on it."""
         if self._app is not None and self._running:
-            self._app.renderer.clear()
+            # Not `renderer.clear()`: that leaves the alternate screen on the way,
+            # which flashes the shell underneath.
+            renderer = self._app.renderer
+            renderer.erase(leave_alternate_screen=False)
+            renderer.output.erase_screen()
+            renderer.output.cursor_goto(0, 0)
             self._app.invalidate()
 
     def append_user(self, text: str) -> None:

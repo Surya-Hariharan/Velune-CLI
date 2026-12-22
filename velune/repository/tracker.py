@@ -71,6 +71,7 @@ class GitTracker:
         cmd = ["git"] + args
         res = subprocess.run(
             cmd,
+            stdin=subprocess.DEVNULL,
             cwd=self.root_path,
             capture_output=True,
             text=True,

@@ -27,6 +27,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **The full-screen terminal no longer breaks up after an error.** A failed background task used to
+  leave the screen, print a raw traceback (secrets included) and wait for Enter. MCP server messages,
+  warnings and other stray output could also draw over the screen. All of it now goes, with secrets
+  masked, to `~/.velune/logs/terminal.log`, and a failed task is reported in one line. Ctrl+L redraws
+  the screen.
+- Git commands run by Velune can no longer take keystrokes meant for the prompt.
 - **Switching projects now switches everything that belongs to a project.** Only memory and indexes
   moved. The previous project's hooks, MCP servers, plugins, custom commands, settings and "always
   allow" approvals stayed active in the next one, and the new project's own never loaded.

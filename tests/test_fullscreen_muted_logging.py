@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 
-from velune.cli.fullscreen import _muted_console_logging
+from velune.core.terminal_guard import _muted_console_logging
 
 
 def test_stream_handlers_are_muted_then_restored():

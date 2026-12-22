@@ -347,6 +347,7 @@ class IncrementalIndexer:
         try:
             result = subprocess.run(
                 ["git", "rev-parse", "HEAD"],
+                stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
                 cwd=str(self.workspace_root),
@@ -373,6 +374,7 @@ class IncrementalIndexer:
         try:
             result = subprocess.run(
                 ["git", "status", "--porcelain", "--untracked-files=normal"],
+                stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
                 cwd=str(self.workspace_root),

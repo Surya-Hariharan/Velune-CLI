@@ -137,6 +137,7 @@ async def _project_status(repl: VeluneREPL) -> None:
 
             res = subprocess.run(
                 ["git", "status", "--porcelain"],
+                stdin=subprocess.DEVNULL,
                 cwd=workspace,
                 capture_output=True,
                 text=True,

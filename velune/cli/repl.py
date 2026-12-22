@@ -14,7 +14,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sys
 import time
+import traceback
 import uuid
 from collections.abc import Awaitable
 from pathlib import Path
@@ -24,14 +26,23 @@ _log = logging.getLogger("velune.cli.repl")
 
 from velune._compat import uncancel_task
 from velune.cli.slash_commands import SlashCommandRegistry
+from velune.core.redaction import redact_secrets
 from velune.core.runtime import RuntimeContext
 from velune.core.task_registry import track
+from velune.core.terminal_guard import log_path, record
 from velune.core.types.inference import UsageTally
 from velune.core.types.model import ModelDescriptor
 from velune.models.registry import model_usable as _model_usable
 
 if TYPE_CHECKING:
     from velune.providers.base import ModelProvider
+
+
+def _report_ui_crash(exc: Exception) -> None:
+    """Say why the full-screen UI ended, once the terminal is the user's again."""
+    record("".join(traceback.format_exception(exc)))
+    reason = redact_secrets(f"{type(exc).__name__}: {exc}")
+    print(f"Velune's screen stopped: {reason}\nDetails: {log_path()}", file=sys.stderr)
 
 
 class VeluneREPL:
@@ -1004,7 +1015,7 @@ class VeluneREPL:
                     seed = self._pending_prompt_text
                     self._pending_prompt_text = ""
                     if plain:
-                        raw = await session.prompt_async(default=seed)
+                        raw = await session.prompt_async(default=seed, set_exception_handler=False)
                     else:
                         if seed:
                             ui.buffer.text = seed
@@ -1059,6 +1070,8 @@ class VeluneREPL:
                         self.console.print(render_provider_error(e))
                     else:
                         self.console.print(render_unexpected_error(e))
+                    if ui is not None:
+                        ui.repaint()
         finally:
             from velune.core.background import request_stop
 
@@ -1090,8 +1103,8 @@ class VeluneREPL:
                     ui.stop()
                     try:
                         await ui_task
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        _report_ui_crash(exc)
                 # Last: the helper waits for this process (and every other Velune) to exit
                 # before it touches the installation.
                 _updates.on_exit()
@@ -1300,6 +1313,8 @@ class VeluneREPL:
                 self.console.print(render_provider_error(e))
             else:
                 self.console.print(render_unexpected_error(e))
+            if ui := getattr(self, "_fullscreen_ui", None):
+                ui.repaint()
         finally:
             self._refresh_invalid_keys()
 

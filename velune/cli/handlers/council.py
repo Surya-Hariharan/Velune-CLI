@@ -620,6 +620,7 @@ async def _auto_commit_edits(repl: VeluneREPL, paths: list, task: str, workspace
     stage = await asyncio.to_thread(
         subprocess.run,
         ["git", "add", "--"] + rel_paths,
+        stdin=subprocess.DEVNULL,
         cwd=workspace,
         capture_output=True,
         text=True,
@@ -638,6 +639,7 @@ async def _auto_commit_edits(repl: VeluneREPL, paths: list, task: str, workspace
     commit = await asyncio.to_thread(
         subprocess.run,
         ["git", "commit", "--only", "-m", message, "--"] + rel_paths,
+        stdin=subprocess.DEVNULL,
         cwd=workspace,
         capture_output=True,
         text=True,
@@ -661,6 +663,7 @@ async def _show_edit_summary_panel(repl: VeluneREPL, paths: list, workspace) -> 
     numstat = await asyncio.to_thread(
         subprocess.run,
         ["git", "diff", "--numstat", "HEAD~1"],
+        stdin=subprocess.DEVNULL,
         cwd=workspace,
         capture_output=True,
         text=True,
