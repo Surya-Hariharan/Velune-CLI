@@ -75,8 +75,19 @@ from pathlib import Path
 from typing import Any
 
 from velune.lifecycle import journal as journal_mod
-from velune.lifecycle.apply import UV_TIMEOUT, _facts, _refuse, _run_uv, _why
-from velune.lifecycle.errors import ExitCode, LifecycleError, LifecycleResult
+from velune.lifecycle.apply import (
+    UV_TIMEOUT,
+    _Cancel,
+    _facts,
+    _python_version,
+    _refuse,
+    _refuse_unfinished,
+    _require_uv,
+    _run_uv,
+    _verified_unchanged,
+    _why,
+)
+from velune.lifecycle.errors import ExitCode, LifecycleResult
 from velune.lifecycle.index import index_override_warnings
 from velune.lifecycle.integrity import Integrity, check_installation
 from velune.lifecycle.ownership import (
@@ -174,6 +185,27 @@ def _recheck(detect: Callable[[], OwnershipReport]) -> OwnershipReport | None:
         return None
 
 
+def _problems(
+    report: OwnershipReport,
+    version: str,
+    after: OwnershipReport | None,
+    facts: Integrity | None,
+) -> list[str]:
+    """What no longer matches the installation that was to be reproduced."""
+    problems: list[str] = []
+    if after is None:
+        problems.append("ownership could not be re-checked.")
+    elif after.kind is not OwnershipKind.UV_TOOL:
+        problems.append("it is no longer recognised as a uv-managed tool.")
+    elif after.version != version:
+        problems.append(f"the installed version reads {after.version or 'unknown'}, not {version}.")
+    elif after.extras != report.extras:
+        problems.append("the recorded extras are not the ones it had before.")
+    if facts is None or not facts.intact:
+        problems.append(_why(facts))
+    return problems
+
+
 def run_repair(
     *,
     detect: Callable[[], OwnershipReport] = detect_ownership,
@@ -201,29 +233,16 @@ def run_repair(
         check_not_self_mutation("repair", report, platform=plat, current_prefix=current_prefix)
         version = _eligibility(report)
 
-        existing = journal_mod.read_journal(path)
-        if existing.state != "missing":
-            raise journal_mod.retained_error(path, existing)
+        _refuse_unfinished(path)
 
-        uv = which("uv")
-        if not uv:
-            raise LifecycleError(
-                ExitCode.REFUSED,
-                "uv was not found in a trusted location on PATH. A uv in or under the current directory is never run (a security restriction, not necessarily a broken uv): run the command again from a directory that does not contain uv. Nothing was changed, so the repair cannot be run.",
-                recovery="Install uv or fix PATH, or run the command below yourself.",
-                manual_command=pinned_install_command(report, version),
-                details={"reason": "uv_not_found"},
-            )
+        uv = _require_uv(which, "the repair cannot be run", pinned_install_command(report, version))
 
         requirement = _requirement(report.extras, version).strip('"')  # one argv item, no shell
-        try:  # what "unchanged" is later compared against; not fatal if unavailable
-            baseline = integrity()
-        except Exception:
-            baseline = None
+        # What "unchanged" is later compared against; not fatal if unavailable.
+        baseline = _facts(integrity)
 
-        py = python or (sys.version_info.major, sys.version_info.minor, sys.version_info.micro)
         entry = journal_mod.new_entry(
-            "repair", report, python_version=".".join(map(str, py)), to_version=version
+            "repair", report, python_version=_python_version(python), to_version=version
         )
         journal_mod.write_journal(entry, path)
         entry = journal_mod.advance_phase(entry, "applying", path)
@@ -244,13 +263,13 @@ def run_repair(
         )
 
     # ---- mutation starts here --------------------------------------------------
-    cancelled = False
+    cancel = _Cancel()
     uv_ok = False
     try:
         completed = run([uv, "tool", "install", "--force", requirement], timeout=UV_TIMEOUT)
         uv_ok = getattr(completed, "returncode", 1) == 0
     except KeyboardInterrupt:
-        cancelled = True
+        cancel.requested = True
     except (OSError, subprocess.SubprocessError):
         pass  # uv never ran, or was stopped; the inspection below decides what happened
     except BaseException as exc:
@@ -260,52 +279,32 @@ def run_repair(
         return _uncertain(
             entry,
             installation,
-            cancelled,
+            cancel.requested,
             manual,
             path,
             version,
             why="an unexpected error interrupted the repair.",
         )
 
-    def survive(step: Callable[[], Any]) -> Any:
-        """Run a read-only check; an interrupt marks the cancel and retries the check."""
-        nonlocal cancelled
-        for _ in range(3):
-            try:
-                return step()
-            except KeyboardInterrupt:
-                cancelled = True
-        return step()
-
     try:
-        after = survive(lambda: _recheck(detect))
-        facts = survive(lambda: _facts(integrity))
-        entry_ok, entry_problem = survive(lambda: entry_point(report.prefix, plat))
+        after = cancel.survive(lambda: _recheck(detect))
+        facts = cancel.survive(lambda: _facts(integrity))
+        entry_ok, entry_problem = cancel.survive(lambda: entry_point(report.prefix, plat))
     except BaseException as exc:
         if isinstance(exc, SystemExit):
             raise
-        return _uncertain(entry, installation, cancelled, manual, path, version)
+        return _uncertain(entry, installation, cancel.requested, manual, path, version)
     if after is not None:
         installation = after.installation
 
-    problems: list[str] = []
-    if after is None:
-        problems.append("ownership could not be re-checked.")
-    elif after.kind is not OwnershipKind.UV_TOOL:
-        problems.append("it is no longer recognised as a uv-managed tool.")
-    elif after.version != version:
-        problems.append(f"the installed version reads {after.version or 'unknown'}, not {version}.")
-    elif after.extras != report.extras:
-        problems.append("the recorded extras are not the ones it had before.")
-    if facts is None or not facts.intact:
-        problems.append(_why(facts))
+    problems = _problems(report, version, after, facts)
     if not entry_ok:
         problems.append(f"{entry_problem or 'the launcher could not be verified'}.")
 
     base = {"version": version, "uv_succeeded": uv_ok}
     if problems:
         return _uncertain(
-            entry, installation, cancelled, manual, path, version, base, " ".join(problems)
+            entry, installation, cancel.requested, manual, path, version, base, " ".join(problems)
         )
 
     checked = [
@@ -315,7 +314,7 @@ def run_repair(
         "installed files match the package RECORD",
         "the 'velune' launcher is present in the environment",
     ]
-    if uv_ok and not cancelled:
+    if uv_ok and not cancel.requested:
         journal_mod.clear_journal(entry, path)
         notes = list(warnings)
         if (
@@ -335,25 +334,22 @@ def run_repair(
             warnings=tuple(notes),
         )
 
-    if (
-        baseline is not None
-        and baseline.distributions is not None
-        and facts is not None
-        and baseline.distributions == facts.distributions
-    ):
+    if _verified_unchanged(baseline, facts):
         journal_mod.clear_journal(entry, path)
         return LifecycleResult(
             COMMAND,
-            exit_code=ExitCode.CANCELLED if cancelled else ExitCode.ERROR,
+            exit_code=ExitCode.CANCELLED if cancel.requested else ExitCode.ERROR,
             message=(
                 f"Repair cancelled. Velune {version} appears intact (verified); "
                 "nothing was repaired."
-                if cancelled
+                if cancel.requested
                 else f"The repair command failed, but Velune {version} appears intact (verified); "
                 "nothing was repaired."
             ),
-            recovery=None if cancelled else "Run the command below yourself to see uv's messages.",
-            manual_command=None if cancelled else manual,
+            recovery=None
+            if cancel.requested
+            else "Run the command below yourself to see uv's messages.",
+            manual_command=None if cancel.requested else manual,
             installation=installation,
             result=base | {"repaired": False, "outcome": "failed_intact", "verified": checked},
             warnings=tuple(warnings),
@@ -362,7 +358,7 @@ def run_repair(
     return _uncertain(
         entry,
         installation,
-        cancelled,
+        cancel.requested,
         manual,
         path,
         version,

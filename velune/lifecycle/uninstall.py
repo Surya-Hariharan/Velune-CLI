@@ -44,7 +44,6 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
-import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -52,8 +51,15 @@ from typing import Any
 
 from velune.core.paths import app_data_root
 from velune.lifecycle import journal as journal_mod
-from velune.lifecycle.apply import UV_TIMEOUT, _refuse, _run_uv
-from velune.lifecycle.errors import ExitCode, LifecycleError, LifecycleResult
+from velune.lifecycle.apply import (
+    UV_TIMEOUT,
+    _python_version,
+    _refuse,
+    _refuse_unfinished,
+    _require_uv,
+    _run_uv,
+)
+from velune.lifecycle.errors import ExitCode, LifecycleResult
 from velune.lifecycle.integrity import Integrity, check_installation
 from velune.lifecycle.ownership import (
     DISTRIBUTION,
@@ -148,19 +154,9 @@ def run_uninstall(
                 "unexpected_tool_folder",
             )
 
-        existing = journal_mod.read_journal(path)
-        if existing.state != "missing":
-            raise journal_mod.retained_error(path, existing)
+        _refuse_unfinished(path)
 
-        uv = which("uv")
-        if not uv:
-            raise LifecycleError(
-                ExitCode.REFUSED,
-                "uv was not found in a trusted location on PATH. A uv in or under the current directory is never run (a security restriction, not necessarily a broken uv): run the command again from a directory that does not contain uv. Nothing was changed, so Velune cannot be uninstalled.",
-                recovery="Install uv or fix PATH, or run the command below yourself.",
-                manual_command=manual_command("uninstall", report),
-                details={"reason": "uv_not_found"},
-            )
+        uv = _require_uv(which, "Velune cannot be uninstalled", manual_command("uninstall", report))
 
         if not assume_yes:
             if confirm is None:
@@ -182,8 +178,7 @@ def run_uninstall(
                 )
 
         before = observer(report.prefix)
-        py = python or (sys.version_info.major, sys.version_info.minor, sys.version_info.micro)
-        entry = journal_mod.new_entry("uninstall", report, python_version=".".join(map(str, py)))
+        entry = journal_mod.new_entry("uninstall", report, python_version=_python_version(python))
         journal_mod.write_journal(entry, path)
         entry = journal_mod.advance_phase(entry, "applying", path)
     except BaseException as exc:  # before any mutation

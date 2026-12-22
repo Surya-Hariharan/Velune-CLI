@@ -147,6 +147,49 @@ def _refuse(message: str, recovery: str, command: str | None, reason: str) -> Li
     )
 
 
+def _refuse_unfinished(path: Path) -> None:
+    """Refuse while a journal exists: an earlier operation may be unfinished."""
+    existing = journal_mod.read_journal(path)
+    if existing.state != "missing":
+        raise journal_mod.retained_error(path, existing)
+
+
+def _require_uv(which: Callable[[str], str | None], consequence: str, command: str | None) -> str:
+    """The trusted uv to run, or REFUSED with the *command* to run by hand."""
+    uv = which("uv")
+    if uv:
+        return uv
+    raise LifecycleError(
+        ExitCode.REFUSED,
+        "uv was not found in a trusted location on PATH. A uv in or under the current directory "
+        "is never run (a security restriction, not necessarily a broken uv): run the command "
+        "again from a directory that does not contain uv. Nothing was changed, so "
+        f"{consequence}.",
+        recovery="Install uv or fix PATH, or run the command below yourself.",
+        manual_command=command,
+        details={"reason": "uv_not_found"},
+    )
+
+
+def _python_version(python: tuple[int, int, int] | None) -> str:
+    return ".".join(map(str, python or sys.version_info[:3]))
+
+
+class _Cancel:
+    """Whether the user asked to cancel, during uv or during the checks after it."""
+
+    requested = False
+
+    def survive(self, step: Callable[[], Any]) -> Any:
+        """Run a read-only check; an interrupt marks the cancel and retries the check."""
+        for _ in range(3):
+            try:
+                return step()
+            except KeyboardInterrupt:
+                self.requested = True
+        return step()
+
+
 def _channel_guard(report: OwnershipReport, include_prereleases: bool) -> None:
     """Refuse updates whose uv command would change the pin, source or release channel."""
     if include_prereleases:
@@ -223,9 +266,7 @@ def run_update(
         check_not_self_mutation("update", report, platform=platform, current_prefix=current_prefix)
         _channel_guard(report, include_prereleases)
 
-        existing = journal_mod.read_journal(path)
-        if existing.state != "missing":
-            raise journal_mod.retained_error(path, existing)
+        _refuse_unfinished(path)
 
         kwargs: dict[str, Any] = {"python": python, "platform": platform, "environ": environ}
         if fetch is not None:
@@ -235,24 +276,13 @@ def run_update(
             return found  # up to date, newer than the index, or the check itself failed
         target = found.result["latest_version"]
 
-        uv = which("uv")
-        if not uv:
-            raise LifecycleError(
-                ExitCode.REFUSED,
-                "uv was not found in a trusted location on PATH. A uv in or under the current directory is never run (a security restriction, not necessarily a broken uv): run the command again from a directory that does not contain uv. Nothing was changed, so the update cannot be applied.",
-                recovery="Install uv or fix PATH, or run the command below yourself.",
-                manual_command=manual_command("update", report),
-                details={"reason": "uv_not_found"},
-            )
+        uv = _require_uv(which, "the update cannot be applied", manual_command("update", report))
 
-        try:  # what "unchanged" must later be compared against; not fatal if unavailable
-            baseline = integrity()
-        except Exception:
-            baseline = None
+        # What "unchanged" must later be compared against; not fatal if unavailable.
+        baseline = _facts(integrity)
 
-        py = python or (sys.version_info.major, sys.version_info.minor, sys.version_info.micro)
         entry = journal_mod.new_entry(
-            "update", report, python_version=".".join(map(str, py)), to_version=target
+            "update", report, python_version=_python_version(python), to_version=target
         )
         journal_mod.write_journal(entry, path)
         entry = journal_mod.advance_phase(entry, "applying", path)
@@ -264,11 +294,11 @@ def run_update(
         return LifecycleResult.from_exception(COMMAND, exc, installation=installation)
 
     # ---- mutation starts here --------------------------------------------------
-    cancelled = False
+    cancel = _Cancel()
     try:
         run([uv, "tool", "upgrade", DISTRIBUTION], timeout=UV_TIMEOUT)
     except KeyboardInterrupt:
-        cancelled = True
+        cancel.requested = True
     except (OSError, subprocess.SubprocessError):
         pass  # uv never ran, or was stopped; the inspection below decides what happened
     except BaseException as exc:
@@ -278,30 +308,20 @@ def run_update(
         return _unknown(
             entry,
             installation,
-            cancelled,
+            cancel.requested,
             why="an unexpected error interrupted the update.",
             path=path,
         )
 
-    def survive(step: Callable[[], Any]) -> Any:
-        """Run a read-only check; an interrupt marks the cancel and retries the check."""
-        nonlocal cancelled
-        for _ in range(3):
-            try:
-                return step()
-            except KeyboardInterrupt:
-                cancelled = True
-        return step()
-
     try:
-        tools = survive(load_tools)
+        tools = cancel.survive(load_tools)
         before = tools.Version(str(found.result["installed_version"]))
-        after_report, after = survive(lambda: _inspect(detect, tools))
-        facts = survive(lambda: _facts(integrity))
+        after_report, after = cancel.survive(lambda: _inspect(detect, tools))
+        facts = cancel.survive(lambda: _facts(integrity))
     except BaseException as exc:
         if isinstance(exc, SystemExit):
             raise
-        return _unknown(entry, installation, cancelled, path=path)
+        return _unknown(entry, installation, cancel.requested, path=path)
     if after_report is not None:
         installation = after_report.installation
 
@@ -313,7 +333,7 @@ def run_update(
             notes = list(found.warnings)
             if str(after) != target:
                 notes.append(f"Installed {after}, not the {target} found by the check.")
-            if cancelled:
+            if cancel.requested:
                 notes.append(
                     "Cancellation was deferred until uv finished, and the update completed."
                 )
@@ -327,23 +347,25 @@ def run_update(
         why = f"The installed version reads {after}, but its files could not be confirmed: " + _why(
             facts
         )
-        return _unknown(entry, installation, cancelled, base, why=why, path=path)
+        return _unknown(entry, installation, cancel.requested, base, why=why, path=path)
 
     if after is not None and after == before:
         if _verified_unchanged(baseline, facts):
             journal_mod.clear_journal(entry, path)
             return LifecycleResult(
                 COMMAND,
-                exit_code=ExitCode.CANCELLED if cancelled else ExitCode.ERROR,
+                exit_code=ExitCode.CANCELLED if cancel.requested else ExitCode.ERROR,
                 message=(
                     f"Update cancelled. Velune is still {before} (verified); nothing was changed."
-                    if cancelled
+                    if cancel.requested
                     else f"The update did not take effect. Velune is still {before} (verified)."
                 ),
                 recovery=(
-                    None if cancelled else "Run the command below yourself to see uv's messages."
+                    None
+                    if cancel.requested
+                    else "Run the command below yourself to see uv's messages."
                 ),
-                manual_command=None if cancelled else manual_command("update", report),
+                manual_command=None if cancel.requested else manual_command("update", report),
                 installation=installation,
                 result=base | {"applied": False, "installed_version": str(before)},
                 warnings=tuple(found.warnings),
@@ -352,9 +374,9 @@ def run_update(
             f"The installed version is still {before}, but that does not show uv left the "
             "installation alone: " + _why(facts, baseline)
         )
-        return _unknown(entry, installation, cancelled, base, why=why, path=path)
+        return _unknown(entry, installation, cancel.requested, base, why=why, path=path)
 
-    return _unknown(entry, installation, cancelled, base, path=path)
+    return _unknown(entry, installation, cancel.requested, base, path=path)
 
 
 def _facts(integrity: Callable[[], Integrity]) -> Integrity | None:
