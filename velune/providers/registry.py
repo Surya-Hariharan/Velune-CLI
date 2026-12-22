@@ -53,6 +53,23 @@ def provider_for(registry: Any, model: Any) -> ModelProvider | None:
     return registry.get(model.provider_id) if for_model is None else for_model(model)
 
 
+# Cloud providers that need nothing but an API key. Each adapter module is named
+# after its provider id.
+_KEYED_PROVIDERS = {
+    "xai": "XAIProvider",
+    "google": "GoogleProvider",
+    "groq": "GroqProvider",
+    "openrouter": "OpenRouterProvider",
+    "together": "TogetherProvider",
+    "fireworks": "FireworksProvider",
+    "deepseek": "DeepSeekProvider",
+    "mistral": "MistralProvider",
+    "cohere": "CohereProvider",
+    "nvidia": "NVIDIAProvider",
+    "meta": "MetaProvider",
+}
+
+
 class ProviderRegistry:
     """Registry for model providers."""
 
@@ -276,68 +293,13 @@ class ProviderRegistry:
             ),
         )
 
-        self.register_factory(
-            "xai",
-            self._keyed_factory("velune.providers.adapters.xai", "XAIProvider", "xai"),
-        )
-
-        self.register_factory(
-            "google",
-            self._keyed_factory("velune.providers.adapters.google", "GoogleProvider", "google"),
-        )
-
-        self.register_factory(
-            "groq",
-            self._keyed_factory("velune.providers.adapters.groq", "GroqProvider", "groq"),
-        )
-
-        self.register_factory(
-            "openrouter",
-            self._keyed_factory(
-                "velune.providers.adapters.openrouter", "OpenRouterProvider", "openrouter"
-            ),
-        )
-
-        self.register_factory(
-            "together",
-            self._keyed_factory(
-                "velune.providers.adapters.together", "TogetherProvider", "together"
-            ),
-        )
-
-        self.register_factory(
-            "fireworks",
-            self._keyed_factory(
-                "velune.providers.adapters.fireworks", "FireworksProvider", "fireworks"
-            ),
-        )
-
-        self.register_factory(
-            "deepseek",
-            self._keyed_factory(
-                "velune.providers.adapters.deepseek", "DeepSeekProvider", "deepseek"
-            ),
-        )
-
-        self.register_factory(
-            "mistral",
-            self._keyed_factory("velune.providers.adapters.mistral", "MistralProvider", "mistral"),
-        )
-
-        self.register_factory(
-            "cohere",
-            self._keyed_factory("velune.providers.adapters.cohere", "CohereProvider", "cohere"),
-        )
-
-        self.register_factory(
-            "nvidia",
-            self._keyed_factory("velune.providers.adapters.nvidia", "NVIDIAProvider", "nvidia"),
-        )
-
-        self.register_factory(
-            "meta",
-            self._keyed_factory("velune.providers.adapters.meta", "MetaProvider", "meta"),
-        )
+        for provider_id, class_name in _KEYED_PROVIDERS.items():
+            self.register_factory(
+                provider_id,
+                self._keyed_factory(
+                    f"velune.providers.adapters.{provider_id}", class_name, provider_id
+                ),
+            )
 
         self._assert_matches_catalog()
 

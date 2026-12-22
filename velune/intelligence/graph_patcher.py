@@ -23,7 +23,7 @@ from pathlib import Path
 from velune.knowledge.graph import KnowledgeGraph
 from velune.knowledge.schemas import EdgeType, KnowledgeEdge, KnowledgeNode, NodeType
 from velune.repository.incremental_indexer import IndexDelta
-from velune.repository.schemas import RepositorySymbolKind
+from velune.repository.schemas import RepositorySymbol, RepositorySymbolKind
 from velune.repository.tracker import GitTracker
 
 logger = logging.getLogger("velune.intelligence.graph_patcher")
@@ -234,22 +234,21 @@ class KnowledgeGraphPatcher:
         size_bytes = abs_path.stat().st_size
         file_nid = f"file:{rel_path}"
 
+        def unparsed_node(flag: str, provenance: str) -> KnowledgeNode:
+            """A file recorded without symbols, and so with less confidence."""
+            return KnowledgeNode(
+                id=file_nid,
+                node_type=NodeType.FILE,
+                label=rel_path,
+                file_path=rel_path,
+                metadata={"language": lang.value, "size_bytes": size_bytes, flag: True},
+                confidence=0.5,
+                provenance=[provenance],
+            )
+
         if size_bytes > MAX_STRUCTURAL_PARSE_BYTES:
-            return [
-                KnowledgeNode(
-                    id=file_nid,
-                    node_type=NodeType.FILE,
-                    label=rel_path,
-                    file_path=rel_path,
-                    metadata={"language": lang.value, "size_bytes": size_bytes, "opaque": True},
-                    # Present and language-tagged, but deliberately never
-                    # read — the node asserts less than a fully-parsed file
-                    # would (no symbol children), so it carries less
-                    # confidence too.
-                    confidence=0.5,
-                    provenance=["opaque_size_guard"],
-                )
-            ], []
+            # Never read, so the node asserts less than a parsed file's would.
+            return [unparsed_node("opaque", "opaque_size_guard")], []
 
         try:
             content = abs_path.read_text(encoding="utf-8", errors="ignore")
@@ -257,17 +256,7 @@ class KnowledgeGraphPatcher:
             return None
 
         if is_generated_content(content):
-            return [
-                KnowledgeNode(
-                    id=file_nid,
-                    node_type=NodeType.FILE,
-                    label=rel_path,
-                    file_path=rel_path,
-                    metadata={"language": lang.value, "size_bytes": size_bytes, "generated": True},
-                    confidence=0.5,
-                    provenance=["generated_marker"],
-                )
-            ], []
+            return [unparsed_node("generated", "generated_marker")], []
 
         try:
             symbols, repo_edges = parser.parse(abs_path, content)
@@ -302,51 +291,21 @@ class KnowledgeGraphPatcher:
             )
         )
 
-        # Symbol nodes + DEFINES edges
         for sym in symbols:
-            node_type = _KIND_TO_NODE_TYPE.get(sym.kind, NodeType.FUNCTION)
-            nid = sym.symbol_id or f"sym:{rel_path}:{sym.name}"
-            # A symbol from the universal fallback extractor (any language
-            # without a dedicated AST/tree-sitter/regex pattern set — see
-            # parser._GENERIC_FALLBACK_PATTERNS) is a heuristic keyword
-            # match, not a grammar-verified structural fact; score it lower
-            # accordingly instead of presenting it as equally certain.
-            is_generic_fallback = sym.metadata.get("extraction") == "generic_fallback"
-            is_dynamic = bool(sym.metadata.get("dynamic"))
-            confidence = float(
-                sym.metadata.get("resolution_confidence", 0.5 if is_generic_fallback else 1.0)
-            )
-            provenance = (
-                ["generic_fallback_regex"]
-                if is_generic_fallback
-                else (["dynamic_import"] if is_dynamic else ["structural_parse"])
-            )
-            nodes.append(
-                KnowledgeNode(
-                    id=nid,
-                    node_type=node_type,
-                    label=sym.name,
-                    file_path=rel_path,
-                    line_start=sym.line_start,
-                    line_end=sym.line_end,
-                    metadata={"qualified_name": sym.qualified_name or sym.name},
-                    confidence=confidence,
-                    provenance=provenance,
-                )
-            )
+            nid = _symbol_node_id(sym, rel_path)
+            nodes.append(_symbol_node(sym, nid, rel_path))
             edges.append(KnowledgeEdge(source=file_nid, target=nid, edge_type=EdgeType.DEFINES))
 
             # CONTAINS for methods inside classes
             if sym.parent:
-                parent_sym = next(
+                parent = next(
                     (s for s in symbols if s.name == sym.parent and s.file_path == sym.file_path),
                     None,
                 )
-                if parent_sym:
-                    parent_nid = parent_sym.symbol_id or f"sym:{rel_path}:{parent_sym.name}"
+                if parent:
                     edges.append(
                         KnowledgeEdge(
-                            source=parent_nid,
+                            source=_symbol_node_id(parent, rel_path),
                             target=nid,
                             edge_type=EdgeType.CONTAINS,
                         )
@@ -376,6 +335,34 @@ class KnowledgeGraphPatcher:
                 )
 
         return nodes, edges
+
+
+def _symbol_node_id(sym: RepositorySymbol, rel_path: str) -> str:
+    return sym.symbol_id or f"sym:{rel_path}:{sym.name}"
+
+
+def _symbol_node(sym: RepositorySymbol, nid: str, rel_path: str) -> KnowledgeNode:
+    # A symbol from the universal fallback extractor (any language without a
+    # dedicated AST/tree-sitter/regex pattern set — see
+    # parser._GENERIC_FALLBACK_PATTERNS) is a heuristic keyword match, not a
+    # grammar-verified structural fact, so it scores lower.
+    if sym.metadata.get("extraction") == "generic_fallback":
+        default_confidence, provenance = 0.5, "generic_fallback_regex"
+    elif sym.metadata.get("dynamic"):
+        default_confidence, provenance = 1.0, "dynamic_import"
+    else:
+        default_confidence, provenance = 1.0, "structural_parse"
+    return KnowledgeNode(
+        id=nid,
+        node_type=_KIND_TO_NODE_TYPE.get(sym.kind, NodeType.FUNCTION),
+        label=sym.name,
+        file_path=rel_path,
+        line_start=sym.line_start,
+        line_end=sym.line_end,
+        metadata={"qualified_name": sym.qualified_name or sym.name},
+        confidence=float(sym.metadata.get("resolution_confidence", default_confidence)),
+        provenance=[provenance],
+    )
 
 
 def _repo_edge_to_kg_type(raw: str) -> EdgeType | None:

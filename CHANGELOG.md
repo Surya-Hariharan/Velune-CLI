@@ -78,6 +78,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   Set per-role models under `[swarm.models]` in `velune.toml`.
 - Code that nothing called, including the pull request read and list methods and the issue comment
   method of the GitHub and GitLab clients. No command or tool behaves differently.
+- `velune mcp serve` no longer lists `sampling` among its abilities. That request goes from a server to its
+  client, so no client could use it.
+- The developer scripts `bench_indexing.py`, `bench_moe.py` and `capture_ollama_replies.py`.
 
 ## [0.10.0] - Unreleased
 

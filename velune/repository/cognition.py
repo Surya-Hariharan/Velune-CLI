@@ -550,26 +550,9 @@ class RepositoryCognitionService:
         removed = list(delta.to_remove)
         self.files_recomputed_last_run = len(changed) + len(removed)
 
-        file_by_path = {f.path: f for f in snapshot.files}
         all_paths = [f.path for f in snapshot.files]
 
-        # --- Grapher: patch in place instead of rebuilding from scratch ---
-        if self.grapher.graph.number_of_nodes() == 0:
-            # The graph lives only in memory, so after a restart there is a cache on disk but
-            # nothing to patch. Patching would save a graph of just the changed files.
-            self.grapher = self._build_grapher(snapshot)
-        else:
-            for path in removed + changed:
-                self.grapher.remove_file(path)
-            for path in changed:
-                f = file_by_path.get(path)
-                if f is None:
-                    continue
-                self.grapher.add_file(f.path, f.language.value, f.size_bytes)
-                for sym in f.symbols:
-                    self.grapher.add_symbol(sym)
-            self.grapher.resolve_import_dependencies(all_paths, snapshot.symbols)
-
+        self._patch_grapher(snapshot, changed, removed)
         edges = [
             RepositoryEdge(
                 source=src,
@@ -598,16 +581,7 @@ class RepositoryCognitionService:
         }
 
         # --- Framework footprints: union, content read scoped to changed files ---
-        code_files: dict[str, str] = {}
-        for path in changed:
-            f = file_by_path.get(path)
-            if f is not None and f.size_bytes < 100_000:
-                try:
-                    code_files[path] = (self.root_path / path).read_text(
-                        encoding="utf-8", errors="ignore"
-                    )
-                except Exception:
-                    pass
+        code_files = self._read_changed_code(snapshot, changed)
         new_frameworks = (
             set(self.analyzer.detect_framework_footprint(code_files)) if code_files else set()
         )
@@ -684,6 +658,45 @@ class RepositoryCognitionService:
             "edge_count": len(edges),
             "route_count": len(api_map.routes),
         }
+
+    def _patch_grapher(
+        self, snapshot: RepositorySnapshot, changed: list[str], removed: list[str]
+    ) -> None:
+        """Bring the graph up to date in place instead of rebuilding it from scratch."""
+        file_by_path = {f.path: f for f in snapshot.files}
+        all_paths = list(file_by_path)
+        if self.grapher.graph.number_of_nodes() == 0:
+            # The graph lives only in memory, so after a restart there is a cache on disk but
+            # nothing to patch. Patching would save a graph of just the changed files.
+            self.grapher = self._build_grapher(snapshot)
+        else:
+            for path in removed + changed:
+                self.grapher.remove_file(path)
+            for path in changed:
+                f = file_by_path.get(path)
+                if f is None:
+                    continue
+                self.grapher.add_file(f.path, f.language.value, f.size_bytes)
+                for sym in f.symbols:
+                    self.grapher.add_symbol(sym)
+            self.grapher.resolve_import_dependencies(all_paths, snapshot.symbols)
+
+    def _read_changed_code(
+        self, snapshot: RepositorySnapshot, changed: list[str]
+    ) -> dict[str, str]:
+        """The text of the changed files that are small enough to scan."""
+        file_by_path = {f.path: f for f in snapshot.files}
+        code_files: dict[str, str] = {}
+        for path in changed:
+            f = file_by_path.get(path)
+            if f is not None and f.size_bytes < 100_000:
+                try:
+                    code_files[path] = (self.root_path / path).read_text(
+                        encoding="utf-8", errors="ignore"
+                    )
+                except Exception:
+                    pass
+        return code_files
 
     def _get_volatility_cached(self) -> dict[str, int]:
         """TTL-cached ``GitTracker.get_all_file_volatility`` — it reflects commit

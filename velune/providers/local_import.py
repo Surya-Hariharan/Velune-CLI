@@ -350,8 +350,6 @@ def _size(entry_or_path) -> int:
 
 def inspect_path(raw: str | os.PathLike[str]) -> PathInspection:
     """Classify *raw* as one of :class:`PathKind`. Bounded; never loads a model."""
-    from velune.providers.ollama_store import MANIFEST_DIRS, OllamaModelStore
-
     path = Path(raw).expanduser()
     try:
         exists = path.exists()
@@ -365,63 +363,73 @@ def inspect_path(raw: str | os.PathLike[str]) -> PathInspection:
         return PathInspection(path, PathKind.NOT_ACCESSIBLE, f"Path is not readable: {path}")
 
     if path.is_file():
-        if path.parent.name == "blobs" and path.name.startswith("sha256"):
-            root = path.parent.parent
-            return PathInspection(
-                path,
-                PathKind.OLLAMA_BLOB,
-                "This is one content-addressed layer inside an Ollama model store, not a "
-                f"standalone model. Register the store instead: {root}",
-                suggested_root=root if OllamaModelStore.is_valid_root(root) else None,
-            )
-        if _has_gguf_magic(path):
-            try:
-                meta = read_gguf_metadata(path)
-            except (OSError, ValueError, struct.error) as exc:
-                return PathInspection(
-                    path, PathKind.UNSUPPORTED, f"GGUF file with an unreadable header: {exc}"
-                )
-            if is_gguf_projector(path, meta):
-                return PathInspection(
-                    path,
-                    PathKind.UNSUPPORTED,
-                    "This is a vision projector (mmproj), an add-on to a model rather than a "
-                    "model. Register the main model file in the same folder instead.",
-                    metadata=meta,
-                )
-            split = gguf_split_part(path, meta)
-            if split:
-                return PathInspection(
-                    path, PathKind.UNSUPPORTED, split_gguf_message(path, *split), metadata=meta
-                )
-            size = _size(path)
-            details = ", ".join(
-                str(v)
-                for v in (
-                    meta.get("architecture"),
-                    meta.get("size_label"),
-                    meta.get("quantization"),
-                )
-                if v
-            )
-            return PathInspection(
-                path,
-                PathKind.GGUF_FILE,
-                f"GGUF model file ({details or 'architecture not recorded'}), {human_size(size)}",
-                files=[path],
-                total_bytes=size,
-                metadata=meta,
-            )
-        if path.suffix.lower() == ".gguf":
-            return PathInspection(
-                path, PathKind.UNSUPPORTED, "File has a .gguf name but is not GGUF."
-            )
+        return _inspect_file(path)
+    return _inspect_store(path) or _inspect_folder(path)
+
+
+def _inspect_file(path: Path) -> PathInspection:
+    from velune.providers.ollama_store import OllamaModelStore
+
+    if path.parent.name == "blobs" and path.name.startswith("sha256"):
+        root = path.parent.parent
         return PathInspection(
             path,
-            PathKind.UNSUPPORTED,
-            f"Unsupported file type ({path.suffix or 'no extension'}). Supported: a .gguf "
-            "file, a safetensors model folder, or an Ollama model store.",
+            PathKind.OLLAMA_BLOB,
+            "This is one content-addressed layer inside an Ollama model store, not a "
+            f"standalone model. Register the store instead: {root}",
+            suggested_root=root if OllamaModelStore.is_valid_root(root) else None,
         )
+    if _has_gguf_magic(path):
+        try:
+            meta = read_gguf_metadata(path)
+        except (OSError, ValueError, struct.error) as exc:
+            return PathInspection(
+                path, PathKind.UNSUPPORTED, f"GGUF file with an unreadable header: {exc}"
+            )
+        if is_gguf_projector(path, meta):
+            return PathInspection(
+                path,
+                PathKind.UNSUPPORTED,
+                "This is a vision projector (mmproj), an add-on to a model rather than a "
+                "model. Register the main model file in the same folder instead.",
+                metadata=meta,
+            )
+        split = gguf_split_part(path, meta)
+        if split:
+            return PathInspection(
+                path, PathKind.UNSUPPORTED, split_gguf_message(path, *split), metadata=meta
+            )
+        size = _size(path)
+        details = ", ".join(
+            str(v)
+            for v in (
+                meta.get("architecture"),
+                meta.get("size_label"),
+                meta.get("quantization"),
+            )
+            if v
+        )
+        return PathInspection(
+            path,
+            PathKind.GGUF_FILE,
+            f"GGUF model file ({details or 'architecture not recorded'}), {human_size(size)}",
+            files=[path],
+            total_bytes=size,
+            metadata=meta,
+        )
+    if path.suffix.lower() == ".gguf":
+        return PathInspection(path, PathKind.UNSUPPORTED, "File has a .gguf name but is not GGUF.")
+    return PathInspection(
+        path,
+        PathKind.UNSUPPORTED,
+        f"Unsupported file type ({path.suffix or 'no extension'}). Supported: a .gguf "
+        "file, a safetensors model folder, or an Ollama model store.",
+    )
+
+
+def _inspect_store(path: Path) -> PathInspection | None:
+    """The Ollama model store at or next to *path*, or None when there is none."""
+    from velune.providers.ollama_store import MANIFEST_DIRS, OllamaModelStore
 
     # People point at the folder they chose for Ollama ("D:\Ollama"), whose store
     # is its "models" subfolder, or at the store's own manifests/ or blobs/.
@@ -454,7 +462,10 @@ def inspect_path(raw: str | os.PathLike[str]) -> PathInspection:
             f"Ollama model store{note} with {len(names)} model(s)",
             store_models=names,
         )
+    return None
 
+
+def _inspect_folder(path: Path) -> PathInspection:
     try:
         entries = _list_dir(path)
     except OSError as exc:

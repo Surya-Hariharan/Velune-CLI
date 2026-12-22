@@ -40,6 +40,106 @@ logger = logging.getLogger("velune.mcp.server")
 COUNCIL_UNAVAILABLE = "Council not available - start the server with `velune mcp serve`"
 
 
+# Velune's own tools; the tool registry's are added when one is given.
+_NATIVE_TOOLS = [
+    Tool(
+        name="velune_ask",
+        description="Ask Velune about your repository",
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "prompt": {
+                    "type": "string",
+                    "description": "Question about the repository",
+                },
+                "workspace_path": {
+                    "type": "string",
+                    "description": "Path to repository (optional)",
+                },
+            },
+            "required": ["prompt"],
+        },
+    ),
+    Tool(
+        name="velune_search_memory",
+        description="Search Velune's memory for relevant past interactions",
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "workspace_path": {"type": "string"},
+                "limit": {"type": "integer", "default": 5},
+            },
+            "required": ["query"],
+        },
+    ),
+    Tool(
+        name="velune_get_symbols",
+        description="Get code symbols (functions, classes) from the repository",
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "workspace_path": {"type": "string"},
+                "name_pattern": {"type": "string", "description": "Optional regex"},
+            },
+        },
+    ),
+    Tool(
+        name="velune_estimate_blast_radius",
+        description="Estimate impact of changing a file on the codebase",
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "workspace_path": {"type": "string"},
+                "file_path": {"type": "string"},
+            },
+            "required": ["file_path"],
+        },
+    ),
+]
+
+_PROMPTS = [
+    Prompt(
+        name="session_context",
+        description="Current workspace summary and active model configuration",
+        arguments=[
+            PromptArgument(
+                name="workspace_path",
+                description="Override workspace path",
+                required=False,
+            )
+        ],
+    ),
+    Prompt(
+        name="memory_recall",
+        description="Recent relevant interactions from Velune's memory",
+        arguments=[
+            PromptArgument(
+                name="query",
+                description="Search query for memory",
+                required=False,
+            ),
+            PromptArgument(
+                name="limit",
+                description="Max results (default 5)",
+                required=False,
+            ),
+        ],
+    ),
+    Prompt(
+        name="repository_summary",
+        description="Repository structure and language breakdown",
+        arguments=[
+            PromptArgument(
+                name="workspace_path",
+                description="Override workspace path",
+                required=False,
+            )
+        ],
+    ),
+]
+
+
 class RateLimiter:
     """Token-bucket rate limiter keyed by client ID.
 
@@ -254,67 +354,7 @@ class VeluneMCPServer:
     def _register_handlers(self) -> None:
         @self.server.list_tools()
         async def list_tools() -> list[Tool]:
-            tools = []
-
-            # Add Velune-native tools
-            tools.extend(
-                [
-                    Tool(
-                        name="velune_ask",
-                        description="Ask Velune about your repository",
-                        inputSchema={
-                            "type": "object",
-                            "properties": {
-                                "prompt": {
-                                    "type": "string",
-                                    "description": "Question about the repository",
-                                },
-                                "workspace_path": {
-                                    "type": "string",
-                                    "description": "Path to repository (optional)",
-                                },
-                            },
-                            "required": ["prompt"],
-                        },
-                    ),
-                    Tool(
-                        name="velune_search_memory",
-                        description="Search Velune's memory for relevant past interactions",
-                        inputSchema={
-                            "type": "object",
-                            "properties": {
-                                "query": {"type": "string"},
-                                "workspace_path": {"type": "string"},
-                                "limit": {"type": "integer", "default": 5},
-                            },
-                            "required": ["query"],
-                        },
-                    ),
-                    Tool(
-                        name="velune_get_symbols",
-                        description="Get code symbols (functions, classes) from the repository",
-                        inputSchema={
-                            "type": "object",
-                            "properties": {
-                                "workspace_path": {"type": "string"},
-                                "name_pattern": {"type": "string", "description": "Optional regex"},
-                            },
-                        },
-                    ),
-                    Tool(
-                        name="velune_estimate_blast_radius",
-                        description="Estimate impact of changing a file on the codebase",
-                        inputSchema={
-                            "type": "object",
-                            "properties": {
-                                "workspace_path": {"type": "string"},
-                                "file_path": {"type": "string"},
-                            },
-                            "required": ["file_path"],
-                        },
-                    ),
-                ]
-            )
+            tools = list(_NATIVE_TOOLS)
 
             # Add tools from registry if available
             if self.tool_registry:
@@ -378,46 +418,7 @@ class VeluneMCPServer:
 
         @self.server.list_prompts()
         async def list_prompts() -> list[Prompt]:
-            return [
-                Prompt(
-                    name="session_context",
-                    description="Current workspace summary and active model configuration",
-                    arguments=[
-                        PromptArgument(
-                            name="workspace_path",
-                            description="Override workspace path",
-                            required=False,
-                        )
-                    ],
-                ),
-                Prompt(
-                    name="memory_recall",
-                    description="Recent relevant interactions from Velune's memory",
-                    arguments=[
-                        PromptArgument(
-                            name="query",
-                            description="Search query for memory",
-                            required=False,
-                        ),
-                        PromptArgument(
-                            name="limit",
-                            description="Max results (default 5)",
-                            required=False,
-                        ),
-                    ],
-                ),
-                Prompt(
-                    name="repository_summary",
-                    description="Repository structure and language breakdown",
-                    arguments=[
-                        PromptArgument(
-                            name="workspace_path",
-                            description="Override workspace path",
-                            required=False,
-                        )
-                    ],
-                ),
-            ]
+            return list(_PROMPTS)
 
         @self.server.get_prompt()
         async def get_prompt(name: str, arguments: dict | None) -> GetPromptResult:

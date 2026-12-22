@@ -20,6 +20,7 @@ config on top of that shared core.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import typer
@@ -90,38 +91,78 @@ def init_command(
         (velune_dir / sub).mkdir(parents=True, exist_ok=True)
     console.print(f"[{design.OK}]Created .velune/ directory[/{design.OK}]")
 
-    # Project type detection
-    try:
-        import json as _json
+    _write_project_profile(workspace, velune_dir)
+    _write_starter_files(workspace, velune_dir, provider)
 
+    from velune.cli.commands.workspace import keep_out_of_git
+
+    keep_out_of_git(workspace)
+
+    # Register in the global workspace registry so `velune project list` finds it.
+    try:
+        from velune.cli.workspaces import WorkspaceRegistry
+
+        WorkspaceRegistry().register(workspace)
+    except Exception:
+        pass
+
+    # Build the repository index by delegating to the shared workspace-init core.
+    # Skipped when --no-index is passed, or when no runtime container is available
+    # (defensive — e.g. a degraded bootstrap) in which case we finish scaffold-only.
+    cli_context = ctx.obj if isinstance(ctx.obj, CLIContext) else None
+    if no_index or cli_context is None:
+        console.print()
+        console.print(f"[bold {design.OK}]Velune initialized.[/bold {design.OK}]")
+        if cli_context is None and not no_index:
+            console.print(
+                f"[{design.MUTED}]Index not built (runtime unavailable) —"
+                f" run [bold]velune workspace init[/bold] once a provider is configured.[/{design.MUTED}]"
+            )
+        _print_next_steps(indexed=False)
+        return
+
+    from velune.cli.commands.workspace import _workspace_init_async
+    from velune.core.event_loop import submit
+
+    # _workspace_init_async builds the AST index and prints its own success panel.
+    submit(_workspace_init_async(cli_context, workspace, velune_dir, force=False))
+    _print_next_steps(indexed=True)
+
+
+def _write_project_profile(workspace: Path, velune_dir: Path) -> None:
+    """Record what kind of project this is; not fatal if it cannot be told."""
+    try:
         from velune.repository.project_type import ProjectTypeDetector
 
-        _profile = ProjectTypeDetector().detect(workspace)
+        profile = ProjectTypeDetector().detect(workspace)
         (velune_dir / "project_profile.json").write_text(
-            _json.dumps(
+            json.dumps(
                 {
-                    "project_type": _profile.project_type.value,
-                    "display_name": _profile.display_name,
-                    "primary_language": _profile.primary_language,
-                    "detected_frameworks": _profile.detected_frameworks,
-                    "entry_points": _profile.entry_points,
-                    "test_directories": _profile.test_directories,
-                    "config_files": _profile.config_files,
+                    "project_type": profile.project_type.value,
+                    "display_name": profile.display_name,
+                    "primary_language": profile.primary_language,
+                    "detected_frameworks": profile.detected_frameworks,
+                    "entry_points": profile.entry_points,
+                    "test_directories": profile.test_directories,
+                    "config_files": profile.config_files,
                 },
                 indent=2,
             )
         )
         console.print(
             f"[{design.OK}]Detected project type:[/{design.OK}]"
-            f" [{design.ACCENT}]{_profile.display_name}[/{design.ACCENT}]"
+            f" [{design.ACCENT}]{profile.display_name}[/{design.ACCENT}]"
         )
-        if _profile.detected_frameworks:
+        if profile.detected_frameworks:
             console.print(
-                f"  [{design.MUTED}]Frameworks: {', '.join(_profile.detected_frameworks)}[/{design.MUTED}]"
+                f"  [{design.MUTED}]Frameworks: {', '.join(profile.detected_frameworks)}[/{design.MUTED}]"
             )
     except Exception:
         pass
 
+
+def _write_starter_files(workspace: Path, velune_dir: Path, provider: str | None) -> None:
+    """Create the ignore, instructions and config files that do not exist yet."""
     # .veluneignore
     ignore_file = workspace / ".veluneignore"
     if not ignore_file.exists():
@@ -169,40 +210,6 @@ enabled = true
             f"[{design.OK}]Created .velune/config.toml[/{design.OK}]"
             f" [{design.MUTED}](provider: {default_provider})[/{design.MUTED}]"
         )
-
-    from velune.cli.commands.workspace import keep_out_of_git
-
-    keep_out_of_git(workspace)
-
-    # Register in the global workspace registry so `velune project list` finds it.
-    try:
-        from velune.cli.workspaces import WorkspaceRegistry
-
-        WorkspaceRegistry().register(workspace)
-    except Exception:
-        pass
-
-    # Build the repository index by delegating to the shared workspace-init core.
-    # Skipped when --no-index is passed, or when no runtime container is available
-    # (defensive — e.g. a degraded bootstrap) in which case we finish scaffold-only.
-    cli_context = ctx.obj if isinstance(ctx.obj, CLIContext) else None
-    if no_index or cli_context is None:
-        console.print()
-        console.print(f"[bold {design.OK}]Velune initialized.[/bold {design.OK}]")
-        if cli_context is None and not no_index:
-            console.print(
-                f"[{design.MUTED}]Index not built (runtime unavailable) —"
-                f" run [bold]velune workspace init[/bold] once a provider is configured.[/{design.MUTED}]"
-            )
-        _print_next_steps(indexed=False)
-        return
-
-    from velune.cli.commands.workspace import _workspace_init_async
-    from velune.core.event_loop import submit
-
-    # _workspace_init_async builds the AST index and prints its own success panel.
-    submit(_workspace_init_async(cli_context, workspace, velune_dir, force=False))
-    _print_next_steps(indexed=True)
 
 
 def _print_next_steps(*, indexed: bool) -> None:
