@@ -8,7 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-## [0.10.0] - 2026-12-22
+## [0.9.13] - 2026-12-22
 
 ### Security
 
@@ -2218,8 +2218,8 @@ changes — `pip install --upgrade velune-cli` is a safe, drop-in update.
 - Security sandbox: workspace write guards, network hygiene, secret scrubbing
 - Full pytest suite: unit, integration, async, and benchmark tests
 
-[Unreleased]: https://github.com/Surya-Hariharan/Velune-CLI/compare/v0.10.0...HEAD
-[0.10.0]: https://github.com/Surya-Hariharan/Velune-CLI/compare/v0.9.12...v0.10.0
+[Unreleased]: https://github.com/Surya-Hariharan/Velune-CLI/compare/v0.9.13...HEAD
+[0.9.13]: https://github.com/Surya-Hariharan/Velune-CLI/compare/v0.9.12...v0.9.13
 [0.9.12]: https://github.com/Surya-Hariharan/Velune-CLI/compare/v0.9.11...v0.9.12
 [0.9.11]: https://github.com/Surya-Hariharan/Velune-CLI/compare/v0.9.10...v0.9.11
 [0.9.10]: https://github.com/Surya-Hariharan/Velune-CLI/compare/v0.9.9...v0.9.10
