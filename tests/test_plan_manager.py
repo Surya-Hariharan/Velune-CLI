@@ -57,6 +57,9 @@ Status: WAITING_FOR_USER_APPROVAL
         "implement it",
         "Approve.",
         "yes go ahead please",
+        "yes",
+        "Yes.",
+        "yes please",
     ],
 )
 def test_explicit_approval_phrases(text):
@@ -213,7 +216,11 @@ def test_turn_flow_new_plan_then_revision_then_approval(tmp_path):
     assert repl._plan_manager.executing
 
     # 4. After the execution turn the plan is DONE with the results.
-    plan_flow.after_turn(repl, "Changed src/auth.py; 12 tests pass.")
+    outcome = SimpleNamespace(
+        stop_reason="completed",
+        invocations=[SimpleNamespace(call=SimpleNamespace(name="edit_file"), error=False)],
+    )
+    plan_flow.after_turn(repl, "Changed src/auth.py; 12 tests pass.", outcome)
     assert parse_status((plans / "rate-limit.md").read_text()) == DONE
     assert "Plan complete" in repl.output.getvalue()
 

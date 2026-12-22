@@ -238,6 +238,10 @@ isolation is available only through the optional Docker sandbox described below.
   trusted system or virtual-environment path (a PATH-hijack guard, enforced on
   POSIX and on Windows). The validated absolute path is pinned to close the
   time-of-check to time-of-use window before execution.
+  One exception on Windows: `gcc`, `g++`, `clang` and `clang++` are also accepted from the `bin` folders of a default
+  MinGW or MSYS2 install (`C:\MinGW`, `C:\MinGW64`, `C:\msys64`). Those folders can often be written to without
+  administrator rights, so another program running as you could replace the compiler there. No other program in them is
+  accepted. Take the compilers off `allowed_executables` if you do not want this.
 - **Interpreter inline-code blocking.** The allowlist includes interpreters
   (`python`, `node`, and others). Inline-code flags (`python -c`,
   `node -e`/`--eval`/`-p`, including Python short-flag clusters such as `-Ic`) are

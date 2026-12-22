@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from velune.models.identity import shown_name
+
 if TYPE_CHECKING:
     from velune.cli.repl import VeluneREPL
 
@@ -81,7 +83,7 @@ async def cmd_retry(repl: VeluneREPL, args: str) -> None:
         return
 
     if model_override is not None:
-        repl.console.print(f"[dim]Retrying on {model_override.model_id}…[/dim]")
+        repl.console.print(f"[dim]Retrying on {shown_name(model_override)}…[/dim]")
     else:
         repl.console.print("[dim]Retrying…[/dim]")
 

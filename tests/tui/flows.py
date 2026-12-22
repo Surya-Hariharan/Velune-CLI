@@ -6,7 +6,7 @@ import time
 
 from .harness import FAKE_KEY, TermSession
 
-COMPOSER = "NORMAL │"  # status bar is present at every width (the footer hint is not)
+COMPOSER = "MANUAL │"  # status bar is present at every width (the footer hint is not)
 STARTUP_TIMEOUT = 60.0  # cold imports on a slow CI box
 
 
@@ -68,7 +68,7 @@ def wait_layout(s: TermSession, timeout: float = 10.0) -> None:
         with s._lock:
             status = "".join(s.screen.buffer[rows - 6][x].data for x in range(s.screen.columns))
             cursor_row = s.screen.cursor.y
-        if "NORMAL" in status and cursor_row == rows - 4:
+        if "MANUAL" in status and cursor_row == rows - 4:
             s.settle(0.3)
             return
         time.sleep(0.02)

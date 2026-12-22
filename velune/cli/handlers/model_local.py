@@ -15,6 +15,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from velune.cli import design
+from velune.models.identity import shown_name
 
 if TYPE_CHECKING:
     from velune.cli.repl import VeluneREPL
@@ -95,9 +96,9 @@ async def cmd_model_recheck(repl: VeluneREPL, args: str) -> None:
 
     updated = await run_with_status(
         registry.recheck(model, force=True),
-        pending=f"Checking {model.model_id}…",
-        ok=lambda m: f"{m.model_id} is available",
-        fail=lambda m: f"{m.model_id} is still unavailable",
+        pending=f"Checking {shown_name(model)}…",
+        ok=lambda m: f"{shown_name(m)} is available",
+        fail=lambda m: f"{shown_name(m)} is still unavailable",
         is_ok=is_available,
     )
     from velune.models.identity import same_model
@@ -106,7 +107,7 @@ async def cmd_model_recheck(repl: VeluneREPL, args: str) -> None:
         repl.active_model = updated
     if is_available(updated):
         repl.console.print(
-            f"[{design.OK}]{updated.model_id} is reachable again — no reconfiguration needed.[/{design.OK}]"
+            f"[{design.OK}]{shown_name(updated)} is reachable again — no reconfiguration needed.[/{design.OK}]"
         )
     else:
         for line in availability_lines(updated):

@@ -18,14 +18,14 @@ from . import flows
 from .frames import ARTIFACT_DIR, capture
 from .harness import FAKE_KEY, assert_no_secret
 
-NORMAL = "NORMAL │"  # status-bar segment; exactly one per rendered frame
+MODE = "MANUAL │"  # status-bar segment; exactly one per rendered frame
 
 
 def assert_clean_frame(s) -> None:
     """The live chrome appears exactly once: no stale or duplicated frames."""
     t = s.text()
     assert "Traceback" not in t, t
-    assert t.count(NORMAL) == 1, t
+    assert t.count(MODE) == 1, t
 
 
 @pytest.fixture
@@ -142,7 +142,7 @@ def test_long_reply_on_narrow_terminal_keeps_chrome(launch, backend):
     s.wait_for("word399", 40)
     flows.idle(s)
     t = s.text()
-    assert flows.COMPOSER in t and NORMAL in t
+    assert flows.COMPOSER in t and MODE in t
     assert "Traceback" not in t
     s.snapshot("06_long_reply_60x24")
     # Still usable afterwards.

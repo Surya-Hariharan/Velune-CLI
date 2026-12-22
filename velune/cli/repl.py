@@ -32,6 +32,7 @@ from velune.core.task_registry import track
 from velune.core.terminal_guard import log_path, record
 from velune.core.types.inference import UsageTally
 from velune.core.types.model import ModelDescriptor
+from velune.models.identity import shown_name
 from velune.models.registry import model_usable as _model_usable
 
 if TYPE_CHECKING:
@@ -289,6 +290,7 @@ class VeluneREPL:
         approved or read in the previous project carries into this one.
         """
         self._tool_session_grants.clear()
+        self._permission_gate = None  # its boundary is the previous project's folder
         self._last_turn_journal = None
         self._sent_summary = None
         self._cached_branch = None
@@ -695,7 +697,7 @@ class VeluneREPL:
                 self._context_tracker.update(convo)
 
         self._status_state.exit_hint = self._interrupts.exit_hint_active
-        self._status_state.model_id = self.active_model.model_id if self.active_model else None
+        self._status_state.model_id = shown_name(self.active_model) if self.active_model else None
         self._status_state.mode_label = self._mode_manager.current.value.upper()
         from velune.cli.execution_modes import mode_badge
 
@@ -863,7 +865,7 @@ class VeluneREPL:
 
         return HomeState(
             version=__version__,
-            model_id=self.active_model.model_id if self.active_model else None,
+            model_id=shown_name(self.active_model) if self.active_model else None,
             provider=self.active_model.provider_id if self.active_model else None,
             workspace_path=workspace_path,
             git_branch=self._active_branch(),
@@ -1444,7 +1446,7 @@ class VeluneREPL:
         print_unavailable(
             self,
             model,
-            headline=f"{model.model_id} is unavailable, so the message was not sent.",
+            headline=f"{shown_name(model)} is unavailable, so the message was not sent.",
         )
         self._pending_prompt_text = text
         return False
@@ -1709,8 +1711,6 @@ class VeluneREPL:
         touching ``self.active_model`` — a real switch persists via
         ``activate_model()``; this is deliberately a one-turn-only detour.
         """
-        from velune.core.types.inference import InferenceRequest
-
         # Defense in depth: the main loop already routes on `text.startswith
         # ("/")` before this method is ever called, so this should be
         # unreachable — but that routing lives in one caller, and this is the
@@ -1753,7 +1753,7 @@ class VeluneREPL:
         # Near the context limit: summarize older messages before this turn is
         # assembled. Failures are swallowed inside; the turn always proceeds.
         from velune.cli.handlers.compact import maybe_auto_compact
-        from velune.cli.handlers.tool_chat import sync_context_window, tool_definition_tokens
+        from velune.cli.handlers.tool_chat import sync_context_window
 
         await sync_context_window(self, model, provider)
         await maybe_auto_compact(self, model, provider)
@@ -1762,14 +1762,30 @@ class VeluneREPL:
         # revises the waiting plan, or approves it for execution.
         from velune.cli.handlers import plan_flow
 
+        self._turn_outcome = None
         plan_flow.drop_stale_instructions(self._conversation)
-        plan_instruction = plan_flow.before_turn(self, text)
-        plan_message: dict | None = None
-        if plan_instruction:
-            # One-turn instruction: removed again after the turn so a stale
-            # "revise"/"execute" directive never leaks into later turns.
-            plan_message = {"role": "system", "content": plan_instruction}
-            self._conversation.append(plan_message)
+        try:
+            plan_instruction = plan_flow.before_turn(self, text)
+            if plan_instruction:
+                # One-turn instruction: removed again after the turn so a stale
+                # "revise"/"execute" directive never leaks into later turns.
+                self._conversation.append({"role": "system", "content": plan_instruction})
+            await self._run_turn(text, model, provider)
+        finally:
+            # Also after Ctrl+C or an error: an approved plan never stays unlocked.
+            plan_flow.drop_stale_instructions(self._conversation)
+            plan_flow.end_turn(self)
+
+        if await plan_flow.offer_choices(self):
+            await self._handle_prompt(
+                "approve", model_override=model_override, provider_override=provider_override
+            )
+
+    async def _run_turn(self, text: str, model: ModelDescriptor, provider: ModelProvider) -> None:
+        """Send one accepted prompt to the model, then record and show the outcome."""
+        from velune.cli.handlers import plan_flow
+        from velune.cli.handlers.tool_chat import tool_definition_tokens
+        from velune.core.types.inference import InferenceRequest
 
         self._conversation.append({"role": "user", "content": text})
 
@@ -1824,14 +1840,10 @@ class VeluneREPL:
 
         self._conversation.append({"role": "assistant", "content": assistant_text})
         try:
-            plan_flow.after_turn(self, assistant_text)
+            plan_flow.after_turn(self, assistant_text, self._turn_outcome)
         except Exception as exc:
             _log.debug("plan flow after-turn failed (non-fatal): %s", exc)
-        if plan_message is not None:
-            for index, message in enumerate(self._conversation):
-                if message is plan_message:  # identity, in place: others hold this list
-                    del self._conversation[index]
-                    break
+        plan_flow.drop_stale_instructions(self._conversation)
         self._autosave()
         effective_tokens = usage.total_tokens
         self._display_usage(model, usage)
@@ -1987,6 +1999,7 @@ class VeluneREPL:
 
     def _finish_tool_turn(self, model: ModelDescriptor, loop_result: Any) -> tuple[str, Any] | None:
         """Record what the tool loop did. Returns (text, usage), or None when interrupted."""
+        self._turn_outcome = loop_result
         if loop_result.stop_reason == "interrupted":
             self._record_usage(model, loop_result.usage)
             self._stats.interrupted += 1

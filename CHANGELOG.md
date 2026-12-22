@@ -8,6 +8,42 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Security
+
+- **On Windows, `gcc`, `g++`, `clang` and `clang++` may now run from the default MinGW and MSYS2 folders**
+  (`C:\MinGW`, `C:\MinGW64`, `C:\msys64`). Other programs in those folders are still refused. This loosens the check
+  against swapped programs, because those folders can often be changed without administrator rights.
+
+### Added
+
+- Diagrams in replies are drawn instead of shown as source code. Lists such as `[A] --(feeds)--> [B]` and Mermaid
+  flowcharts become a tree, and boxes drawn with `+---+` get straight borders. A drawing Velune does not fully understand
+  is shown as written, in the same frame.
+- After writing a plan, Velune asks what to do with it: keep, approve and run, revise or discard.
+- `/mode manual`, `/mode plan` and `/mode auto` switch the permission mode, and `/mode` shows both kinds of mode.
+- `g++` and `clang++` are on the default list of programs Velune may run.
+
+### Changed
+
+- The status bar starts with Manual, Plan or Auto, and shows the speed mode only when it is fast or max.
+- Headings, lists, quotes and code in replies use the colours of the active theme.
+- A plain "yes" approves a waiting plan.
+
+### Fixed
+
+- **A plan is marked complete only if the turn finished and changed or ran something.** Otherwise it is paused, with the
+  reason. A plan interrupted with Ctrl+C or by an error is paused too; it stayed unlocked, so the next message could
+  change files without a new approval.
+- A second plan that the model printed as text is saved instead of lost. `/new`, `/fork`, resuming a session and
+  switching projects no longer carry the old plan along.
+- After switching projects, the permission check used the previous project's folder until Velune was restarted.
+- Velune no longer asks you to approve a command that it then refuses to run. The refusal now says what is wrong: the
+  program is not allowed, the folder does not exist, or several commands were joined with `&&`.
+- `git add .` and `ruff format .` were refused as dangerous commands.
+- A command in a folder outside the project runs once you have approved that folder.
+- Models running on the Velune engine are shown by their normal name, such as `lfm2.5:8b`, on the home screen, in the
+  status bar and in messages. The engine's internal id was shown instead.
+
 ## [0.9.13] - 2026-12-22
 
 ### Security

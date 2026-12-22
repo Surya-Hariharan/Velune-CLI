@@ -39,6 +39,9 @@ from pathlib import Path
 from velune._compat import StrEnum
 from velune.permissions.actions import Action, ActionType, Risk, valid_scope
 
+#: The reason for an ordinary MANUAL prompt. The prompt itself already says this.
+MANUAL_REASON = "manual mode: changes need approval"
+
 
 class ExecutionMode(StrEnum):
     MANUAL = "manual"
@@ -145,7 +148,7 @@ def _decide_integration(action: Action, state: PolicyState) -> tuple[Verdict, st
 
 def _decide_one(action: Action, state: PolicyState) -> tuple[Verdict, str]:
     if action.blocked:
-        return Verdict.DENY, f"blocked in every mode: {action.reason or action.target}"
+        return Verdict.DENY, f"cannot run in any mode: {action.reason or action.target}"
 
     if action.integration:
         return _decide_integration(action, state)
@@ -212,7 +215,7 @@ def _decide_one(action: Action, state: PolicyState) -> tuple[Verdict, str]:
         if action.action_type is ActionType.RUN_COMMAND or _in_plan_scope(action, state):
             return Verdict.ALLOW, "part of the approved plan"
         return Verdict.ASK, "not in the approved plan (scope change)"
-    return Verdict.ASK, "manual mode: changes need approval"
+    return Verdict.ASK, MANUAL_REASON
 
 
 def authorize(actions: list[Action] | tuple[Action, ...], state: PolicyState) -> Decision:

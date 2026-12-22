@@ -1136,6 +1136,7 @@ def _check_runtime_safety() -> dict:
 
     from velune.execution.command_spec import (
         ALLOWED_EXECUTABLES,
+        _is_trusted_compiler,
         _is_trusted_path,
     )
 
@@ -1151,7 +1152,7 @@ def _check_runtime_safety() -> dict:
         except OSError:
             untrusted.append(f"{exe} (unresolvable: {resolved})")
             continue
-        if not _is_trusted_path(resolved_path):
+        if not (_is_trusted_path(resolved_path) or _is_trusted_compiler(resolved_path)):
             untrusted.append(f"{exe} -> {resolved_path}")
 
     if untrusted:

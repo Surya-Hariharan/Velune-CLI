@@ -157,6 +157,14 @@ class DockerSandbox:
     # Core execution
     # ------------------------------------------------------------------
 
+    def check(self, spec: CommandSpec) -> None:
+        """Raise :class:`SandboxError` with the reason if *spec* may not run here.
+
+        The program is resolved by name inside the container, not on the host (a host path such
+        as C:\\...\\python.exe is meaningless there), so only the command policy applies.
+        """
+        spec.validate_command()
+
     def execute(self, spec: CommandSpec) -> SandboxResult:
         """Run a command inside the container and return the result.
 
@@ -172,9 +180,7 @@ class DockerSandbox:
 
         # Same command policy as the subprocess sandbox (allowlist, no inline
         # interpreter code) — this path previously skipped validation entirely.
-        # The program is resolved by name inside the container, not on the
-        # host (a host path such as C:\...\python.exe is meaningless there).
-        spec.validate_command()
+        self.check(spec)
         argv = [spec.executable, *spec.args]
         cmd_str = " ".join(argv)
         logger.debug("Docker exec: %s", cmd_str)

@@ -12,6 +12,7 @@ from rich.text import Text
 from velune.cli import ui
 from velune.cli.display.spec import Row, bar, note, section
 from velune.cli.session_stats import ModelTotals, SessionStats, money
+from velune.models.identity import shown_name
 from velune.observability.format import human_bytes
 
 
@@ -46,7 +47,7 @@ def _total_cost(models: list[ModelTotals]) -> str:
     """The session's price; models without a known price are named, not counted as free."""
     known = [m.cost for m in models if m.cost is not None]
     text = _money(sum(known) if known else None, local=all(m.is_local for m in models))
-    unknown = [m.model_id for m in models if m.cost is None]
+    unknown = [m.name for m in models if m.cost is None]
     if known and unknown:
         text += f", not counting {', '.join(unknown)} (price unknown)"
     return text
@@ -81,7 +82,7 @@ def build_stats(repl: Any, *, rss: int | None, now: float) -> Group:
         session.append(("Model", "none selected; choose one with /model"))
     else:
         where = f"{model.provider_id}, local" if model.is_local else f"{model.provider_id}, cloud"
-        session += [("Model", f"{model.model_id} ({where})"), ("Context", _context(repl, stats))]
+        session += [("Model", f"{shown_name(model)} ({where})"), ("Context", _context(repl, stats))]
     mode = getattr(repl, "_execution_mode", None)
     session.append(
         (
@@ -125,7 +126,7 @@ def build_stats(repl: Any, *, rss: int | None, now: float) -> Group:
     if len(models) > 1:
         per_model = [
             (
-                m.model_id.rsplit("/", 1)[-1],
+                m.name.rsplit("/", 1)[-1],
                 f"{'≈' if m.usage.estimated else ''}{m.usage.total_tokens:,} tokens in "
                 f"{count(m.usage.calls, 'request')}, {_money(m.cost, local=m.is_local)}",
             )

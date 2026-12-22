@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 from rich.table import Table
 
 from velune.cli import design
-from velune.models.identity import model_endpoint, model_key, same_model
+from velune.models.identity import model_endpoint, model_key, same_model, shown_name
 from velune.providers import catalog
 from velune.providers.connections import disconnected
 from velune.providers.registry import provider_for
@@ -344,7 +344,7 @@ async def activate_model(repl: VeluneREPL, model: ModelDescriptor) -> None:
         from velune.cli import design
 
         repl.console.print(
-            f"[{design.DANGER}]Cannot activate {model.model_id}:[/{design.DANGER}] {blocker}"
+            f"[{design.DANGER}]Cannot activate {shown_name(model)}:[/{design.DANGER}] {blocker}"
         )
         return
 
@@ -372,10 +372,10 @@ async def activate_model(repl: VeluneREPL, model: ModelDescriptor) -> None:
                 print_unavailable(
                     repl,
                     model,
-                    headline=f"Cannot switch to {model.model_id} right now — it is unavailable.",
+                    headline=f"Cannot switch to {shown_name(model)} right now — it is unavailable.",
                 )
                 if repl.active_model is not None:
-                    repl.console.print(f"[dim]Still using {repl.active_model.model_id}.[/dim]")
+                    repl.console.print(f"[dim]Still using {shown_name(repl.active_model)}.[/dim]")
                 return
 
     previous, repl.active_model = repl.active_model, model
@@ -402,7 +402,7 @@ async def activate_model(repl: VeluneREPL, model: ModelDescriptor) -> None:
     add_recent(model.model_id)
     _persist_default_provider(repl, model.provider_id)
     repl.console.print(
-        f"[green]Active model:[/green] [cyan]{model.model_id}[/cyan] "
+        f"[green]Active model:[/green] [cyan]{shown_name(model)}[/cyan] "
         f"[dim]{model.provider_id} · ctx {model.context_length:,} · "
         f"{endpoint or ('local' if model.is_local else 'cloud')}[/dim]"
     )
@@ -546,7 +546,7 @@ async def _model_status(repl: VeluneREPL) -> None:
         except Exception as exc:
             _log.debug("key source for %s unavailable: %s", m.provider_id, exc)
     body = (
-        f"[bold cyan]{m.model_id}[/bold cyan]\n"
+        f"[bold cyan]{shown_name(m)}[/bold cyan]\n"
         f"provider   {m.provider_id}\n"
         f"location   {'local' if m.is_local else 'cloud'}\n"
         f"context    {m.context_length:,} tokens\n"

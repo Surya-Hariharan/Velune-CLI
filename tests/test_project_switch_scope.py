@@ -61,6 +61,7 @@ async def test_grants_and_rewind_do_not_follow_into_the_next_project():
 
     repl = SimpleNamespace(
         _tool_session_grants={"run_command"},
+        _permission_gate=object(),  # its boundary is the old project
         _last_turn_journal=object(),
         _sent_summary=object(),
         _cached_branch="main",
@@ -73,6 +74,7 @@ async def test_grants_and_rewind_do_not_follow_into_the_next_project():
     )
     await VeluneREPL._rescope_to_workspace(repl)
     assert repl._tool_session_grants == set()
+    assert repl._permission_gate is None
     assert repl._last_turn_journal is None
     assert repl._sent_summary is None
     repl._load_workspace_extensions.assert_awaited_once_with(False)

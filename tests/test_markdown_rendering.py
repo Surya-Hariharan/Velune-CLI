@@ -35,32 +35,36 @@ def test_chart_block_is_cropped_not_wrapped():
 
 
 def test_mermaid_flowchart_renders_every_label():
-    out = render_mermaid("graph TD\n  A[Start] --> B[Mid]\n  A --> C[End]", 80)
+    out = render_mermaid("graph TD\n  A[Start] --> B[Mid]\n  A --> C[End]")
     assert out is not None
     text = out.plain
     for label in ("Start", "Mid", "End"):
         assert label in text
-    assert "├─▶" in text and "└─▶" in text
+    assert "├─▶ Mid" in text and "└─▶ End" in text
 
 
 def test_mermaid_edge_labels_are_kept():
-    out = render_mermaid("flowchart LR\n  A -->|yes| B", 80)
+    out = render_mermaid("flowchart LR\n  A -->|yes| B")
     assert out is not None and "yes" in out.plain
 
 
 def test_mermaid_cycle_terminates():
-    out = render_mermaid("graph TD\n  A --> B\n  B --> A", 80)
+    out = render_mermaid("graph TD\n  A --> B\n  B --> A")
     assert out is not None and "↩" in out.plain
 
 
 def test_unsupported_mermaid_falls_back_to_code_block():
-    assert render_mermaid('pie title Pets\n  "Dogs" : 386', 80) is None
+    assert render_mermaid('pie title Pets\n  "Dogs" : 386') is None
     out = _render('```mermaid\npie title Pets\n  "Dogs" : 386\n```\n', 60)
     assert "pie title Pets" in out
 
 
 def test_mermaid_subroutine_and_round_shapes_drop_extra_brackets():
-    out = render_mermaid("graph TD" + chr(10) + "  A[[Client]] --> B((Server))", 80)
+    out = render_mermaid("graph TD" + chr(10) + "  A[[Client]] --> B((Server))")
     assert out is not None
-    assert "[Client]" in out.plain and "[[Client]]" not in out.plain
-    assert "[Server]" in out.plain
+    assert out.plain == "Client\n└─▶ Server"
+
+
+def test_mermaid_keeps_a_loop_nothing_else_points_to():
+    out = render_mermaid("graph TD\n  A --> B\n  C --> D\n  D --> C")
+    assert out is not None and {"C", "D"} <= set(out.plain.split())

@@ -546,7 +546,7 @@ def models_use(
         json_mode=json_mode,
         hint="Run 'velune models scan' to discover it first.",
     )
-    from velune.models.identity import model_endpoint
+    from velune.models.identity import model_endpoint, shown_name
     from velune.models.registry import no_adapter_reason
 
     if reason := no_adapter_reason(descriptor):
@@ -580,7 +580,7 @@ def models_use(
         )
     else:
         console.print(
-            f"[green]Default model set:[/green] [cyan]{descriptor.model_id}[/cyan] "
+            f"[green]Default model set:[/green] [cyan]{shown_name(descriptor)}[/cyan] "
             f"[dim]{descriptor.provider_id} · ctx {descriptor.context_length:,} · "
             f"{endpoint or ('local' if descriptor.is_local else 'cloud')}[/dim]"
         )

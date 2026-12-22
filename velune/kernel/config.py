@@ -62,6 +62,12 @@ class RetrievalConfig(BaseModel):
     rerank_top_k: int = Field(default=10, ge=1)
 
 
+def _default_allowed_executables() -> list[str]:
+    from velune.execution.command_spec import ALLOWED_EXECUTABLES
+
+    return sorted(ALLOWED_EXECUTABLES)
+
+
 class ExecutionConfig(BaseModel):
     """Safety and sandboxing options."""
 
@@ -88,29 +94,7 @@ class ExecutionConfig(BaseModel):
     # actions still ask). Overridden per run by `velune --mode`; switch in the
     # REPL with /manual /plan /auto or Shift+Tab.
     mode: Literal["manual", "plan", "auto"] = "manual"
-    allowed_executables: list[str] = Field(
-        default_factory=lambda: [
-            "python",
-            "python3",
-            "pytest",
-            "ruff",
-            "mypy",
-            "git",
-            "node",
-            "npm",
-            "cargo",
-            "go",
-            "make",
-            "cmake",
-            "gcc",
-            "clang",
-            "echo",
-            "cat",
-            "ls",
-            "find",
-            "grep",
-        ]
-    )
+    allowed_executables: list[str] = Field(default_factory=_default_allowed_executables)
 
 
 class ProviderEntry(BaseModel):

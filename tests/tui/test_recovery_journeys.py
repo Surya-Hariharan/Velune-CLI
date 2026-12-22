@@ -13,14 +13,14 @@ from . import flows
 from .fake_backend import OUTAGE_MARKER
 from .harness import assert_no_secret
 
-NORMAL = "NORMAL │"
+MODE = "MANUAL │"
 LOCAL_MODEL = "fake-model:latest"
 
 
 def assert_clean_frame(s) -> None:
     t = s.text()
     assert "Traceback" not in t, t
-    assert t.count(NORMAL) == 1, t
+    assert t.count(MODE) == 1, t
 
 
 def relaunch(launch, **kw):

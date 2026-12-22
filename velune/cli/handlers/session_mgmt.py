@@ -198,9 +198,12 @@ async def _resume_snapshot(repl: VeluneREPL, session_id: str) -> bool:
     # are never silently discarded, then adopt the resumed session's id so
     # exit writes back to that slot instead of the REPL's original random id.
     repl._archive_current_session()
+    from velune.cli.handlers.plan_flow import reset_plan
     from velune.cli.handlers.tool_chat import reset_todos
 
-    reset_todos(repl)  # the checklist belonged to the conversation being replaced
+    # The checklist and the plan belonged to the conversation being replaced.
+    reset_todos(repl)
+    reset_plan(repl)
     await repl._end_episodic_session()
     repl._conversation = conversation
     repl._session_id = session_id
@@ -291,9 +294,12 @@ async def _cmd_session_resume(repl: VeluneREPL, session_id: str) -> None:
     import uuid
 
     repl._archive_current_session()
+    from velune.cli.handlers.plan_flow import reset_plan
     from velune.cli.handlers.tool_chat import reset_todos
 
-    reset_todos(repl)  # the checklist belonged to the conversation being replaced
+    # The checklist and the plan belonged to the conversation being replaced.
+    reset_todos(repl)
+    reset_plan(repl)
     await repl._end_episodic_session()
     repl._conversation = [{"role": t.role, "content": t.content} for t in turns]
     repl._session_id = uuid.uuid4().hex[:8]

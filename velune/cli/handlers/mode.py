@@ -1,9 +1,11 @@
-"""``/mode``: show the session mode or switch it (fast | max | normal)."""
+"""``/mode``: show or switch the session mode (fast | max | normal) and Manual/Plan/Auto."""
 
 from __future__ import annotations
 
 import logging
 from typing import TYPE_CHECKING
+
+from velune.models.identity import shown_name
 
 if TYPE_CHECKING:
     from velune.cli.repl import VeluneREPL
@@ -30,7 +32,7 @@ async def _set_session_mode(repl: VeluneREPL, mode_enum, label: str, color: str)
 
     repl.console.print(
         f"[{color}]{label}[/{color}] — {config.description}\n"
-        f"[dim]Model: {repl.active_model.model_id if repl.active_model else 'none'} · "
+        f"[dim]Model: {shown_name(repl.active_model) if repl.active_model else 'none'} · "
         f"Context: {_context_label(repl)} · "
         f"Retrieval depth: {config.retrieval_depth}[/dim]"
     )
@@ -68,8 +70,13 @@ async def _normal(repl: VeluneREPL) -> None:
 
 
 async def cmd_mode(repl: VeluneREPL, args: str) -> None:
-    """``/mode fast|max|normal`` switches the session mode; bare ``/mode`` shows it."""
+    """``/mode <name>`` switches a mode of either kind; bare ``/mode`` shows both."""
+    from velune.cli.execution_modes import MODE_HINTS, set_execution_mode
+    from velune.permissions import ExecutionMode
+
     sub = args.strip().lower()
+    if sub in {mode.value for mode in ExecutionMode}:
+        return set_execution_mode(repl, ExecutionMode(sub))
     if sub in ("fast", "optimus", "speed"):
         return await _fast(repl)
     if sub in ("max", "godly", "full"):
@@ -79,7 +86,7 @@ async def cmd_mode(repl: VeluneREPL, args: str) -> None:
     if sub not in ("", "status", "show"):
         repl.console.print(
             f"[yellow]Unknown /mode subcommand: {sub}[/yellow]  "
-            "[dim]fast | max | normal | status[/dim]"
+            "[dim]manual | plan | auto | fast | max | normal | status[/dim]"
         )
         return
 
@@ -89,7 +96,12 @@ async def cmd_mode(repl: VeluneREPL, args: str) -> None:
     table = Table(border_style="dim", padding=(0, 1), show_header=False)
     table.add_column("Setting", style="dim", width=22)
     table.add_column("Value", style="white")
-    table.add_row("Active mode", f"[bold]{config.mode.value.upper()}[/bold]")
+    execution = repl._execution_mode
+    table.add_row(
+        "Permission mode", f"[bold]{execution.label}[/bold] [dim]— {MODE_HINTS[execution]}[/dim]"
+    )
+    speed = {"optimus": "FAST", "godly": "MAX"}.get(config.mode.value, "NORMAL")
+    table.add_row("Speed mode", f"[bold]{speed}[/bold]")
     if repl._runtime_profile:
         table.add_row(
             "Runtime profile",
@@ -99,5 +111,5 @@ async def cmd_mode(repl: VeluneREPL, args: str) -> None:
     table.add_row("Context per request", _context_label(repl))
     table.add_row("Compression", "on" if config.context_compression else "off")
     table.add_row("Retrieval depth", str(config.retrieval_depth))
-    table.add_row("Current model", repl.active_model.model_id if repl.active_model else "none")
+    table.add_row("Current model", shown_name(repl.active_model) if repl.active_model else "none")
     repl.console.print(table)

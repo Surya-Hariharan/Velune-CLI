@@ -330,7 +330,7 @@ without asking. Press Shift+Tab to cycle modes, use the slash commands, or start
 | Mode | Command | Behavior |
 | :--- | :--- | :--- |
 | **Manual** (default) | `/manual` | Reads freely and asks before every change. Related changes are shown together for one approval. |
-| **Plan** | `/plan [task]` | Writes a plan to `.velune/plans/<name>.md` without changing project files. Reply "approve" to run it. |
+| **Plan** | `/plan [task]` | Writes a plan to `.velune/plans/<name>.md` without changing project files. Then choose to keep, run, revise or discard it, or reply "approve" later. |
 | **Auto** | `/auto` | Creates, edits and deletes files and runs commands inside the project without asking, until the task is done. |
 
 In every mode Velune still asks before touching anything outside the project folder, before high-risk operations (for

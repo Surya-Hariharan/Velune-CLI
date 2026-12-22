@@ -42,7 +42,7 @@ from velune.cli.statusbar import StatusBarState
 _SETTLE = 0.25
 
 # Chrome text that only appears via a fresh render of the live layout.
-_CHROME_MARKERS = ("Enter send", "commands", "NORMAL")
+_CHROME_MARKERS = ("Enter send", "commands", "ctx 0%")
 
 
 def _build_ui(inp) -> tuple[FullscreenREPLUI, io.StringIO]:

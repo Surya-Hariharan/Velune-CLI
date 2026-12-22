@@ -6,7 +6,7 @@ import os
 import shutil
 import sys
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from velune.core.argv import split_command
@@ -27,7 +27,9 @@ ALLOWED_EXECUTABLES = frozenset(
         "make",
         "cmake",
         "gcc",
+        "g++",
         "clang",
+        "clang++",
         "echo",
         "cat",
         "ls",
@@ -47,6 +49,23 @@ TRUSTED_PATH_PREFIXES: frozenset[str] = frozenset(
         "/opt/homebrew/bin/",
         "/usr/local/opt/",
     }
+)
+
+#: The compilers accepted from the default MinGW and MSYS2 folders. Those folders are often writable
+#: without administrator rights, so nothing else in them (a ``git.exe``, say) is trusted.
+_WINDOWS_COMPILERS = frozenset({"gcc.exe", "g++.exe", "clang.exe", "clang++.exe"})
+_WINDOWS_COMPILER_DIRS = tuple(
+    PureWindowsPath(folder)
+    for folder in (
+        r"C:\MinGW\bin",
+        r"C:\MinGW64\bin",
+        r"C:\msys64\ucrt64\bin",
+        r"C:\msys64\mingw64\bin",
+        r"C:\msys64\mingw32\bin",
+        r"C:\msys64\clang64\bin",
+        r"C:\msys64\clangarm64\bin",
+        r"C:\msys64\usr\bin",
+    )
 )
 
 #: Virtual-environment directory names trusted when rooted in the workspace.
@@ -141,6 +160,14 @@ def _is_trusted_path(
     return any(path_str.startswith(prefix) for prefix in TRUSTED_PATH_PREFIXES)
 
 
+def _is_trusted_compiler(resolved_path: Path | str, platform: str | None = None) -> bool:
+    """A C/C++ compiler in a default MinGW or MSYS2 folder (Windows only)."""
+    if (platform or sys.platform) != "win32":
+        return False
+    path = PureWindowsPath(str(resolved_path))
+    return path.name.lower() in _WINDOWS_COMPILERS and path.parent in _WINDOWS_COMPILER_DIRS
+
+
 #: Single-dash flags that turn an allowlisted interpreter into an arbitrary-code
 #: engine by taking program text directly on the command line. Blocking these
 #: closes the no-approval RCE path (``execute_command`` runs without a diff/
@@ -217,9 +244,21 @@ class CommandSpec:
                     "Docker is not run as a command. Use the Docker integration instead: call "
                     'integrations_enable with integration "docker", then its tools.'
                 )
+            if self.executable == "cd":
+                raise SandboxError(
+                    "'cd' is not a program. Set `directory` to run a command in another folder."
+                )
+            if any(
+                (self.cwd / name).is_file() for name in (self.executable, f"{self.executable}.exe")
+            ):
+                raise SandboxError(
+                    f"'{self.executable}' is a program inside the project, and Velune does not run "
+                    "those. Ask the user to run it themselves."
+                )
             raise SandboxError(
                 f"Executable '{self.executable}' is not in the allowed list. "
-                f"Permitted: {sorted(allowed)}"
+                f"Permitted: {', '.join(sorted(allowed))}. The user can add an installed program "
+                "under [execution] allowed_executables in velune.toml."
             )
 
         # Interpreters on the allowlist (python, node, …) can otherwise execute
@@ -255,6 +294,7 @@ class CommandSpec:
         if not (
             _is_trusted_path(resolved, workspace=self.cwd)
             or _is_trusted_path(symlink_path, workspace=self.cwd)
+            or _is_trusted_compiler(resolved)
         ):
             raise SandboxError(
                 f"Executable '{self.executable}' resolved to untrusted path: {resolved}. "
@@ -296,7 +336,10 @@ class CommandSpec:
         for part in parts:
             for bad in (";", "&&", "||", "|", "`", "$( ", "$(", "${"):
                 if bad in part:
-                    raise SandboxError(f"Shell operator '{bad}' found in command argument")
+                    raise SandboxError(
+                        f"Shell operator '{bad}' found in command argument. There is no shell: run "
+                        "one command per call, and set `directory` instead of using cd."
+                    )
 
         return cls(
             executable=Path(parts[0]).name,  # basename only

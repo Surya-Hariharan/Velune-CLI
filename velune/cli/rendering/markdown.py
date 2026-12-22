@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from rich import box
 from rich.console import Console, ConsoleOptions, RenderResult
@@ -10,23 +10,48 @@ from rich.markdown import CodeBlock, Markdown, TableElement
 from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
+from rich.theme import Theme
 
 from velune.cli import design
+from velune.cli.rendering import diagram
 
-# Glyphs that mark a fenced block as a chart/diagram rather than code: wrapping
-# such a block at the terminal width destroys its alignment, so it is cropped.
-_CHART_GLYPHS = frozenset("█▇▆▅▄▃▂▁▏▎▍▌▋▊▉░▒▓┌┐└┘├┤┬┴┼─│╭╮╯╰═║")
-_CHART_LEXERS = frozenset({"ascii", "chart", "diagram", "graph"})
+if TYPE_CHECKING:
+    from markdown_it.token import Token
 
 
-def _looks_like_chart(code: str, lexer: str) -> bool:
-    if lexer.lower() in _CHART_LEXERS:
-        return True
-    return sum(ch in _CHART_GLYPHS for ch in code) >= 3
+def _markdown_theme() -> Theme:
+    """Rich's Markdown styles in the active theme's colours (read now, so /theme applies)."""
+    return Theme(
+        {
+            "markdown.h1": f"bold underline {design.ACCENT}",
+            "markdown.h2": f"bold {design.ACCENT}",
+            "markdown.h3": f"bold {design.ACCENT_SOFT}",
+            "markdown.h4": f"bold {design.SECONDARY}",
+            "markdown.h5": design.SECONDARY,
+            "markdown.h6": design.MUTED,
+            "markdown.item.bullet": design.ACCENT_SOFT,
+            "markdown.item.number": design.ACCENT_SOFT,
+            "markdown.list": "none",
+            "markdown.block_quote": f"italic {design.MUTED}",
+            "markdown.code": design.INFO,
+            "markdown.hr": design.FAINT,
+            "markdown.link": design.INFO,
+            "markdown.link_url": f"underline {design.INFO}",
+        },
+        inherit=False,  # only these; the console's own styles stay as they are
+    )
 
 
 class CustomCodeBlock(CodeBlock):
-    """Code block with syntax highlighting; mermaid flowcharts and ASCII charts get special care."""
+    """Code block with syntax highlighting; diagrams are drawn instead of shown as source."""
+
+    streaming = False
+
+    @classmethod
+    def create(cls, markdown: Markdown, token: Token) -> CustomCodeBlock:
+        block = cls((token.info or "").partition(" ")[0] or "text", markdown.code_theme)
+        block.streaming = getattr(markdown, "_streaming", False)
+        return block
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
         code = str(self.text).rstrip()
@@ -41,18 +66,19 @@ class CustomCodeBlock(CodeBlock):
         if lexer == "mermaid":
             from velune.cli.rendering.mermaid import render_mermaid
 
-            tree = render_mermaid(code, options.max_width - 2)
+            tree = render_mermaid(code, ascii_only=options.ascii_only)
             if tree is not None:
-                yield Text(" ")
-                yield tree
-                yield Text(" ")
+                yield from diagram.frame(tree, options.max_width)
                 return
 
-        if _looks_like_chart(code, lexer):
-            yield Text(" ")
-            for raw in code.splitlines():
-                yield Text(" " + raw, no_wrap=True, overflow="ellipsis")
-            yield Text(" ")
+        if diagram.is_diagram(code, lexer, streaming=self.streaming):
+            yield from diagram.render_diagram(
+                code,
+                lexer,
+                options.max_width,
+                streaming=self.streaming,
+                ascii_only=options.ascii_only,
+            )
             return
 
         line_count = len(code.splitlines())
@@ -60,6 +86,7 @@ class CustomCodeBlock(CodeBlock):
             code,
             self.lexer_name,
             theme="monokai",
+            background_color=design.SURFACE,
             word_wrap=True,
             line_numbers=line_count > 5,
             padding=1,
@@ -179,7 +206,10 @@ class CustomMarkdown(Markdown):
             if self._ascii_variant is not self:
                 yield from self._ascii_variant.__rich_console__(console, options)
                 return
-        yield from super().__rich_console__(console, options)
+        # Collected inside the theme: styles are looked up while rendering.
+        with console.use_theme(_markdown_theme()):
+            rendered = list(super().__rich_console__(console, options))
+        yield from rendered
 
 
 _LIST_ITEM_RE = re.compile(r"([-*+]|\d+[.)])\s")

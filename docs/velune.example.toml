@@ -83,8 +83,8 @@
 # additions as granting code execution.
 #allowed_executables = [
 #"python", "python3", "pytest", "ruff", "mypy", "git", "node", "npm",
-#"cargo", "go", "make", "cmake", "gcc", "clang", "echo", "cat", "ls",
-#"find", "grep",
+#"cargo", "go", "make", "cmake", "gcc", "g++", "clang", "clang++",
+#"echo", "cat", "ls", "find", "grep",
 #]
 
 # ── Workspace, context and retrieval ────────────────────────────────

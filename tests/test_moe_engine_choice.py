@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 from types import SimpleNamespace
 
 import pytest
@@ -9,6 +10,7 @@ from rich.console import Console
 
 from velune.cli.handlers.model import activate_model
 from velune.core.types.model import ModelDescriptor
+from velune.models.identity import shown_name
 from velune.providers import engine_manager, engine_select
 from velune.providers.engine_select import EngineChoice
 
@@ -71,6 +73,24 @@ def _choose(monkeypatch, choice: EngineChoice) -> list[str]:
 
     monkeypatch.setattr(engine_select, "engine_choice", engine_choice)
     return asked
+
+
+async def test_an_engine_model_is_shown_by_name_but_saved_by_id(repl, monkeypatch):
+    engine_model = _model("velune-engine", "local:lfm2moe-q4_k_m:d009")
+    engine_model.display_name = "lfm2.5:8b"
+    repl.console = Console(record=True, width=200, file=io.StringIO())
+    _choose(monkeypatch, EngineChoice(engine_model))
+    await activate_model(repl, _model("ollama", "moe"))
+    shown = repl.console.export_text()
+    assert "Active model: lfm2.5:8b" in shown
+    assert "local:lfm2moe" not in shown
+    assert repl.saved == [("velune-engine", "local:lfm2moe-q4_k_m:d009")]
+
+
+def test_only_engine_models_are_renamed():
+    cloud = _model("groq", "llama-3.3-70b-versatile")
+    cloud.display_name = "Llama 3.3 70B"
+    assert shown_name(cloud) == "llama-3.3-70b-versatile"
 
 
 async def test_a_moe_model_moves_to_the_engine_and_frees_ollama(repl, monkeypatch):

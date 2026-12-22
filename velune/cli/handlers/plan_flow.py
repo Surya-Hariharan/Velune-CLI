@@ -2,16 +2,17 @@
 
 ``before_turn`` decides what this message means in PLAN mode (a new task, a
 revision, or the approval) and tells the model through a system message.
-``after_turn`` records a plan the model wrote, shows its summary and waits —
-or, after an execution turn, writes the results into the plan and marks it
-DONE. What the model may *do* is enforced by the permission policy, not by
-these messages.
+``after_turn`` records a plan the model wrote and shows its summary — or, after an
+execution turn, marks the plan DONE if the turn really carried it out and pauses it
+otherwise. ``end_turn`` pauses a plan whose turn was interrupted or failed, and
+``offer_choices`` asks what to do with a new plan. What the model may *do* is
+enforced by the permission policy, not by these messages.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from velune.permissions import ExecutionMode
 from velune.permissions.plans import PLAN_TEMPLATE, PlanManager, is_approval
@@ -72,6 +73,7 @@ def before_turn(repl: VeluneREPL, text: str) -> str | None:
         return None
     pm = plan_manager(repl)
     pm.begin_turn()
+    repl._plan_offer = False
     if pm.waiting and is_approval(text):
         pm.approve()
         repl.console.print(
@@ -107,41 +109,182 @@ def looks_like_plan(text: str) -> bool:
     return sum(marker in lowered for marker in markers) >= 2
 
 
+def _is_full_plan(text: str) -> bool:
+    """Enough of a plan to replace a saved one: quoting two of its sections is not."""
+    lowered = text.lower()
+    return all(
+        f"## {name}" in lowered for name in ("objective", "files affected", "execution order")
+    )
+
+
 def save_text_plan(pm: PlanManager, text: str) -> Path:
-    """Save a plan the model printed (instead of calling write_plan) as the active plan."""
+    """Save a plan the model printed instead of calling write_plan.
+
+    It revises the plan that is waiting, if any, and never overwrites another plan's file.
+    """
     import re
 
     from velune.permissions.plans import WAITING, parse_status, set_status, slugify
 
-    title = re.search(r"^##\s*Objective\s*\n+(.+)$", text, re.M | re.I)
-    name = slugify(title.group(1)[:50] if title else "plan")
-    path = pm.plans_dir / f"{name}.md"
+    if pm.waiting and pm.active is not None:
+        path = pm.active
+    else:
+        title = re.search(r"^##\s*Objective\s*\n+(.+)$", text, re.M | re.I)
+        name = slugify(title.group(1)[:50] if title else "plan")
+        path = pm.plans_dir / f"{name}.md"
+        number = 2
+        while path.exists():
+            path = pm.plans_dir / f"{name}-{number}.md"
+            number += 1
     pm.plans_dir.mkdir(parents=True, exist_ok=True)
     body = text if parse_status(text) == WAITING else set_status(text, WAITING)
     path.write_text(body.rstrip() + "\n", encoding="utf-8")
     return path
 
 
-def after_turn(repl: VeluneREPL, assistant_text: str) -> None:
+#: Tools that keep notes for the agent; calling one carries out no step of a plan.
+_NOTE_TOOLS = frozenset({"write_plan", "todo_write"})
+
+
+def _changed_something(repl: VeluneREPL, invocations: list[Any]) -> bool:
+    """Whether any tool call that does more than read or look something up succeeded."""
+    from velune.tools.base.tool import ToolPermission
+
+    passive = {
+        ToolPermission.FILESYSTEM_READ,
+        ToolPermission.GIT_READ,
+        ToolPermission.INTEGRATION_READ,
+        ToolPermission.NETWORK_ACCESS,
+        ToolPermission.MEMORY_WRITE,
+    }
+    try:
+        registry = repl.container.get("runtime.tool_registry")
+    except Exception:
+        registry = None
+    for invocation in invocations:
+        name = invocation.call.name
+        if invocation.error or name in _NOTE_TOOLS:
+            continue
+        tool = registry.get(name) if registry is not None and registry.has(name) else None
+        needs = tool.get_required_permissions() if tool is not None else None
+        if not needs or not needs <= passive:
+            return True
+    return False
+
+
+def _unfinished_reason(repl: VeluneREPL, outcome: Any) -> str | None:
+    """Why an execution turn did not carry out the plan, or None if it did."""
+    stop_reason = getattr(outcome, "stop_reason", None)
+    if stop_reason == "max_turns":
+        return "the turn reached its tool limit before the work was finished"
+    if stop_reason == "repeated_failure":
+        return "the same step kept failing"
+    if not _changed_something(repl, getattr(outcome, "invocations", None) or []):
+        return "the model did not change or run anything"
+    return None
+
+
+def _report_pause(repl: VeluneREPL, pm: PlanManager, reason: str) -> None:
+    _sync(repl)
+    repl.console.print(
+        f"[yellow]Plan paused[/yellow] [dim]— {reason}. {_rel(pm, pm.active)} is waiting again: "
+        "reply [bold]approve[/bold] to continue, or describe changes to revise.[/dim]"
+    )
+
+
+def _sync(repl: VeluneREPL) -> None:
+    """Make the permission state and the status-bar badge match the plan now."""
+    from velune.cli.execution_modes import set_execution_mode
+
+    set_execution_mode(repl, repl._execution_mode, announce=False)
+
+
+def end_turn(repl: VeluneREPL) -> None:
+    """Pause a plan that is still executing when its turn is over (Ctrl+C or an error)."""
+    pm = getattr(repl, "_plan_manager", None)
+    if pm is not None and pm.suspend():
+        _report_pause(repl, pm, "the turn was interrupted")
+
+
+def reset_plan(repl: VeluneREPL) -> None:
+    """Forget the plan of a conversation that is being replaced. Its file is kept."""
+    pm = getattr(repl, "_plan_manager", None)
+    if pm is None:
+        return
+    pm.suspend()
+    repl._plan_manager = None
+    repl._plan_offer = False
+    _sync(repl)
+
+
+async def offer_choices(repl: VeluneREPL) -> bool:
+    """Ask what to do with the plan just written. True means the user chose to run it."""
+    if not getattr(repl, "_plan_offer", False):
+        return False
+    repl._plan_offer = False
+    from velune.cli.interactive import Option, is_interactive_tty, single_select
+
+    pm = plan_manager(repl)
+    if not is_interactive_tty() or not pm.waiting:
+        return False
+    choice = await single_select(
+        "What should happen with this plan?",
+        [
+            Option("keep", "Keep for later", "Nothing runs; reply approve when you are ready"),
+            Option("run", "Approve and run", "Carry out the plan now"),
+            Option("revise", "Revise", "Describe what to change"),
+            Option("discard", "Discard", "Drop this plan"),
+        ],
+        docked=True,
+    )
+    if choice == "run":
+        return True
+    if choice == "revise":
+        repl.console.print("[dim]Type what the plan should change.[/dim]")
+    elif choice == "discard":
+        name = _rel(pm, pm.active)
+        pm.discard()
+        _sync(repl)
+        repl.console.print(f"[dim]Plan discarded. {name} is kept, marked DISCARDED.[/dim]")
+    return False
+
+
+def after_turn(repl: VeluneREPL, assistant_text: str, outcome: Any = None) -> None:
+    """Update the plan from what the turn did. *outcome* is its ToolLoopResult, if tools ran."""
     if getattr(repl, "_execution_mode", None) is not ExecutionMode.PLAN:
         return
     pm = plan_manager(repl)
     if pm.executing:
+        reason = _unfinished_reason(repl, outcome)
+        if reason is not None:
+            pm.suspend()
+            _report_pause(repl, pm, reason)
+            return
         pm.finish(assistant_text)
+        _sync(repl)
         repl.console.print(
             f"[green]Plan complete[/green] [dim]— results written to {_rel(pm, pm.active)} "
             "(status DONE). Describe the next task to plan another.[/dim]"
         )
         return
     written = pm.newest_written_this_turn()
-    if written is None and pm.active is None and looks_like_plan(assistant_text):
+    printed = _is_full_plan if pm.waiting else looks_like_plan
+    if written is None and printed(assistant_text):
         # The model printed the plan instead of calling write_plan. Velune saves
         # it itself (its own plans dir) so the approve/revise flow still works.
         written = save_text_plan(pm, assistant_text)
     if written is None:
+        note = (
+            f"{_rel(pm, pm.active)} is unchanged and still waiting"
+            if pm.waiting
+            else ("ask for a plan to get one you can approve")
+        )
+        repl.console.print(f"[dim]No plan was saved this turn — {note}.[/dim]")
         return
     revised = pm.active is not None and written == pm.active
     pm.record_new(written)
+    repl._plan_offer = True
+    _sync(repl)
     counts = pm.summary()
     verb = "updated" if revised else "created"
     repl.console.print(

@@ -15,6 +15,8 @@ from typing import TYPE_CHECKING, Any
 
 from rich.markup import escape
 
+from velune.models.identity import shown_name
+
 if TYPE_CHECKING:
     from velune.cli.repl import VeluneREPL
 
@@ -136,7 +138,7 @@ async def cmd_dashboard(repl: VeluneREPL, args: str) -> None:
 
     model = repl.active_model
     live = LiveSessionState(
-        model_id=model.model_id if model else None,
+        model_id=shown_name(model) if model else None,
         provider_id=model.provider_id if model else None,
         mode_label=repl._mode_manager.current.value.upper(),
         context_pct=repl._context_tracker.percentage if model else 0.0,

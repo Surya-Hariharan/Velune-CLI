@@ -6,8 +6,12 @@ latency / throughput.  All values are read from a small mutable state object
 the REPL updates as it works — rendering never probes hardware or providers.
 
 Information hierarchy (left to right):
-  exit hint  |  provider·model  |  mode  |  ctx bar  |  [branch]  |  [mcp]
-  [bg jobs]  |  [alerts]  |  [provider issue]  |  [latency]  |  [throughput]
+  exit hint  |  Manual/Plan/Auto  |  provider·model  |  [FAST or MAX]  |  ctx bar
+  [branch]  |  [mcp]  |  [bg jobs]  |  [alerts]  |  [provider issue]
+  [latency]  |  [throughput]
+
+Right after Shift+Tab the new mode's one-line description takes the place of the
+context bar for a moment, so it is readable at any usual width.
 
 Removed vs. previous version:
   - workspace  (visible in the two-line prompt)
@@ -54,6 +58,9 @@ def status_bar_styles() -> dict[str, str]:
 
 
 _SEP = ("class:bottom-toolbar.key", " │ ")
+
+#: The session modes worth showing, by the names ``/mode`` uses. Normal is the default.
+_SPEED_LABELS = {"OPTIMUS": "FAST", "GODLY": "MAX"}
 
 
 @dataclass
@@ -143,6 +150,24 @@ def _clamp_parts(parts: list[tuple[str, str]], limit: int) -> list[tuple[str, st
     return out
 
 
+def _context_segment(state: StatusBarState) -> tuple[str, str]:
+    """Context usage with a visual bar.
+
+    Thresholds come from design.py so the status bar, prompt badge, and /context
+    command all agree.
+    """
+    pct = state.context_pct
+    style = {
+        "ok": "class:bottom-toolbar.ctx-ok",
+        "warn": "class:bottom-toolbar.warn",
+        "danger": "class:bottom-toolbar.danger",
+    }[design.context_state(pct)]
+    label = f"ctx {pct:.0f}%"
+    if state.context_used is not None and state.context_max:
+        label += f"  {_format_tokens(state.context_used)}/{_format_tokens(state.context_max)}"
+    return style, f"{_context_bar(pct)} {label}"
+
+
 def render_status_bar(state: StatusBarState, width: int | None = None) -> FormattedText:
     """Render the status bar, dropping lower-priority segments (never
     mid-word-clipping a segment) once *width* runs out.
@@ -161,33 +186,16 @@ def render_status_bar(state: StatusBarState, width: int | None = None) -> Format
     """
     limit = width if width and width > 0 else _NO_LIMIT
 
-    # --- Core: exit hint, model/provider, mode, context bar -------------------
+    # --- Core: exit hint, execution mode, model/provider, context bar ---------
     # Always shown — these are the primary orientation signals, not optional
     # indicators, so instead of dropping them under extreme width pressure the
-    # model id itself is clipped to fit (see the `model_room` guard below).
+    # model id itself is clipped to fit (see the `model_room` guard below). The
+    # execution mode comes first: it says whether Velune may change files.
     core: list[tuple[str, str]] = []
     if state.exit_hint:
         core.append(("class:bottom-toolbar.hint", " Ctrl+C again to exit"))
         core.append(_SEP)
 
-    if state.model_id:
-        prefix = f" {state.provider_id}·" if state.provider_id else " "
-        # Reserve room for the prefix and everything queued after the model
-        # (mode + context bar, generously estimated) so a long model id
-        # clips instead of forcing those off the end of a narrow terminal.
-        model_room = max(6, limit - len(prefix) - 28)
-        model_text = _clip(state.model_id, model_room)
-        if state.provider_id:
-            core.append(("class:bottom-toolbar.key", prefix))
-            core.append(("class:bottom-toolbar.model", model_text))
-        else:
-            core.append(("class:bottom-toolbar.model", f" {model_text}"))
-    else:
-        core.append(("class:bottom-toolbar.model", " no model"))
-
-    core.append(_SEP)
-    core.append(("class:bottom-toolbar.mode", state.mode_label))
-    core.append(_SEP)
     if state.execution_label:
         style = (
             "class:bottom-toolbar.exec-auto"
@@ -196,28 +204,29 @@ def render_status_bar(state: StatusBarState, width: int | None = None) -> Format
             if "PLAN" in state.execution_label
             else "class:bottom-toolbar.exec-manual"
         )
-        core.append((style, state.execution_label))
+        core.append((style, f" {state.execution_label}"))
         core.append(_SEP)
 
-    # Context usage with visual bar. Thresholds come from design.py so the
-    # status bar, prompt badge, and /context command all agree.
-    pct = state.context_pct
-    ctx_style_by_state = {
-        "ok": "class:bottom-toolbar.ctx-ok",
-        "warn": "class:bottom-toolbar.warn",
-        "danger": "class:bottom-toolbar.danger",
-    }
-    ctx_style = ctx_style_by_state[design.context_state(pct)]
-
-    ctx_bar = _context_bar(pct)
-    if state.context_used is not None and state.context_max:
-        ctx_label = (
-            f"ctx {pct:.0f}%  "
-            f"{_format_tokens(state.context_used)}/{_format_tokens(state.context_max)}"
-        )
+    # What follows the model, built first so the model gets exactly the room left.
+    tail: list[tuple[str, str]] = []
+    if state.mode_label != "NORMAL":
+        speed = _SPEED_LABELS.get(state.mode_label, state.mode_label)
+        tail += [_SEP, ("class:bottom-toolbar.mode", speed)]
+    if state.mode_notice and time.monotonic() < state.mode_notice_until:
+        core += [("class:bottom-toolbar.hint", state.mode_notice), _SEP]
     else:
-        ctx_label = f"ctx {pct:.0f}%"
-    core.append((ctx_style, f"{ctx_bar} {ctx_label}"))
+        tail += [_SEP, _context_segment(state)]
+
+    lead = "" if core else " "
+    if state.model_id:
+        prefix = lead + (f"{state.provider_id}·" if state.provider_id else "")
+        used = _group_width(core) + len(prefix) + _group_width(tail)
+        if prefix:
+            core.append(("class:bottom-toolbar.key", prefix))
+        core.append(("class:bottom-toolbar.model", _clip(state.model_id, max(6, limit - used))))
+    else:
+        core.append(("class:bottom-toolbar.model", f"{lead}no model"))
+    core += tail
 
     if _group_width(core) > limit:
         core = _clamp_parts(core, limit)
@@ -227,9 +236,6 @@ def render_status_bar(state: StatusBarState, width: int | None = None) -> Format
 
     # --- Optional segments, priority order (highest first) --------------------
     optional_groups: list[list[tuple[str, str]]] = []
-
-    if state.mode_notice and time.monotonic() < state.mode_notice_until:
-        optional_groups.append([_SEP, ("class:bottom-toolbar.hint", state.mode_notice)])
 
     if state.git_branch and state.git_branch not in ("non-git", "unknown"):
         optional_groups.append([_SEP, ("class:bottom-toolbar.project", state.git_branch)])

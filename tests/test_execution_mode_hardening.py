@@ -60,8 +60,8 @@ def _repl(ws: Path, mode: ExecutionMode = ExecutionMode.PLAN):
 def _waiting_plan(repl, ws: Path) -> PlanManager:
     plans = ws / ".velune" / "plans"
     plans.mkdir(parents=True, exist_ok=True)
-    (plans / "fix.md").write_text(PLAN, encoding="utf-8")
     plan_flow.before_turn(repl, "fix the token expiry")
+    (plans / "fix.md").write_text(PLAN, encoding="utf-8")
     plan_flow.after_turn(repl, "Plan written.")
     return repl._plan_manager
 

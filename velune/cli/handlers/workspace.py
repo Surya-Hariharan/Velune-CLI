@@ -10,6 +10,7 @@ from rich.table import Table
 
 from velune.cli import design
 from velune.cli.session_stats import SessionStats
+from velune.models.identity import shown_name
 
 if TYPE_CHECKING:
     from velune.cli.repl import VeluneREPL
@@ -248,7 +249,7 @@ async def _project_status(repl: VeluneREPL) -> None:
     table.add_row("Framework", ", ".join(frameworks) if frameworks else "generic / none")
     table.add_row("", "")
     table.add_row(
-        "Current Model", repl.active_model.model_id if repl.active_model else "none selected"
+        "Current Model", shown_name(repl.active_model) if repl.active_model else "none selected"
     )
     table.add_row("Connected Providers", ", ".join(providers) if providers else "none connected")
     table.add_row("MCP Status", _mcp_summary(repl))
@@ -374,9 +375,11 @@ async def switch_workspace(repl: VeluneREPL, new_path: Path) -> None:
     from velune.context.utilization import ContextUtilizationTracker
 
     repl._context_tracker = ContextUtilizationTracker()
+    from velune.cli.handlers.plan_flow import reset_plan
     from velune.cli.handlers.tool_chat import reset_integration_tools
 
     reset_integration_tools(repl)
+    reset_plan(repl)
     repl._project_profile = repl._load_project_profile()
     repl._workspace_registry.touch(new_path)
     await repl._rescope_to_workspace()

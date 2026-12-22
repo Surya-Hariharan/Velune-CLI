@@ -55,6 +55,13 @@ def model_ref(model: Any) -> str:
     return f"{provider_id}/{model_id}@{endpoint}" if endpoint else f"{provider_id}/{model_id}"
 
 
+def shown_name(model: Any) -> str:
+    """The name to show the user. The Velune engine's ids are made up from file names."""
+    if model.provider_id == "velune-engine":
+        return getattr(model, "display_name", "") or model.model_id
+    return model.model_id
+
+
 def same_model(a: Any, b: Any) -> bool:
     """True when *a* and *b* name the same model. A missing address matches any server."""
     if a is None or b is None:

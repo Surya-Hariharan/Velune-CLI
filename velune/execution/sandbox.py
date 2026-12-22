@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import copy
 import logging
 import os
+import re
 import subprocess
 import threading
 import time
@@ -23,6 +25,14 @@ logger = logging.getLogger("velune.execution.sandbox")
 #: (so the child never blocks on a full pipe) but discarded, bounding the
 #: parent's memory regardless of how much the child writes.
 DEFAULT_MAX_OUTPUT_BYTES = 10 * 1024 * 1024  # 10 MiB
+
+
+#: Dangerous programs whose names also occur inside ordinary words and subcommands, so they are
+#: matched as commands: ``git add .`` is not ``dd``, ``ruff format .`` does not format a disk and
+#: ``--sync x`` is not ``nc``.
+_BLOCKED_COMMANDS = re.compile(
+    r"(?<![\w-])(?:dd|nc)(?:\.exe)?\s|(?<![\w-])format(?:\.com)?\s+[a-z]:(?:\s|$)"
+)
 
 
 class ProcessObserver(Protocol):
@@ -195,9 +205,7 @@ class SubprocessSandbox:
             "rmdir /s",
             "rd /s",
             "del /f /s /q",
-            "format ",
             "mkfs",
-            "dd ",
             "rm -rf",
             "shutdown",
             "reboot",
@@ -264,7 +272,6 @@ class SubprocessSandbox:
             "frombase64",
             "certutil",  # Windows LOLBin: `certutil -urlcache -f <url>`
             "bitsadmin",  # Windows LOLBin: BITS-based background download
-            "nc ",
             "ncat",
             "netcat",
             "telnet",
@@ -276,6 +283,9 @@ class SubprocessSandbox:
             if util in cmd_lower:
                 return False
 
+        if _BLOCKED_COMMANDS.search(cmd_lower):
+            return False
+
         for block in self.blocked_keywords:
             if block in cmd_lower:
                 return False
@@ -284,6 +294,30 @@ class SubprocessSandbox:
     def _is_safe_path(self, target_path: Path) -> bool:
         """Verify the execution path resides strictly within the workspace."""
         return is_within_workspace(target_path, self.workspace_path)
+
+    def for_directory(self, directory: Path) -> SubprocessSandbox:
+        """This sandbox, or a copy rooted at *directory* when that lies outside its workspace.
+
+        For a location the user granted: the permission layer decides whether *directory* may be
+        used at all, and every other rule stays the same.
+        """
+        if self._is_safe_path(directory):
+            return self
+        rooted = copy.copy(self)
+        rooted.workspace_path = Path(directory).resolve()
+        return rooted
+
+    def check(self, spec: CommandSpec) -> None:
+        """Raise :class:`SandboxError` with the reason if *spec* may not run here."""
+        spec.validate(self.allowed_executables)
+        if not self._is_safe_path(spec.cwd):
+            raise SandboxError(f"Working directory outside workspace: {spec.cwd}")
+        # Defense-in-depth check
+        cmd_str = " ".join(spec.to_argv())
+        if not self._is_safe_command(cmd_str):
+            raise SandboxError(
+                f"Command contains blocked pattern or is unsafe (defense-in-depth): {cmd_str}"
+            )
 
     def execute(
         self,
@@ -300,17 +334,7 @@ class SubprocessSandbox:
         ``asyncio`` task cancellation.
         """
         try:
-            spec.validate(self.allowed_executables)  # raises SandboxError if not allowed
-
-            if not self._is_safe_path(spec.cwd):
-                raise SandboxError(f"Working directory outside workspace: {spec.cwd}")
-
-            # Defense-in-depth check
-            cmd_str = " ".join(spec.to_argv())
-            if not self._is_safe_command(cmd_str):
-                raise SandboxError(
-                    f"Command contains blocked pattern or is unsafe (defense-in-depth): {cmd_str}"
-                )
+            self.check(spec)
         except SandboxError as e:
             cmd_rep = " ".join([spec.executable, *spec.args]) if spec else "unknown"
             self.emit_rejection(cmd_rep, str(e))

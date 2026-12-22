@@ -12,7 +12,7 @@ import re
 
 from rich.text import Text
 
-from velune.cli import design
+from velune.cli.rendering.diagram import render_graph
 
 _HEADER = re.compile(r"^(?:graph|flowchart)\b", re.IGNORECASE)
 # Flowchart link operators, longest first so "-.->" wins over "---" at the same spot.
@@ -77,50 +77,10 @@ def _parse(source: str) -> tuple[dict[str, str], list[tuple[str, str, str]]] | N
     return labels, edges
 
 
-def render_mermaid(source: str, width: int) -> Text | None:
+def render_mermaid(source: str, *, ascii_only: bool = False) -> Text | None:
     """Return the flowchart as a tree, or None if it isn't a supported flowchart."""
     parsed = _parse(source)
     if parsed is None:
         return None
     labels, edges = parsed
-
-    children: dict[str, list[tuple[str, str]]] = {}
-    incoming: set[str] = set()
-    for src, dst, text in edges:
-        children.setdefault(src, []).append((dst, text))
-        incoming.add(dst)
-    roots = [n for n in labels if n not in incoming] or [next(iter(labels))]
-
-    lines: list[Text] = []
-    shown: set[str] = set()
-
-    def emit(nid: str, prefix: str, connector: str, edge_text: str, ancestors: set[str]) -> None:
-        label = labels[nid]
-        seen = nid in ancestors or nid in shown
-        line = Text(no_wrap=True, overflow="ellipsis")
-        line.append(prefix + connector, style=design.FAINT)
-        if edge_text:
-            line.append(f"{edge_text} ", style=design.MUTED)
-        line.append(f"[{label}]", style=f"bold {design.INFO}" if not seen else design.MUTED)
-        if seen:
-            line.append(" ↩", style=design.MUTED)
-        lines.append(line)
-        if seen:
-            return
-        shown.add(nid)
-        kids = children.get(nid, [])
-        for i, (kid, text) in enumerate(kids):
-            last = i == len(kids) - 1
-            child_prefix = prefix + ("    " if connector == "└─▶ " else "│   " if connector else "")
-            emit(kid, child_prefix, "└─▶ " if last else "├─▶ ", text, ancestors | {nid})
-
-    for root in roots:
-        emit(root, "", "", "", set())
-
-    out = Text(no_wrap=True, overflow="ellipsis")
-    for i, line in enumerate(lines):
-        if i:
-            out.append("\n")
-        line.truncate(max(width, 10), overflow="ellipsis")
-        out.append_text(line)
-    return out
+    return render_graph(labels, edges, ascii_only=ascii_only)

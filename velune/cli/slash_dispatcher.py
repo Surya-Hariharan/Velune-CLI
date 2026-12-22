@@ -215,10 +215,13 @@ _BUILTIN_SUBCOMMANDS: dict[str, tuple[Subcommand, ...]] = {
         _S("show", "Show a plugin's details", args_hint="<name>"),
     ),
     "mode": (
+        _S("manual", "Ask before every change"),
+        _S("plan", "Write a plan first; run it after approval"),
+        _S("auto", "Change the workspace without asking"),
         _S("fast", "Smaller model, less context: quicker answers"),
         _S("max", "Largest model, full context"),
         _S("normal", "Balanced default"),
-        _S("status", "Show the current mode"),
+        _S("status", "Show the current modes"),
     ),
     "websearch": (
         _S("on", "Turn web search on (DuckDuckGo unless you picked another)"),
@@ -785,10 +788,10 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
         SlashCommand(
             name="mode",
             aliases=[],
-            description="Show or switch the session mode: fast | max | normal | status",
-            usage="/mode [fast|max|normal|status]",
+            description="Show or switch modes: manual | plan | auto, or fast | max | normal",
+            usage="/mode [manual|plan|auto|fast|max|normal|status]",
             handler=repl._cmd_mode,
-            examples=("/mode", "/mode fast", "/mode normal", "/mode status"),
+            examples=("/mode", "/mode plan", "/mode fast", "/mode status"),
             search_terms=("switch mode", "speed mode", "session mode", "change mode"),
         )
     )

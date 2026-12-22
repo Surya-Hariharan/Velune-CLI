@@ -187,7 +187,7 @@ commands, or start with `velune --mode manual|plan|auto`.
 | Mode | Command | What happens |
 | --- | --- | --- |
 | **Manual** (default) | `/manual` | Reads and analyzes freely, and asks before every change. Related changes are shown together for one approval. |
-| **Plan** | `/plan [task]` | Investigates and writes a plan to `.velune/plans/<name>.md` without changing project files. Revise the plan as often as you like, then reply "approve" to run it. |
+| **Plan** | `/plan [task]` | Investigates and writes a plan to `.velune/plans/<name>.md` without changing project files. Then choose to keep, run, revise or discard it. You can also reply "approve" later to run it. |
 | **Auto** | `/auto` | Creates, edits and deletes files and runs commands inside the project without asking, iterating (edit, test, fix) until the task is done. |
 
 Which mode to use:

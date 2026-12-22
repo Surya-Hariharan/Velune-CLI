@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from velune.core.types.inference import UsageTally
+from velune.models.identity import shown_name
 
 #: What Anthropic charges for a cached input token, relative to a fresh one.
 _CACHED_RATE = 0.1
@@ -41,7 +42,8 @@ def money(cost: float) -> str:
 class ModelTotals:
     """What one model did in this conversation."""
 
-    model_id: str
+    #: As shown to the user (see `shown_name`).
+    name: str
     provider_id: str
     is_local: bool
     usage: UsageTally = field(default_factory=UsageTally)
@@ -73,7 +75,7 @@ class SessionStats:
             return cost
         key = (model.provider_id, model.model_id)
         totals = self.models.setdefault(
-            key, ModelTotals(model.model_id, model.provider_id, bool(model.is_local))
+            key, ModelTotals(shown_name(model), model.provider_id, bool(model.is_local))
         )
         totals.usage.merge(usage)
         totals.cost = None if cost is None or totals.cost is None else totals.cost + cost

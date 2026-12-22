@@ -53,14 +53,15 @@ it runs.
 | `skills` | `skill` | `/skills [show <name>]` | List the council's skills and permission profiles, or show one |
 | `jobs` | `job` | `/jobs [task\|cognition\|shell] [cancel <id>]` | List background jobs (optionally filtered by kind) or cancel one |
 | `dashboard` | `dash`, `status` | `/dashboard` | System dashboard: session, state, jobs, alerts, health |
-| `mode` | *(none)* | `/mode [fast\|max\|normal\|status]` | Show or switch the session mode: fast \| max \| normal \| status |
+| `mode` | *(none)* | `/mode [manual\|plan\|auto\|fast\|max\|normal\|status]` | Show or switch modes: manual \| plan \| auto, or fast \| max \| normal |
 | `retry` | *(none)* | `/retry [model]` | Regenerate the last response, optionally on a different model |
 
 > `/review` runs a team of agents over your changes,
 > and `/skills` lists the skills and permission profiles teams use. One
 > `/rewind` undoes everything a run changed.
 > `/mode fast`, `/mode max` and `/mode normal` set the model, context budget
-> and retrieval depth for the session.
+> and retrieval depth for the session. `/mode manual`, `/mode plan` and `/mode auto`
+> do the same as the commands in the next section, and `/mode` shows both kinds.
 
 ---
 
@@ -69,7 +70,7 @@ it runs.
 Who may change what. The execution mode decides whether Velune asks before
 changing your workspace; it is separate from the fast / normal / max modes
 above, which choose how hard the model thinks. Press **Shift+Tab** to cycle
-MANUAL → PLAN → AUTO; the status bar shows the current mode (● MANUAL, ⏸ PLAN,
+MANUAL → PLAN → AUTO; the status bar starts with the current mode (● MANUAL, ⏸ PLAN,
 ⏵⏵ AUTO) and briefly confirms each switch. While a plan is pending the badge says so,
 e.g. `⏸ PLAN · awaiting approval`.
 
@@ -89,13 +90,13 @@ e.g. `⏸ PLAN · awaiting approval`.
 >
 > **PLAN** — Velune investigates and writes a plan to
 > `.velune/plans/<name>.md` (objective, findings, proposed changes, files
-> affected, risks, rollback, execution order) and stops with *Waiting for
-> approval.* Ask for changes as often as you like — the plan is revised,
-> nothing runs. Reply with an explicit approval (*approve*, *go ahead*,
+> affected, risks, rollback, execution order), then asks what to do with it:
+> keep it for later, approve and run it, revise it or discard it. Ask for changes as often as you like — the plan is revised,
+> nothing runs. Reply with an explicit approval (*approve*, *yes*, *go ahead*,
 > *implement it*) to execute it; anything outside the plan's file list asks
 > again. Approval only counts in PLAN mode, and only for the plan it was given
-> to: leaving PLAN mode pauses a running plan (it needs a fresh approval to
-> continue), and a plan that is still waiting stays unapproved however you
+> to: leaving PLAN mode, Ctrl+C, an error or a turn that changes nothing pauses a
+> running plan (it needs a fresh approval to continue), and a plan that is still waiting stays unapproved however you
 > switch modes.
 >
 > **AUTO** — Velune creates, edits and deletes files and runs commands inside

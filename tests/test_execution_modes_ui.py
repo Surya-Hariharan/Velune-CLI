@@ -10,6 +10,7 @@ from rich.console import Console
 
 from velune.cli.execution_modes import (
     BADGES,
+    MODE_HINTS,
     cycle_execution_mode,
     initial_mode,
     parse_mode,
@@ -103,7 +104,36 @@ def test_status_bar_shows_the_execution_mode():
     state = StatusBarState(model_id="m", execution_label=BADGES[ExecutionMode.AUTO])
     text = "".join(fragment for _, fragment in render_status_bar(state))
     assert "AUTO" in text
-    assert "NORMAL" in text  # the separate fast/normal/max tier is still shown
+    assert "NORMAL" not in text  # the default speed mode is not worth a second mode word
+    state.mode_label = "GODLY"
+    assert "MAX" in "".join(fragment for _, fragment in render_status_bar(state))
+
+
+@pytest.mark.parametrize("width", [40, 60, 80])
+@pytest.mark.parametrize("mode", list(ExecutionMode))
+def test_the_mode_and_its_switch_notice_are_visible_on_narrow_windows(mode, width):
+    state = StatusBarState(
+        model_id="lfm2.5:8b", provider_id="velune-engine", execution_label=BADGES[mode]
+    )
+    text = "".join(fragment for _, fragment in render_status_bar(state, width))
+    assert text.strip().startswith(BADGES[mode]) and len(text) <= width
+
+    state.mode_notice = f"{mode.label}: {MODE_HINTS[mode]}"
+    state.mode_notice_until = float("inf")
+    text = "".join(fragment for _, fragment in render_status_bar(state, width))
+    assert len(text) <= width
+    if width >= 60:
+        assert state.mode_notice in text
+
+
+async def test_mode_command_switches_the_permission_mode_too():
+    from velune.cli.handlers.mode import cmd_mode
+
+    repl = _repl()
+    await cmd_mode(repl, "plan")
+    assert repl._execution_mode is ExecutionMode.PLAN
+    await cmd_mode(repl, "nonsense")
+    assert "manual | plan | auto" in repl.output.getvalue()
 
 
 def test_mode_commands_are_registered_in_the_execution_category():

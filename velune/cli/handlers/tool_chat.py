@@ -696,6 +696,8 @@ def session_gate(repl: VeluneREPL, ui: _ToolActivityUI, intent_confidence: float
         plans.apply_to(gate.state)
     else:
         gate.state.plans_dir = gate.boundary.workspace_root / ".velune" / "plans"
+        gate.state.plan_executing = False
+        gate.state.plan_scope = frozenset()
 
     # A low-confidence intent classification means the request may have been
     # misread: a session "always allow" grant must not skip the human check.
@@ -780,12 +782,15 @@ async def _ask_decision(
 ) -> Any:
     """Resolve a policy ASK with the user: normal preview, high-risk, or outside-workspace."""
     from velune.permissions.gate import Approval
+    from velune.permissions.policy import MANUAL_REASON
 
     if decision.outside_workspace or decision.high_risk or any(a.secret for a in decision.actions):
         return await _prompt_sensitive(repl, ui, tool_name, decision)
     arguments = ui.pending_args.get(tool_name, {})
+    if reason is None and decision.reason != MANUAL_REASON:
+        reason = decision.reason
     allowed = await _prompt_approval(
-        repl, ui, tool_name, arguments, reason=reason or decision.reason, decision=decision
+        repl, ui, tool_name, arguments, reason=reason, decision=decision
     )
     return Approval.ALLOW_ONCE if allowed else Approval.DENY
 

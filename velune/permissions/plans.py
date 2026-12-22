@@ -6,7 +6,7 @@ those files and asks before anything else (a scope change).
 
 Status line (in the plan's ``## Approval`` section)::
 
-    WAITING_FOR_USER_APPROVAL → EXECUTING → DONE
+    WAITING_FOR_USER_APPROVAL → EXECUTING → DONE        (or DISCARDED)
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ from velune.permissions.policy import ExecutionMode, PolicyState
 WAITING = "WAITING_FOR_USER_APPROVAL"
 EXECUTING = "EXECUTING"
 DONE = "DONE"
+DISCARDED = "DISCARDED"
 
 _STATUS_RE = re.compile(r"^(\s*Status:\s*)(\S+)", re.MULTILINE)
 
@@ -29,7 +30,7 @@ _STATUS_RE = re.compile(r"^(\s*Status:\s*)(\S+)", re.MULTILINE)
 # changes is treated as a revision.
 _APPROVAL_RE = re.compile(
     r"^\s*(yes[,!.]?\s+)?("
-    r"approve(d)?|i approve|approve (the |this )?plan|plan approved|"
+    r"yes|approve(d)?|i approve|approve (the |this )?plan|plan approved|"
     r"proceed|yes proceed|go ahead|go for it|execute( it| the plan| this plan)?|"
     r"implement( it| the plan| this plan)?|run (it|the plan)|do it|ship it|start( execution)?"
     r")\s*[.!]*\s*(please\s*[.!]*)?\s*$",
@@ -105,7 +106,8 @@ class PlanManager:
     active: Path | None = None
     status: str | None = None
     files: list[tuple[str, str]] = field(default_factory=list)
-    turn_started: float = 0.0
+    # Plan files and their versions when the turn began, to tell which one the turn wrote.
+    _before: dict[Path, tuple[int, int]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self.workspace = Path(self.workspace).resolve()
@@ -140,15 +142,32 @@ class PlanManager:
     # ── lifecycle ────────────────────────────────────────────────────────
 
     def begin_turn(self) -> None:
-        self.turn_started = time.time()
+        """Start a turn: nothing is executing until this turn's message approves it."""
+        self.suspend()
+        if self.active is not None and not self.active.is_file():
+            self.forget()  # the user deleted or moved the plan
+        self._before = self._versions()
+
+    def _versions(self) -> dict[Path, tuple[int, int]]:
+        if not self.plans_dir.is_dir():
+            return {}
+        stats = {p: p.stat() for p in self.plans_dir.glob("*.md")}
+        return {p: (s.st_mtime_ns, s.st_size) for p, s in stats.items()}
 
     def newest_written_this_turn(self) -> Path | None:
-        if not self.plans_dir.is_dir():
-            return None
-        fresh = [
-            p for p in self.plans_dir.glob("*.md") if p.stat().st_mtime >= self.turn_started - 1.0
-        ]
-        return max(fresh, key=lambda p: p.stat().st_mtime) if fresh else None
+        fresh = {p: v for p, v in self._versions().items() if self._before.get(p) != v}
+        return max(fresh, key=lambda p: fresh[p]) if fresh else None
+
+    def forget(self) -> None:
+        """Stop tracking the current plan. Its file is left alone."""
+        self.active, self.status, self.files = None, None, []
+
+    def discard(self) -> None:
+        """Drop the current plan; the file stays, marked DISCARDED."""
+        assert self.active is not None
+        text = self.active.read_text(encoding="utf-8")
+        self.active.write_text(set_status(text, DISCARDED), encoding="utf-8")
+        self.forget()
 
     def record(self, path: Path) -> None:
         text = path.read_text(encoding="utf-8")
@@ -168,15 +187,19 @@ class PlanManager:
     def suspend(self) -> bool:
         """Pause an executing plan: it needs a fresh approval to run again.
 
-        Called when the user leaves PLAN mode mid-execution, so a stale
-        EXECUTING status can never keep (or later regain) write access.
+        Called when the user leaves PLAN mode mid-execution and when a turn ends without
+        finishing the plan, so a stale EXECUTING status can never keep (or later regain)
+        write access.
         """
         if not self.executing:
             return False
         assert self.active is not None
-        text = self.active.read_text(encoding="utf-8")
-        self.active.write_text(set_status(text, WAITING), encoding="utf-8")
-        self.record(self.active)
+        self.status = WAITING  # first: write access ends even if the file cannot be updated
+        try:
+            text = self.active.read_text(encoding="utf-8")
+            self.active.write_text(set_status(text, WAITING), encoding="utf-8")
+        except OSError:
+            pass
         return True
 
     def state_label(self) -> str | None:

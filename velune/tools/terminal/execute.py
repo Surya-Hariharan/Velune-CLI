@@ -3,6 +3,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from velune.core.task_registry import JobRegistry
     from velune.execution.sandbox import SubprocessSandbox
 
@@ -41,12 +43,44 @@ class ExecuteCommand(BaseTool):
         return {ToolPermission.TERMINAL_EXECUTE}
 
     def get_description(self) -> str:
+        allowed = getattr(self._sandbox, "allowed_executables", None)
+        programs = f"Only these programs can run: {', '.join(sorted(allowed))}. " if allowed else ""
         return (
-            "Execute a terminal command in the workspace (no shell: pipes, &&, and shell "
-            "builtins such as mkdir/del/dir are not available). Use the filesystem tools "
+            "Execute one terminal command in the workspace (no shell: pipes, &&, and shell "
+            f"builtins such as cd/mkdir/del/dir are not available). {programs}To run it in another "
+            "folder, set `directory`. Use the filesystem tools "
             "(create_directory, delete_directory, move_path, write_file, delete_file) for "
             "file and folder operations."
         )
+
+    def _sandbox_for(self, directory: Path):
+        """The sandbox that runs a command in *directory*."""
+        from velune.execution.sandbox import SubprocessSandbox
+
+        if self._sandbox is None:
+            return SubprocessSandbox(directory)
+        rooted = getattr(self._sandbox, "for_directory", None)
+        return rooted(directory) if rooted else self._sandbox
+
+    def _cannot_run(self, command: str, directory: Path) -> str | None:
+        """Why *command* would be refused after approval, or None if it can start.
+
+        Asked before the approval prompt, so nobody approves a command that then fails.
+        """
+        from velune.core.errors.execution import SandboxError
+        from velune.execution.command_spec import CommandSpec
+
+        # Looking at a network share contacts its server, so that waits for the user's approval.
+        if not str(directory).startswith("\\\\") and not directory.is_dir():
+            return f"folder not found: {directory}"
+        check = getattr(self._sandbox_for(directory), "check", None)
+        if check is None:
+            return None
+        try:
+            check(CommandSpec.from_string(command, cwd=directory))
+        except SandboxError as e:
+            return str(e)
+        return None
 
     def describe_actions(self, args, boundary):
         from velune.permissions.actions import Action, ActionType, Risk
@@ -79,6 +113,11 @@ class ExecuteCommand(BaseTool):
             stage_dir = run_in or boundary.workspace_root
             if boundary.inside(stage_dir):
                 writes_secret = bool(command_stages_secrets(command, stage_dir))
+        refusal = None
+        if klass is not CommandClass.BLOCKED:
+            refusal = self._cannot_run(command, run_in or boundary.workspace_root)
+        if refusal:
+            return [Action(ActionType.RUN_COMMAND, command, refusal, blocked=True)]
         if klass is CommandClass.READ_ONLY:
             # read_file asks before showing a credentials file; a "read-only" command that
             # names one (cat .env) must not be a way around that.
@@ -119,7 +158,6 @@ class ExecuteCommand(BaseTool):
 
         from velune.core.errors.execution import SandboxError
         from velune.execution.command_spec import CommandSpec
-        from velune.execution.sandbox import SubprocessSandbox
 
         verdict = classify_command(command)
 
@@ -139,7 +177,7 @@ class ExecuteCommand(BaseTool):
 
         base = Path(self._workspace_path or Path.cwd())
         workspace = resolve_tool_path(directory, base, label="directory") if directory else base
-        sandbox = self._sandbox or SubprocessSandbox(workspace)
+        sandbox = self._sandbox_for(workspace)
 
         if timeout is None:
             from velune.execution.processes import BACKGROUND_TIMEOUT_S
@@ -264,7 +302,7 @@ class ExecuteCommand(BaseTool):
                 },
                 "directory": {
                     "type": "string",
-                    "description": "Working directory",
+                    "description": "Folder to run in (default: the workspace)",
                 },
                 "timeout": {
                     "type": "integer",

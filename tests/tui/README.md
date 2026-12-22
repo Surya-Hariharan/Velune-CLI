@@ -25,7 +25,7 @@ Without a PTY backend the tests skip rather than fail.
 |---|---|
 | `harness.py` | `TermSession`: spawns the CLI under ConPTY/PTY, a reader thread feeds a `pyte` emulator; `wait_for`, `type`, `key`, `resize`, `settle`, `snapshot` |
 | `_launcher.py` | Child entry point. Redirects `platformdirs` config dir and swaps the OS keyring for one persisted in the sandbox (`keyring.json`, so a relaunch can read what the last launch saved, like a real keyring) **before** importing velune, and reroutes every non-loopback `httpx` request to the fake backend. No app code is modified |
-| `fake_backend.py` | Local HTTP server: Ollama routes (incl. `HEAD /`) + OpenAI-shaped routes. `FAKE_KEY` is the only bearer it accepts; a bearer containing `OUTAGE` gets HTTP 503; replies are chosen by markers in the prompt (`LONGREPLY`, `MULTILINE`) |
+| `fake_backend.py` | Local HTTP server: Ollama routes (incl. `HEAD /`) + OpenAI-shaped routes. `FAKE_KEY` is the only bearer it accepts; a bearer containing `OUTAGE` gets HTTP 503; replies are chosen by markers in the prompt (`LONGREPLY`, `MULTILINE`, `MAKEPLAN`); `approve` is answered with a `write_file` call |
 | `flows.py` | Reusable journeys: skip onboarding, `/connect`, ask, wait for idle |
 | `frames.py` | Normalized cell-level frame capture, baselines, and row/column/attribute diffs |
 | `baselines/*.json` | Approved reference frames (the only fixtures stored in the repo) |

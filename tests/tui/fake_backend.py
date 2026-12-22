@@ -29,9 +29,36 @@ LONG_REPLY = " ".join(f"word{i}" for i in range(400))
 MULTILINE_REPLY = (
     "Here is a list:\n\n- alpha\n- beta\n- gamma\n\n```python\nvalue = 'hello'\n```\n\nDone."
 )
+#: Printed as text, the way small models do it; Velune saves it as the plan.
+PLAN_REPLY = """# Plan
+
+## Objective
+Greet the user
+
+## Files Affected
+
+| Action | File |
+|---|---|
+| Create | hello.txt |
+
+## Execution Order
+1. Create hello.txt
+"""
+#: What the model does with an approved plan: create the plan's file.
+PLAN_TOOL_CALL = {
+    "index": 0,
+    "id": "call_1",
+    "type": "function",
+    "function": {
+        "name": "write_file",
+        "arguments": json.dumps({"file_path": "hello.txt", "content": "hi"}),
+    },
+}
 
 
 def reply_for(prompt: str) -> str:
+    if "MAKEPLAN" in prompt:
+        return PLAN_REPLY
     if "LONGREPLY" in prompt:
         return LONG_REPLY
     if "MULTILINE" in prompt:
@@ -120,14 +147,18 @@ class _Handler(BaseHTTPRequestHandler):
                     {"error": {"message": "Invalid API key", "type": "invalid_request_error"}}, 401
                 )
             else:
-                self._stream(
-                    _last_user(payload.get("messages")), payload.get("stream", False), "openai"
-                )
+                messages = payload.get("messages") or [{}]
+                prompt = _last_user(messages)
+                # Approving a plan gets a tool call first, then (once it ran) an answer.
+                call = prompt == "approve" and messages[-1].get("role") != "tool"
+                self._stream(prompt, payload.get("stream", False), "openai", tool_call=call)
         else:
             self._json({}, 404)
 
-    def _stream(self, prompt: str, stream: bool, dialect: str) -> None:
+    def _stream(self, prompt: str, stream: bool, dialect: str, tool_call: bool = False) -> None:
         text = reply_for(prompt)
+        calls = {"tool_calls": [PLAN_TOOL_CALL]} if tool_call else {}
+        finish = "tool_calls" if tool_call else "stop"
         if not stream:
             if dialect == "ollama":
                 self._json(
@@ -146,8 +177,8 @@ class _Handler(BaseHTTPRequestHandler):
                         "choices": [
                             {
                                 "index": 0,
-                                "finish_reason": "stop",
-                                "message": {"role": "assistant", "content": text},
+                                "finish_reason": finish,
+                                "message": {"role": "assistant", "content": text, **calls},
                             }
                         ],
                         "usage": {"prompt_tokens": 3, "completion_tokens": 5, "total_tokens": 8},
@@ -212,7 +243,7 @@ class _Handler(BaseHTTPRequestHandler):
                 "id": "x",
                 "object": "chat.completion.chunk",
                 "model": MODEL,
-                "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                "choices": [{"index": 0, "delta": calls, "finish_reason": finish}],
                 "usage": {
                     "prompt_tokens": 3,
                     "completion_tokens": len(words),
