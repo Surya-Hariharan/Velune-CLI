@@ -85,47 +85,6 @@ async def test_velune_ask_refuses_a_workspace_outside_the_allowed_ones(tmp_path)
     assert "error" in result and council.asked == []
 
 
-async def test_json_rpc_velune_ask_reaches_the_council():
-    server = VeluneMCPServer(council=_council())
-    reply = await server.handle_json_rpc_request(
-        {"jsonrpc": "2.0", "id": 7, "method": "velune_ask", "params": {"prompt": "hello"}}
-    )
-    assert reply["id"] == 7
-    assert reply["result"]["response"] == "council says hi"
-
-
-# ── sampling ─────────────────────────────────────────────────────────────────
-
-PARAMS = {"messages": [{"content": {"text": "first"}}, {"content": {"text": "second"}}]}
-
-
-async def test_sampling_returns_the_council_answer():
-    council = _council()
-    reply = await VeluneMCPServer(council=council)._velune_sampling_create_message(PARAMS)
-    assert reply["content"]["text"] == "council says hi"
-    assert reply["stopReason"] == "endTurn"
-    assert council.asked == ["first\nsecond"]
-
-
-async def test_sampling_reports_failure_as_an_error_stop():
-    council = _council(_outcome(ok=False, error="Stopped: the time limit (120s) was reached."))
-    reply = await VeluneMCPServer(council=council)._velune_sampling_create_message(PARAMS)
-    assert reply["stopReason"] == "error"
-    assert reply["content"]["text"] == "Stopped: the time limit (120s) was reached."
-
-
-async def test_sampling_without_a_council_is_an_error_with_guidance():
-    reply = await VeluneMCPServer()._velune_sampling_create_message(PARAMS)
-    assert reply["stopReason"] == "error"
-    assert reply["content"]["text"] == COUNCIL_UNAVAILABLE
-
-
-async def test_sampling_turns_an_exception_into_an_error_stop():
-    server = VeluneMCPServer(council=_council(error=RuntimeError("boom")))
-    reply = await server._velune_sampling_create_message(PARAMS)
-    assert reply["stopReason"] == "error" and "boom" in reply["content"]["text"]
-
-
 # ── `velune mcp serve` ───────────────────────────────────────────────────────
 
 

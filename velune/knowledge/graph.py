@@ -104,8 +104,7 @@ class KnowledgeGraph:
     -----
     Typical write session::
 
-        await graph.upsert_node(node)
-        await graph.upsert_edge(edge)
+        await graph.apply_patch(nodes=[node], edges=[edge])
 
     Typical read session::
 
@@ -177,54 +176,9 @@ class KnowledgeGraph:
     # Write operations
     # ------------------------------------------------------------------
 
-    async def upsert_node(self, node: KnowledgeNode) -> None:
-        """Insert or update a node."""
-        meta = json.dumps(node.metadata)
-        async with self._write() as conn:
-            await conn.execute(
-                """
-                INSERT INTO kg_nodes (id, node_type, label, file_path, line_start, line_end,
-                                      metadata, confidence, provenance, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET
-                    node_type  = excluded.node_type,
-                    label      = excluded.label,
-                    file_path  = excluded.file_path,
-                    line_start = excluded.line_start,
-                    line_end   = excluded.line_end,
-                    metadata   = excluded.metadata,
-                    confidence = excluded.confidence,
-                    provenance = excluded.provenance,
-                    updated_at = excluded.updated_at
-                """,
-                (
-                    node.id,
-                    node.node_type.value,
-                    node.label,
-                    node.file_path,
-                    node.line_start,
-                    node.line_end,
-                    meta,
-                    node.confidence,
-                    json.dumps(node.provenance),
-                    time.time(),
-                ),
-            )
-
-    async def upsert_nodes_bulk(self, nodes: list[KnowledgeNode]) -> None:
-        """Insert or update many nodes in a single transaction."""
-        if not nodes:
-            return
-        async with self._write() as conn:
-            await self._do_upsert_nodes_bulk(conn, nodes)
-
     @staticmethod
     async def _do_upsert_nodes_bulk(conn: aiosqlite.Connection, nodes: list[KnowledgeNode]) -> None:
-        """Core of ``upsert_nodes_bulk``, operating on an already-open connection.
-
-        Extracted so ``apply_patch`` can run this in the same transaction as
-        a delete + edge-upsert instead of each opening its own.
-        """
+        """Insert or update *nodes* on an open connection (see ``apply_patch``)."""
         if not nodes:
             return
         rows = [
@@ -261,45 +215,9 @@ class KnowledgeGraph:
             rows,
         )
 
-    async def upsert_edge(self, edge: KnowledgeEdge) -> None:
-        """Insert or update a directed edge."""
-        meta = json.dumps(edge.metadata)
-        async with self._write() as conn:
-            await conn.execute(
-                """
-                INSERT INTO kg_edges (source, target, edge_type, weight, metadata, confidence, provenance)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(source, target, edge_type) DO UPDATE SET
-                    weight     = excluded.weight,
-                    metadata   = excluded.metadata,
-                    confidence = excluded.confidence,
-                    provenance = excluded.provenance
-                """,
-                (
-                    edge.source,
-                    edge.target,
-                    edge.edge_type.value,
-                    edge.weight,
-                    meta,
-                    edge.confidence,
-                    json.dumps(edge.provenance),
-                ),
-            )
-
-    async def upsert_edges_bulk(self, edges: list[KnowledgeEdge]) -> None:
-        """Insert or update many edges in a single transaction."""
-        if not edges:
-            return
-        async with self._write() as conn:
-            await self._do_upsert_edges_bulk(conn, edges)
-
     @staticmethod
     async def _do_upsert_edges_bulk(conn: aiosqlite.Connection, edges: list[KnowledgeEdge]) -> None:
-        """Core of ``upsert_edges_bulk``, operating on an already-open connection.
-
-        Extracted so ``apply_patch`` can run this in the same transaction as
-        a delete + node-upsert instead of each opening its own.
-        """
+        """Insert or update *edges* on an open connection (see ``apply_patch``)."""
         if not edges:
             return
         rows = [
@@ -326,17 +244,6 @@ class KnowledgeGraph:
             """,
             rows,
         )
-
-    async def set_meta(self, key: str, value: str) -> None:
-        """Store a metadata key-value pair (e.g. root_path, built_at)."""
-        async with self._write() as conn:
-            await conn.execute(
-                """
-                INSERT INTO kg_meta (key, value) VALUES (?, ?)
-                ON CONFLICT(key) DO UPDATE SET value = excluded.value
-                """,
-                (key, value),
-            )
 
     # ------------------------------------------------------------------
     # Read operations
@@ -384,15 +291,6 @@ class KnowledgeGraph:
             )
             rows = await cursor.fetchall()
         return {row["id"] for row in rows}
-
-    async def get_nodes_by_type(self, node_type: NodeType) -> list[KnowledgeNode]:
-        """Return all nodes of a given type."""
-        async with self._read() as conn:
-            cursor = await conn.execute(
-                "SELECT * FROM kg_nodes WHERE node_type = ?", (node_type.value,)
-            )
-            rows = await cursor.fetchall()
-        return [_row_to_node(r) for r in rows]
 
     async def neighbors(
         self,
@@ -463,46 +361,6 @@ class KnowledgeGraph:
 
         return results
 
-    async def subgraph(
-        self,
-        root_id: str,
-        depth: int = 2,
-        edge_types: list[EdgeType] | None = None,
-    ) -> tuple[list[KnowledgeNode], list[KnowledgeEdge]]:
-        """BFS outward from root_id up to depth hops, optionally filtered by edge type.
-
-        Returns the collected nodes and edges as two lists.
-        """
-        visited_nodes: dict[str, KnowledgeNode] = {}
-        visited_edges: list[KnowledgeEdge] = []
-        queue = [(root_id, 0)]
-        seen_pairs: set[tuple[str, str, str]] = set()
-
-        while queue:
-            nid, d = queue.pop(0)
-            if d >= depth:
-                continue
-
-            for node, edge in await self.neighbors(nid, direction="both"):
-                key = (edge.source, edge.target, edge.edge_type.value)
-                if key in seen_pairs:
-                    continue
-                if edge_types and edge.edge_type not in edge_types:
-                    continue
-                seen_pairs.add(key)
-                visited_edges.append(edge)
-                if node.id not in visited_nodes:
-                    visited_nodes[node.id] = node
-                    queue.append((node.id, d + 1))
-
-        # Always include the root node itself
-        if root_id not in visited_nodes:
-            root = await self.get_node(root_id)
-            if root:
-                visited_nodes[root_id] = root
-
-        return list(visited_nodes.values()), visited_edges
-
     async def stats(self) -> KnowledgeGraphStats:
         """Return summary statistics about the current graph state."""
         async with self._read() as conn:
@@ -535,37 +393,11 @@ class KnowledgeGraph:
             built_at=float(built_row["value"]) if built_row else 0.0,
         )
 
-    async def get_meta(self, key: str) -> str | None:
-        """Read a metadata value by key."""
-        async with self._read() as conn:
-            row = await (
-                await conn.execute("SELECT value FROM kg_meta WHERE key = ?", (key,))
-            ).fetchone()
-        return row["value"] if row else None
-
-    async def delete_nodes_by_file(self, file_path: str) -> int:
-        """Delete all nodes whose file_path matches exactly.
-
-        ON DELETE CASCADE removes all edges referencing those nodes automatically.
-        Returns the number of nodes deleted.
-        """
-        async with self._write() as conn:
-            cursor = await conn.execute("DELETE FROM kg_nodes WHERE file_path = ?", (file_path,))
-            return cursor.rowcount
-
-    async def delete_nodes_by_files(self, file_paths: list[str]) -> int:
-        """Bulk-delete nodes for multiple files in a single transaction."""
-        if not file_paths:
-            return 0
-        async with self._write() as conn:
-            return await self._do_delete_nodes_by_files(conn, file_paths)
-
     @staticmethod
     async def _do_delete_nodes_by_files(conn: aiosqlite.Connection, file_paths: list[str]) -> int:
-        """Core of ``delete_nodes_by_files``, operating on an already-open connection.
+        """Delete every node of *file_paths* on an open connection (see ``apply_patch``).
 
-        Extracted so ``apply_patch`` can run this in the same transaction as
-        the node/edge upserts that follow it instead of each opening its own.
+        ON DELETE CASCADE removes the edges that reference them.
         """
         if not file_paths:
             return 0
@@ -600,14 +432,8 @@ class KnowledgeGraph:
     ) -> int:
         """Delete-by-file, then upsert nodes, then upsert edges — as one transaction.
 
-        This is what ``KnowledgeGraphPatcher.patch()`` uses instead of calling
-        ``delete_nodes_by_files`` / ``upsert_nodes_bulk`` / ``upsert_edges_bulk``
-        separately: each of those opens and commits its own transaction, so a
-        crash between them previously left deleted-but-not-reinserted nodes
-        until the next successful delta (a known soft-consistency gap — see
-        the repository-intelligence baseline audit §4.3/§8). Sharing one
-        connection/transaction here means the whole patch commits together or
-        rolls back together, via the existing ``_write()`` rollback-on-exception.
+        The whole patch commits or rolls back together, so a crash part-way
+        cannot leave deleted-but-not-reinserted nodes.
 
         Returns the number of nodes removed by *remove_files*.
         """

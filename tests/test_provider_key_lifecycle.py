@@ -63,7 +63,6 @@ def test_verified_key_goes_stale_past_the_ttl():
     _backdate("openai", seconds=ks.VERIFY_TTL_SECONDS + 60)
 
     assert ks.verification_state("openai") is KeyState.STALE
-    assert ks.list_stale_providers() == ["openai"]
 
 
 def test_key_just_inside_the_ttl_is_still_verified():
@@ -117,7 +116,7 @@ def test_legacy_imported_status_is_unverified():
 # delete_provider — a deletion must actually persist, not just vanish from
 # the in-memory cache for the lifetime of one process.
 #
-# _save_disk() merges its argument onto a *fresh* read of the on-disk state
+# Saving used to merge its argument onto a *fresh* read of the on-disk state
 # (so a concurrent save for a different provider isn't clobbered by a stale
 # in-memory snapshot) via plain dict.update(). update() can only add/overwrite
 # keys — a provider merely absent from the merge argument is indistinguishable

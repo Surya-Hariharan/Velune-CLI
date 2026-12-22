@@ -93,21 +93,3 @@ class WholeFileFormat(BaseEditFormat):
         if not blocks:
             raise ParseError("No whole-file blocks found in response")
         return blocks
-
-    def format_instructions(self) -> str:
-        return """\
-### [EDIT FORMAT: WHOLE FILE]
-Output each modified or new file in full using this structure:
-
-path/to/file.py
-```python
-# complete updated file contents — never truncate
-```
-
-Rules:
-- Write the ENTIRE file, not just the changed sections.
-- Place the file path on its own line immediately before the opening fence.
-- Use the correct language identifier in the fence (python, typescript, go, etc.).
-- To delete a file, write: DELETE: path/to/file.py
-- You may output multiple files in a single response.
-"""

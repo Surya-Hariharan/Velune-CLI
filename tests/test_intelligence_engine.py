@@ -170,7 +170,7 @@ class TestEventFactories:
 
 
 # ---------------------------------------------------------------------------
-# KnowledgeGraph delete_nodes_by_file
+# KnowledgeGraph file deletion
 # ---------------------------------------------------------------------------
 
 
@@ -183,38 +183,38 @@ class TestKnowledgeGraphFileDeletion:
             ),
             KnowledgeNode(id="file:b.py", node_type=NodeType.FILE, label="b.py", file_path="b.py"),
         ]
-        _run(graph.upsert_nodes_bulk(nodes))
+        _run(graph.apply_patch(nodes=nodes))
 
-    def test_delete_nodes_by_file_removes_symbols(self, tmp_path: Path):
+    def test_deleting_a_file_removes_its_symbols(self, tmp_path: Path):
         g = _make_graph(tmp_path)
         self._seed(g)
-        _run(g.delete_nodes_by_file("a.py"))
+        _run(g.apply_patch(remove_files=["a.py"]))
         remaining = _run(g.get_nodes_by_file("a.py"))
-        # The file node itself may remain (delete_nodes_by_file targets symbols)
+        # The file node itself may remain (only its symbols must go)
         sym_remaining = [n for n in remaining if n.id == "sym:a.py:fn"]
         assert not sym_remaining
 
-    def test_delete_nodes_by_files_bulk(self, tmp_path: Path):
+    def test_deleting_a_file_keeps_the_others(self, tmp_path: Path):
         g = _make_graph(tmp_path)
         self._seed(g)
-        _run(g.delete_nodes_by_files(["a.py"]))
+        _run(g.apply_patch(remove_files=["a.py"]))
         _run(g.stats())
         # b.py's file node should remain
-        file_nodes = _run(g.get_nodes_by_type(NodeType.FILE))
+        file_nodes = _run(g.get_nodes_by_file("b.py"))
         file_paths = {n.file_path for n in file_nodes}
         assert "b.py" in file_paths
 
     def test_delete_nonexistent_file_is_noop(self, tmp_path: Path):
         g = _make_graph(tmp_path)
         self._seed(g)
-        _run(g.delete_nodes_by_file("does_not_exist.py"))
+        _run(g.apply_patch(remove_files=["does_not_exist.py"]))
         stats = _run(g.stats())
         assert stats.node_count == 3  # unchanged
 
     def test_delete_empty_list_is_noop(self, tmp_path: Path):
         g = _make_graph(tmp_path)
         self._seed(g)
-        _run(g.delete_nodes_by_files([]))
+        _run(g.apply_patch(remove_files=[]))
         stats = _run(g.stats())
         assert stats.node_count == 3
 
@@ -428,24 +428,6 @@ class TestRepositoryIntelligenceEngine:
             await engine.shutdown()  # second call is no-op
 
         _run(_test())  # must not raise
-
-    def test_current_git_state_property(self, tmp_path: Path):
-        engine, bus, _ = self._make_engine(tmp_path)
-
-        async def _test():
-            await engine.initialize()
-            state = engine.current_git_state
-            assert "branch" in state
-            assert "sha" in state
-            assert "uncommitted" in state
-            await engine.shutdown()
-
-        _run(_test())
-
-    def test_downstream_queue_size_property(self, tmp_path: Path):
-        engine, bus, _ = self._make_engine(tmp_path)
-        # Queue starts empty
-        assert engine.downstream_queue_size == 0
 
     def test_engine_does_not_crash_on_bad_bus(self, tmp_path: Path):
         """Engine must survive if bus.emit raises."""

@@ -351,14 +351,6 @@ class SessionUsageTracker:
             ).fetchone()
             return row[0] if row and row[0] else 0
 
-    def get_session_estimated_cost(self, session_id: str) -> float | None:
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT SUM(estimated_cost) FROM usage_records WHERE session_id = ?",
-                (session_id,),
-            ).fetchone()
-            return row[0] if row and row[0] else None
-
     def get_session_summary(self, session_id: str) -> UsageSummary | None:
         with self._connect() as conn:
             row = conn.execute(
@@ -487,16 +479,6 @@ class SessionUsageTracker:
             )
             for row in rows
         ]
-
-    def get_total_cost(self, days: int = 30) -> float:
-        """Return total estimated cost over *days* days."""
-        cutoff = (_utcnow_naive() - timedelta(days=days)).isoformat()
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT SUM(estimated_cost) FROM usage_records WHERE timestamp > ?",
-                (cutoff,),
-            ).fetchone()
-        return row[0] or 0.0
 
     # ------------------------------------------------------------------
     # Historical queries (kept from v1)

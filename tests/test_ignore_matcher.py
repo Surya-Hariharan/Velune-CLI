@@ -25,10 +25,9 @@ from velune.tools.filesystem.ignore import (
     _DEFAULT_PATTERNS,
     MAX_DIAGNOSTICS_SHOWN,
     VeluneIgnore,
-    default_ignore,
     ignore_warning,
     load_ignore,
-    parse_ignore_text,
+    parse_ignore_text_checked,
 )
 
 HAS_GIT = shutil.which("git") is not None
@@ -692,13 +691,6 @@ def test_a_workspace_rule_can_reinclude_a_default(tmp_path):
     assert spec.is_ignored(tmp_path / "pic.jpg")
 
 
-def test_default_ignore_reads_no_ignore_files(tmp_path):
-    build(tmp_path, {".gitignore": "*.txt\n", "a.txt": "", "b.pyc": ""})
-    spec = default_ignore(tmp_path)
-    assert not spec.is_ignored(tmp_path / "a.txt")
-    assert spec.is_ignored(tmp_path / "b.pyc")
-
-
 def test_the_scanners_built_in_patterns_match_the_shared_defaults_except_the_documented_three():
     """Indexing keeps its own list; the file tools share one. They may differ only here."""
     only_indexing_hides = set(_HARDCODED_PATTERNS) - set(_DEFAULT_PATTERNS)
@@ -967,8 +959,8 @@ def test_the_linear_star_matcher_agrees_with_a_plain_regex(seed):
             assert bool(fast.match(name)) == bool(plain.match(name)), (pattern, name)
 
 
-def test_parse_ignore_text_skips_invalid_lines_without_raising():
-    rules = parse_ignore_text("ok\n[\n!neg\n\n# c\nbad\\\n")
+def test_unusable_ignore_lines_are_skipped_without_raising():
+    rules, _ = parse_ignore_text_checked("ok\n[\n!neg\n\n# c\nbad\\\n")
     assert [(r.negate) for r in rules] == [False, True]
 
 

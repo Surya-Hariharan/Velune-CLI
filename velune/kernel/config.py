@@ -541,32 +541,6 @@ class VeluneConfig(BaseSettings):
 # ---------------------------------------------------------------------------
 
 
-def _deep_merge(base: dict, override: dict) -> dict:
-    """Recursively merge *override* into *base*, returning a new dict."""
-    result = base.copy()
-    for key, value in override.items():
-        if key in result and isinstance(result[key], dict) and isinstance(value, dict):
-            result[key] = _deep_merge(result[key], value)
-        else:
-            result[key] = value
-    return result
-
-
-def _strip_defaults(current: dict, defaults: dict) -> dict:
-    """Return only entries in *current* that differ from *defaults*."""
-    result: dict = {}
-    for key, value in current.items():
-        if key not in defaults:
-            result[key] = value
-        elif isinstance(value, dict) and isinstance(defaults[key], dict):
-            stripped = _strip_defaults(value, defaults[key])
-            if stripped:
-                result[key] = stripped
-        elif value != defaults[key]:
-            result[key] = value
-    return result
-
-
 def get_default_config() -> VeluneConfig:
     """Acquire standard default settings."""
     return VeluneConfig()

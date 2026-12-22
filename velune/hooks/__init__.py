@@ -19,7 +19,7 @@ Hook configuration lives in ``.velune/hooks.json`` (project) or
 ``~/.velune/hooks.json`` (user).
 """
 
-from velune.hooks.config import load_hooks, write_default_hooks_config
+from velune.hooks.config import load_hooks
 from velune.hooks.dispatcher import HookDispatcher
 from velune.hooks.types import (
     HookBinding,
@@ -37,5 +37,4 @@ __all__ = [
     "HookCondition",
     "HookDefinition",
     "load_hooks",
-    "write_default_hooks_config",
 ]

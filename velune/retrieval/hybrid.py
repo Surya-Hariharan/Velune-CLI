@@ -135,24 +135,6 @@ class HybridRetriever:
         logger.info("BM25 index reloaded: %d documents from %s", len(docs), path)
         return True
 
-    def add_documents(self, docs: list[Any]) -> None:
-        """Adds and indexes documents in both vector and lexical subsystems.
-
-        All documents must have a pre-computed embedding.
-        """
-        # Index in Lexical (BM25)
-        self.lexical_retriever.add_documents(docs)
-
-        # Index in Vector (Qdrant)
-        for doc in docs:
-            # Require embedding to be pre-computed (make embedding field required, not optional)
-            if not doc.embedding:
-                raise ValueError(
-                    f"Document {doc.id} must have a pre-computed embedding. "
-                    "All callers of add_documents() must pre-compute embeddings using await before calling."
-                )
-            self.vector_retriever.upsert(doc)
-
     async def retrieve(self, query: RetrievalQuery) -> RetrievalResult:
         """Performs full hybrid retrieval, merges candidate pools, and reranks.
 

@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
-
 from velune.mcp.transports.base import (
     MCPConnection,
     MCPTransportError,
@@ -50,23 +47,3 @@ def make_connection(
         f"Unsupported transport '{config.transport}' for server '{config.name}'. "
         "Supported: stdio, sse, http, ws."
     )
-
-
-@asynccontextmanager
-async def connect_transport(
-    config: ServerConfig,
-    allowed_hosts: list[str] | None = None,
-) -> AsyncIterator[MCPConnection]:
-    """Async context manager: connect and yield an MCPConnection, then disconnect.
-
-    Usage::
-
-        async with connect_transport(cfg) as conn:
-            tools = await conn.list_tools()
-    """
-    conn = make_connection(config, allowed_hosts=allowed_hosts)
-    await conn.connect()
-    try:
-        yield conn
-    finally:
-        await conn.disconnect()

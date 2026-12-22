@@ -93,20 +93,6 @@ async def _legacy_tables(conn: Any) -> set[str]:
     return {row[0] for row in await cursor.fetchall()}
 
 
-class Session(BaseModel):
-    """A REPL session record from the episodic sessions table."""
-
-    id: str
-    workspace_root: str
-    started_at: float
-    ended_at: float | None = None
-    model_used: str | None = None
-    mode: str | None = None
-    total_tokens: int = 0
-    summary: str | None = None
-    first_prompt: str | None = None  # populated via JOIN, not stored in sessions
-
-
 class Turn(BaseModel):
     """A single conversation turn within an episodic session."""
 
@@ -529,41 +515,6 @@ class EpisodicMemory:
         async with self._pool.read() as conn:
             cursor = await conn.execute("SELECT COUNT(DISTINCT session_id) FROM turns")
             return int(next(iter(await cursor.fetchall()))[0])
-
-    async def list_recent_sessions(self, workspace_root: str, limit: int = 20) -> list[Session]:
-        """Return the *limit* most recent sessions for *workspace_root*."""
-        sessions: list[Session] = []
-        try:
-            async with self._pool.read() as conn:
-                cursor = await conn.execute(
-                    "SELECT s.id, s.workspace_root, s.started_at, s.ended_at, "
-                    "s.model_used, s.mode, s.total_tokens, s.summary, "
-                    "(SELECT content FROM turns "
-                    " WHERE session_id = s.id AND role = 'user' "
-                    " ORDER BY created_at ASC LIMIT 1) AS first_prompt "
-                    "FROM sessions s "
-                    "WHERE s.workspace_root = ? "
-                    "ORDER BY s.started_at DESC LIMIT ?",
-                    (workspace_root, limit),
-                )
-                rows = await cursor.fetchall()
-            for row in rows:
-                sessions.append(
-                    Session(
-                        id=row["id"],
-                        workspace_root=row["workspace_root"],
-                        started_at=row["started_at"],
-                        ended_at=row["ended_at"],
-                        model_used=row["model_used"],
-                        mode=row["mode"],
-                        total_tokens=row["total_tokens"] or 0,
-                        summary=row["summary"],
-                        first_prompt=row["first_prompt"],
-                    )
-                )
-        except Exception as exc:
-            logger.error("Failed to list recent sessions: %s", exc)
-        return sessions
 
     async def get_session_summary(self, session_id: str) -> str | None:
         """Return the stored LLM-generated summary for *session_id*, or None."""

@@ -162,35 +162,3 @@ class ModelProber:
             self.run_instruction_probe(),
         )
         return {"coding": coding, "reasoning": reasoning, "instruction": instruction}
-
-
-class FastProbe:
-    """Single lightweight probe to validate a model is responding."""
-
-    PING_PROMPT = "Reply with exactly the word: PONG"
-    TIMEOUT = 10.0
-
-    async def ping(self, provider: Any, model_id: str) -> bool:
-        """Returns True if model responds within timeout."""
-        import asyncio
-
-        from velune.core.types.inference import InferenceRequest
-
-        try:
-            req = InferenceRequest(
-                model_id=model_id,
-                messages=[{"role": "user", "content": self.PING_PROMPT}],
-                temperature=0.0,
-                max_tokens=5,
-            )
-            await asyncio.wait_for(
-                provider.infer(req),
-                timeout=self.TIMEOUT,
-            )
-            # A completed call is a responsive model. Reasoning models (o-series,
-            # gpt-5, deepseek-r1) can spend a 5-token budget on hidden reasoning
-            # and return empty content; treating that as "not responding" marked
-            # working models offline.
-            return True
-        except Exception:
-            return False

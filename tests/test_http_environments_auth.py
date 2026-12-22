@@ -13,7 +13,6 @@ from velune.resources.http.auth import (
     CredentialError,
     TokenCache,
     apply_credential,
-    describe_credential,
     load_credential,
     oauth2_token,
     save_credential,
@@ -183,10 +182,8 @@ def test_loading_a_credential_registers_its_secrets_for_redaction():
     assert "pa55word-zzz" not in redact_secrets("failed with pa55word-zzz here")
 
 
-def test_descriptions_of_a_credential_contain_no_secret():
+def test_the_repr_of_a_credential_contains_no_secret():
     save_credential("my-api", {"type": "bearer", "origin": API, "token": "tok-visible-secret-9"})
-    shown = json.dumps(describe_credential(load_credential("my-api")))
-    assert "tok-visible-secret-9" not in shown and "my-api" in shown and API in shown
     assert "tok-visible-secret-9" not in repr(load_credential("my-api"))
 
 
@@ -276,7 +273,6 @@ def test_api_key_in_the_query_carries_a_security_warning():
     assert (
         "query string" in applied.warnings[0] and "Prefer an API-key header" in applied.warnings[0]
     )
-    assert applied.query_names == {"apikey"}
 
 
 @pytest.mark.parametrize(

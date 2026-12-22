@@ -212,12 +212,3 @@ class GroqProvider(OpenAIProvider):
         if not has_key("groq"):
             return ProviderHealth.UNAVAILABLE
         return await super().health_check()
-
-    def get_provider_info(self) -> dict:
-        return {
-            "provider_id": "groq",
-            "display_name": "Groq",
-            "is_free_tier": True,
-            "base_url": "https://api.groq.com/openai/v1",
-            "note": "Free tier — extremely fast inference via custom LPU hardware",
-        }

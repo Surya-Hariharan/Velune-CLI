@@ -113,9 +113,8 @@ async def test_the_password_never_appears_in_any_result_or_status(sql_env):
         await c.execute("diagnose", {}),
         await c.execute("query", {"sql": "SELECT 1"}),
     ]
-    text = repr([o.to_dict() for o in outputs]) + repr(c.status()) + repr(c.redacted_config())
+    text = repr([o.to_dict() for o in outputs]) + repr(c.status())
     assert SECRET_PASSWORD not in text
-    assert c.redacted_config()["password"] == "***"
 
 
 async def test_a_driver_error_that_echoes_the_password_is_scrubbed(sql_env):
@@ -345,7 +344,9 @@ def test_a_mysql_error_with_a_generic_sqlstate_is_still_classified_by_its_errno(
         sqlstate = "HY000"
 
     timeout = classify_db_error(
-        MyOperationalError(3024, "Query execution was interrupted, maximum statement execution time exceeded")
+        MyOperationalError(
+            3024, "Query execution was interrupted, maximum statement execution time exceeded"
+        )
     )
     assert timeout.code is ErrorCode.TIMEOUT and not timeout.connection_lost
     for errno, code in [

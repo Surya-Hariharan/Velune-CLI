@@ -895,12 +895,6 @@ def capture_tree(root: Path, limit: int | None = None) -> TreeSnapshot | None:
     return TreeSnapshot(entries, modes)
 
 
-def snapshot_tree(root: Path, limit: int | None = None) -> list[tuple[str, bytes | None]] | None:
-    """Every folder and file under *root*, or None if it holds links or exceeds *limit* bytes."""
-    snapshot = capture_tree(root, limit)
-    return None if snapshot is None else snapshot.entries
-
-
 def read_before_image(path: Path) -> tuple[bytes | None, bool]:
     """``(previous bytes or None if absent, whether it fits in the journal)``.
 
@@ -1272,10 +1266,6 @@ def _entry_path(entry: FileChange | DirCreated | DirDeleted | Moved) -> Path:
 _ACTIVE_JOURNAL: contextvars.ContextVar[TurnJournal | None] = contextvars.ContextVar(
     "velune_active_journal", default=None
 )
-
-
-def active_journal() -> TurnJournal | None:
-    return _ACTIVE_JOURNAL.get()
 
 
 def set_active_journal(journal: TurnJournal | None) -> contextvars.Token:

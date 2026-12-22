@@ -415,4 +415,4 @@ async def test_rewind_never_overwrites_a_file_changed_since_the_turn(tmp_path):
 async def test_no_active_journal_means_nothing_is_recorded(tmp_path):
     _, write, _ = _tools(tmp_path)
     await write.execute(file_path="x.txt", content="x")
-    assert mut.active_journal() is None
+    assert mut._ACTIVE_JOURNAL.get() is None

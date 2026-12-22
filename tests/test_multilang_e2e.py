@@ -246,7 +246,7 @@ def test_parser_extracts_symbols(lang, tmp_path):
     root = _materialize(fixture, tmp_path)
     parser = RepositorySnapshotParser()
     source = root / fixture.source_name
-    symbols, edges = parser.parse_file(source, source.read_text(encoding="utf-8"))
+    symbols, edges = parser.parse(source, source.read_text(encoding="utf-8"))
 
     names_by_kind: dict[RepositorySymbolKind, set[str]] = {}
     for sym in symbols:
@@ -348,7 +348,7 @@ async def _allow_all(name, arguments, permissions) -> bool:
 
 @pytest.mark.parametrize("lang", LANGS)
 async def test_agentic_fix_loop(lang, tmp_path):
-    from velune.execution.diff_preview import set_auto_accept
+    from velune.execution.diff_preview import configure
 
     fixture = FIXTURES[lang]
     root = _materialize(fixture, tmp_path)
@@ -360,7 +360,7 @@ async def test_agentic_fix_loop(lang, tmp_path):
     # confirm=False: the production configuration (velune/tools/subsystems.py).
     registry.register(WriteFile(workspace=root, console=console, confirm=False))
 
-    set_auto_accept(True)
+    configure(True)
     try:
         from velune.permissions import ExecutionMode, PolicyState
         from velune.permissions.boundary import Boundary
@@ -384,7 +384,7 @@ async def test_agentic_fix_loop(lang, tmp_path):
             )
         )
     finally:
-        set_auto_accept(False)
+        configure(False)
 
     assert result.stop_reason == "completed", result
     assert result.content == "Fixed the add() implementation."

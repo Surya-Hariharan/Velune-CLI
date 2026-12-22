@@ -84,9 +84,6 @@ _MODELS = [
     ),
 ]
 
-# Public alias used by tests and tooling
-GEMINI_MODELS = _MODELS
-
 
 async def fetch_live_models(api_key: str | None) -> dict[str, int | None] | None:
     """Return ``{model_id: inputTokenLimit}`` for models that support generateContent."""

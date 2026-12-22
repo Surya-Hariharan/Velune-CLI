@@ -21,7 +21,7 @@ import json
 import logging
 from typing import Any
 
-from velune.providers.keystore import delete_key, get_key, save_key
+from velune.providers.keystore import get_key, save_key
 
 logger = logging.getLogger("velune.resources.secrets")
 
@@ -89,25 +89,3 @@ def register_config_secrets(config: dict[str, Any]) -> None:
                 password = None
             if password:
                 register_secret_value(password)
-
-
-def delete_resource_secret(resource_type: str, name: str) -> None:
-    """Remove the stored config for a named connector instance."""
-    delete_key(_storage_id(resource_type, name))
-
-
-def redact_config(config: dict[str, Any]) -> dict[str, Any]:
-    """Return a copy of *config* with every secret field masked.
-
-    Use this anywhere a config is rendered to a table, a log, or an approval
-    preview so a password can never leak to a display sink.
-    """
-    from velune.core.redaction import is_sensitive_key
-
-    redacted: dict[str, Any] = {}
-    for key, value in config.items():
-        if (key.lower() in _SECRET_FIELDS or is_sensitive_key(key)) and value:
-            redacted[key] = "***"
-        else:
-            redacted[key] = value
-    return redacted

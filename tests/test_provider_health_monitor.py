@@ -75,7 +75,7 @@ def test_record_unconfigured_sets_state_without_a_live_probe(caplog):
     with caplog.at_level(logging.WARNING, logger="velune.providers.health_monitor"):
         monitor._record_unconfigured("anthropic")
 
-    manifest = monitor.get_manifest("anthropic")
+    manifest = monitor.get_all_manifests().get("anthropic")
     assert manifest is not None
     assert manifest.health == ProviderHealth.UNCONFIGURED
     assert not caplog.records, "marking a provider unconfigured must not warn"

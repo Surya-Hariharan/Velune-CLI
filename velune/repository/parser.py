@@ -224,17 +224,6 @@ class RepositorySnapshotParser:
 
         return symbols, edges
 
-    def parse_file(
-        self, file_path: Path, code: str
-    ) -> tuple[list[RepositorySymbol], list[RepositoryEdge]]:
-        """Backward-compatible alias for :meth:`parse`.
-
-        Older callers and some integration tests used ``parse_file`` before
-        ``RepositorySnapshotParser`` settled on ``parse`` as the canonical API.
-        Keep the alias additive so external integrations do not break.
-        """
-        return self.parse(file_path, code)
-
     def _detect_language(self, file_path: Path) -> RepositoryLanguage:
         """Detect language from file path extension.
 

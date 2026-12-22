@@ -57,7 +57,6 @@ class RepositoryCognitionService:
         self.tracker = GitTracker(self.root_path)
         self.analyzer = CodebaseAnalyzer(self.root_path)
         self._state_path = self.root_path / ".velune" / _STATE_FILENAME
-        self._bg_index_task: asyncio.Task | None = None
 
         # Pipeline cache: the persisted, delta-aware output of the grapher /
         # API mapper / architecture+tech detectors / git metrics (everything
@@ -92,45 +91,6 @@ class RepositoryCognitionService:
         """
         logger.debug("RepositoryCognitionService.initialize: no-op (indexing starts on demand).")
         return
-
-    async def probe_for_changes(self) -> bool:
-        """Check if the workspace has changed since the last index; re-index if so.
-
-        Returns True when an incremental re-index was triggered, False when the
-        workspace was already up to date.  Safe to call frequently — the git-SHA
-        fast path makes it cheap when nothing has changed.
-        """
-        from velune.repository.incremental_indexer import IncrementalIndexer
-        from velune.repository.scanner import unsafe_index_root_reason
-
-        if unsafe_index_root_reason(self.workspace_root):
-            return False
-
-        # An index already running is *progress*, not an obstacle. This used to
-        # cancel the in-flight task and start over — and since apply_delta only
-        # persists at the very end, and the orchestrator probes on every prompt,
-        # a repo that took longer to index than the user's typing interval would
-        # be cancelled and restarted forever, never finishing. Let it run.
-        if self._bg_index_task and not self._bg_index_task.done():
-            logger.debug("probe_for_changes: an index is already running — leaving it alone.")
-            return False
-
-        inc = IncrementalIndexer(self.workspace_root, self._state_path)
-        try:
-            delta = await inc.compute_delta()
-        except Exception as exc:
-            logger.debug("probe_for_changes: delta computation failed: %s", exc)
-            return False
-
-        if delta.is_empty:
-            return False
-
-        logger.debug(
-            "probe_for_changes: %d file(s) changed — triggering incremental re-index.",
-            delta.total,
-        )
-        self._bg_index_task = asyncio.create_task(self._background_apply(inc, delta, delta.total))
-        return True
 
     # ------------------------------------------------------------------
     # Manual cognition entry points (called by the /cognition command)
@@ -245,19 +205,7 @@ class RepositoryCognitionService:
         return await asyncio.to_thread(self.index, True)
 
     async def shutdown(self) -> None:
-        """Cancel any pending background indexing task."""
-        if self._bg_index_task and not self._bg_index_task.done():
-            self._bg_index_task.cancel()
-            try:
-                await self._bg_index_task
-            except asyncio.CancelledError:
-                # Expected — we are the one who cancelled it. Kept separate from
-                # the handler below: catching (CancelledError, Exception) as one
-                # bucket also swallowed a cancellation aimed at *shutdown itself*,
-                # which silently broke cooperative shutdown of the caller.
-                pass
-            except Exception as exc:
-                logger.debug("Background index task failed during shutdown: %s", exc)
+        """Nothing to stop: indexing runs only while a caller waits for it."""
 
     # ------------------------------------------------------------------
     # Primary indexing API
@@ -297,8 +245,7 @@ class RepositoryCognitionService:
         from velune.repository.llm_gate import cold_start_scope
 
         with cold_start_scope():
-            # Refuse to walk an unbounded tree. probe_for_changes() and the CLI
-            # handler both check this, but index() is reachable directly (the
+            # Refuse to walk an unbounded tree. The CLI handler checks this too, but index() is reachable directly (the
             # orchestrator and the MCP server call it), and in $HOME or C:\ that
             # means recursively hashing the entire drive.
             reason = self.unsafe_reason()
@@ -1060,65 +1007,3 @@ class RepositoryCognitionService:
                 state.save(self._state_path)
         except Exception as exc:
             logger.debug("Could not persist IndexState: %s", exc)
-
-    async def _background_apply(
-        self,
-        inc: IncrementalIndexer,
-        delta: IndexDelta,
-        n: int,
-    ) -> None:
-        """Apply a delta in the background. Reports through logs and the job registry.
-
-        This used to build its own ``Console(stderr=True)`` and drive a
-        ``transient=True`` Rich progress bar on it. That console bypassed the
-        REPL's ``_ConsoleSink`` — whose entire job is to strip non-SGR CSI
-        sequences — and ``transient`` means Rich emits cursor-up and erase-line
-        escapes directly into the terminal. Fired from ``auto_detect_on_entry``
-        on the default REPL-entry path, it wrote those escapes straight over the
-        fullscreen prompt_toolkit UI.
-
-        A background task the user never asked for has no business drawing on the
-        screen. Progress is available via ``/index status`` and ``/dashboard``,
-        which read the job registry.
-        """
-        try:
-            await inc.apply_delta(delta)
-            logger.info("Background incremental index complete: %d file(s) processed.", n)
-            await self._refresh_derived_stores()
-
-            # Write a minimal retrieval index so BM25 is non-empty even on cold start.
-            # The full symbol-enriched index is written when index() runs synchronously;
-            # this lightweight version ensures file-path + language tokens are available
-            # immediately after the background pass finishes.
-            retrieval_path = self.root_path / ".velune" / "retrieval_index.json"
-            if not retrieval_path.exists():
-                try:
-                    from velune.repository.index_state import IndexState
-
-                    saved_state = IndexState.load(self._state_path)
-                    if saved_state and saved_state.file_index:
-                        docs = []
-                        for rel_path, entry in saved_state.file_index.items():
-                            filename = rel_path.rsplit("/", 1)[-1]
-                            docs.append(
-                                {
-                                    "id": rel_path,
-                                    "content": f"{filename} {entry.language} {rel_path}",
-                                    "metadata": {
-                                        "path": rel_path,
-                                        "language": entry.language,
-                                        "symbols": [],
-                                        "size_bytes": entry.size,
-                                    },
-                                }
-                            )
-                        retrieval_path.parent.mkdir(parents=True, exist_ok=True)
-                        with open(retrieval_path, "w", encoding="utf-8") as fh:
-                            json.dump(docs, fh)
-                        logger.info("Cold-start retrieval index written: %d documents", len(docs))
-                except Exception as exc:
-                    logger.debug("Could not write cold-start retrieval index: %s", exc)
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            logger.warning("Background incremental indexing failed: %s", exc)

@@ -214,6 +214,5 @@ class RetryingProvider(ModelProvider):
         await self._inner.shutdown()
 
     def __getattr__(self, name: str):
-        # Fallback for adapter-specific extras (e.g. GroqProvider.get_provider_info)
-        # that aren't part of the core ModelProvider protocol.
+        # Fallback for adapter-specific extras that aren't part of the core ModelProvider protocol.
         return getattr(self._inner, name)

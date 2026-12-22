@@ -154,13 +154,6 @@ class LocalModelRecord:
         record.provider_id = canonical_provider_id(record.provider_id)
         return record
 
-    def next_action(self) -> str:
-        try:
-            kind = FailureKind(self.last_error_kind or FailureKind.UNKNOWN)
-        except ValueError:
-            kind = FailureKind.UNKNOWN
-        return NEXT_ACTIONS[kind]
-
 
 class LocalModelRegistry:
     """Load/save local-model registrations (``~/.velune/local_models.json``)."""

@@ -91,7 +91,7 @@ async def test_tool_loop_runner_records_cache_stats_from_response_metadata():
 
     await runner.run(_request())
 
-    metrics = runner._cache_manager.get_metrics()
+    metrics = runner._cache_manager._metrics
     assert metrics.cache_read_tokens == 123
 
 

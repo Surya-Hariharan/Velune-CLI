@@ -6,7 +6,7 @@ env var, validator registration, registry factory, discoverer gating, and the
 adapter's static model list. Also pins down the NVIDIA NIM regression where
 the discoverer's ``provider_id`` ("nvidia_nim") never matched the id a key is
 actually stored/validated under ("nvidia"), which meant ``_should_run()``
-always found no key and ``scan_provider("nvidia")`` never matched it —
+always found no key and ``scan_provider_detailed("nvidia")`` never matched it —
 silently making cloud NIM discovery dead code.
 """
 
@@ -106,10 +106,10 @@ async def test_meta_discovery_returns_models_with_key(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_scan_provider_meta_matches_by_catalog_id(monkeypatch):
-    """scan_provider(id) must match the same id `provider add` stores keys under."""
+    """scan_provider_detailed(id) must match the same id `provider add` stores keys under."""
     monkeypatch.setenv("LLAMA_API_KEY", "test-key")
     scanner = ModelDiscoveryScanner()
-    models = await scanner.scan_provider("meta")
+    models = (await scanner.scan_provider_detailed("meta")).models
     assert len(models) >= 1
 
 
@@ -120,7 +120,7 @@ async def test_scan_provider_meta_matches_by_catalog_id(monkeypatch):
 
 def test_nvidia_nim_discoverer_id_matches_keystore_id():
     """Regression: this used to be "nvidia_nim", an id nothing ever saves a
-    key under, so has_key()/scan_provider("nvidia") could never find it."""
+    key under, so has_key()/scan_provider_detailed("nvidia") could never find it."""
     from velune.providers.discovery.nvidia_nim import NVIDIANIMDiscovery
 
     assert NVIDIANIMDiscovery().provider_id == "nvidia"

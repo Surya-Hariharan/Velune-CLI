@@ -44,7 +44,3 @@ class BaseEditFormat(ABC):
     @abstractmethod
     def parse(self, response: str, workspace_path: Path | None = None) -> list[EditBlock]:
         """Extract EditBlocks from a raw LLM response string."""
-
-    @abstractmethod
-    def format_instructions(self) -> str:
-        """Return the system-prompt fragment that tells the LLM which format to use."""

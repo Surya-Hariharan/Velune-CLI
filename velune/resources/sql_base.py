@@ -54,7 +54,6 @@ from velune.resources.connections import (
     _coerce_settings,
     _workspace_trusted,
 )
-from velune.resources.secrets import redact_config
 from velune.resources.sql_parse import (
     Category,
     Dialect,
@@ -1957,11 +1956,6 @@ class SQLConnector(NamedConnections, ResourceConnector):
                 "referenced_by": incoming,
             },
         )
-
-    def redacted_config(self) -> dict[str, Any] | None:
-        """The default connection's stored config with secrets masked — safe to display."""
-        config = self._resolve_config()
-        return redact_config(config) if config else None
 
 
 # ── helpers ──────────────────────────────────────────────────────────────────

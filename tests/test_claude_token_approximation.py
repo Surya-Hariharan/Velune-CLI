@@ -56,13 +56,3 @@ def test_claude_count_never_below_one_for_nonempty_text():
 
 def test_claude_empty_string_is_zero():
     assert TokenCounter.count("", CLAUDE_MODEL) == 0
-
-
-def test_claude_count_messages_applies_margin_to_content_not_overhead():
-    """count_messages' per-message structure overhead (~4 tokens/message)
-    is a fixed accounting convention, not tokenizer output — the margin
-    must apply only to the tiktoken-derived content portion."""
-    messages = [{"role": "user", "content": "hello world, this is a test"}]
-    total = TokenCounter.count_messages(messages, CLAUDE_MODEL)
-    content_only = TokenCounter.count(messages[0]["content"], CLAUDE_MODEL)
-    assert total == content_only + 4  # 1 message * 4 tokens overhead

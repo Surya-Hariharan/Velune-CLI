@@ -116,22 +116,3 @@ class UDiffFormat(BaseEditFormat):
         if not blocks:
             raise ParseError("No unified-diff blocks found in response")
         return blocks
-
-    def format_instructions(self) -> str:
-        return """\
-### [EDIT FORMAT: UNIFIED DIFF]
-Output changes as standard unified diffs:
-
---- a/path/to/file.py
-+++ b/path/to/file.py
-@@ -10,5 +10,6 @@
- context line
--removed line
-+added line
- context line
-
-Rules:
-- Include 3 lines of context around each changed section.
-- Use /dev/null as the source for new files, target for deletions.
-- One --- / +++ header pair per file.
-"""

@@ -14,7 +14,7 @@ from velune.core.types.model import CapabilityLevel
 from velune.providers.adapters import _live_catalog
 from velune.providers.adapters._live_catalog import reconcile
 from velune.providers.adapters.anthropic import ANTHROPIC_MODELS, discover_anthropic_models
-from velune.providers.adapters.google import GEMINI_MODELS, discover_gemini_models
+from velune.providers.adapters.google import _MODELS, discover_gemini_models
 from velune.providers.adapters.openai import (
     OPENAI_MODELS,
     fetch_live_models,
@@ -159,8 +159,8 @@ async def test_gemini_keeps_generate_content_chat_models_only(serve):
 
 async def test_gemini_falls_back_to_curated_offline(serve):
     serve["status"] = 503
-    assert ids(await discover_gemini_models("g-key")) == ids(GEMINI_MODELS)
-    assert not any("1.5" in mid for mid in ids(GEMINI_MODELS))
+    assert ids(await discover_gemini_models("g-key")) == ids(_MODELS)
+    assert not any("1.5" in mid for mid in ids(_MODELS))
 
 
 def test_reconcile_returns_curated_when_live_has_nothing_usable():

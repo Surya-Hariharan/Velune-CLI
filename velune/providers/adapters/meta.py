@@ -96,12 +96,3 @@ class MetaProvider(OpenAIProvider):
         if not has_key("meta"):
             return ProviderHealth.UNAVAILABLE
         return await super().health_check()
-
-    def get_provider_info(self) -> dict:
-        return {
-            "provider_id": "meta",
-            "display_name": "Meta",
-            "is_free_tier": True,
-            "base_url": "https://api.llama.com/compat/v1",
-            "note": "Meta's official first-party Llama API",
-        }

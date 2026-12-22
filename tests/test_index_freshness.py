@@ -64,17 +64,6 @@ def _assert_fresh(service: RepositoryCognitionService, repo: Path) -> None:
     assert "gamma_new" in by_id["alpha.py"]
 
 
-async def test_background_apply_refreshes_snapshot_and_retrieval_index(repo):
-    service = RepositoryCognitionService(repo)
-    service.index(force=True)
-    _edit(repo)
-
-    assert await service.probe_for_changes()
-    await service._bg_index_task
-
-    _assert_fresh(service, repo)
-
-
 async def test_run_incremental_refreshes_snapshot_and_retrieval_index(repo):
     service = RepositoryCognitionService(repo)
     service.index(force=True)
@@ -157,8 +146,7 @@ async def test_an_empty_repository_gains_its_first_file(tmp_path):
     assert _corpus_ids(root) == []
 
     (root / "first.py").write_text("def first():\n    return 1\n", encoding="utf-8")
-    assert await service.probe_for_changes()
-    await service._bg_index_task
+    await service.run_incremental()
 
     assert [f.path for f in service.get_snapshot().files] == ["first.py"]
     assert _corpus_ids(root) == ["first.py"]
@@ -170,8 +158,7 @@ async def test_the_last_file_being_deleted_empties_both_stores(repo):
     (repo / "alpha.py").unlink()
     (repo / "beta.py").unlink()
 
-    assert await service.probe_for_changes()
-    await service._bg_index_task
+    await service.run_incremental()
 
     assert service.get_snapshot().files == []
     assert _corpus_ids(repo) == []

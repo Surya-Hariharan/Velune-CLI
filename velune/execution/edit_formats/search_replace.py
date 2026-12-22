@@ -169,23 +169,3 @@ class SearchReplaceFormat(BaseEditFormat):
                 f"(even with fuzzy matching at threshold {FUZZY_THRESHOLD})"
             )
         return result
-
-    def format_instructions(self) -> str:
-        return """\
-### [EDIT FORMAT: SEARCH/REPLACE]
-Output every code change as one or more SEARCH/REPLACE blocks. Use this exact structure:
-
-path/to/file.py
-<<<<<<< SEARCH
-exact lines from the current file that will be replaced
-=======
-replacement lines (empty to delete the block)
->>>>>>> REPLACE
-
-Rules:
-- The SEARCH block MUST exactly match the current file content (whitespace included).
-- Output multiple blocks to change multiple locations in the same file.
-- For a NEW file: leave the SEARCH block empty (write nothing between the markers and =======).
-- Always write the file path on the line immediately before <<<<<<< SEARCH.
-- Never wrap blocks in additional markdown fences.
-"""

@@ -90,9 +90,6 @@ class OwnershipLedger:
             entry = self._entries.get(ref.key())
         return entry.ownership if entry is not None else Ownership.UNKNOWN
 
-    def is_owned(self, ref: ResourceRef) -> bool:
-        return self.ownership(ref) is Ownership.OWNED
-
     def owned(self, integration: str | None = None, kind: str | None = None) -> list[ResourceRef]:
         with self._lock:
             entries = list(self._entries.values())

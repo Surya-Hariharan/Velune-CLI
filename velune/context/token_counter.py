@@ -88,28 +88,6 @@ class TokenCounter:
         return TokenCounter._count_heuristic(text)
 
     @staticmethod
-    def count_messages(messages: list[dict[str, str]], model: ModelDescriptor) -> int:
-        """Count tokens in a list of messages.
-
-        Args:
-            messages: List of message dicts with 'role' and 'content' keys
-            model: ModelDescriptor for encoding selection
-
-        Returns:
-            Total token count including overhead for message structure
-        """
-        if not messages:
-            return 0
-
-        # Message structure overhead: ~4 tokens per message for role markers
-        structure_overhead = len(messages) * 4
-
-        # Count tokens in all message content
-        content_tokens = sum(TokenCounter.count(msg.get("content", ""), model) for msg in messages)
-
-        return structure_overhead + content_tokens
-
-    @staticmethod
     def _count_openai_family(text: str, model_id: str) -> int:
         """Count tokens using tiktoken for OpenAI-family models.
 

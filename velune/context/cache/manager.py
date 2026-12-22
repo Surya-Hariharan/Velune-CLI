@@ -129,12 +129,6 @@ class ContextCacheManager:
                 call_metrics.estimated_cost_savings_usd,
             )
 
-    def get_metrics(self) -> CacheMetrics:
-        """Return a snapshot copy of accumulated metrics."""
-        from dataclasses import replace
-
-        return replace(self._metrics)
-
     def reset(self) -> None:
         """Reset metrics and fingerprint state (e.g., on workspace/branch change)."""
         self._state.invalidate("manager.reset()")

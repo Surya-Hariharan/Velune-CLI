@@ -27,7 +27,7 @@ from velune.resources.manager import (
     approve_read_only,
     build_default_manager,
 )
-from velune.resources.sql_safety import classify_sql, is_read_only
+from velune.resources.sql_safety import classify_sql
 
 # ── Fakes ────────────────────────────────────────────────────────────────────
 
@@ -122,9 +122,9 @@ def test_classify_sql_multistatement_escalates():
 
 
 def test_classify_sql_comment_stripping():
-    assert is_read_only("/* comment */ SELECT 1")
-    assert is_read_only("SELECT 1 -- DROP TABLE t")  # DROP is in a line comment
-    assert not is_read_only("-- just a comment")  # comment-only → not read-only
+    assert classify_sql("/* comment */ SELECT 1").read_only
+    assert classify_sql("SELECT 1 -- DROP TABLE t").read_only  # DROP is in a line comment
+    assert not classify_sql("-- just a comment").read_only  # comment-only → not read-only
 
 
 def test_classify_sql_unknown_escalates():
@@ -140,13 +140,11 @@ def fake_keystore(monkeypatch):
     store: dict[str, str] = {}
     monkeypatch.setattr("velune.resources.secrets.save_key", lambda k, v: store.__setitem__(k, v))
     monkeypatch.setattr("velune.resources.secrets.get_key", lambda k: store.get(k))
-    monkeypatch.setattr("velune.resources.secrets.delete_key", lambda k: store.pop(k, None))
     return store
 
 
 def test_secret_roundtrip(fake_keystore):
     from velune.resources.secrets import (
-        delete_resource_secret,
         load_resource_secret,
         save_resource_secret,
     )
@@ -156,17 +154,6 @@ def test_secret_roundtrip(fake_keystore):
     # Stored under a namespaced id; the raw value is serialized, not plaintext dict.
     assert any(k.startswith("resource:postgres:") for k in fake_keystore)
     assert load_resource_secret("postgres", "default") == cfg
-    delete_resource_secret("postgres", "default")
-    assert load_resource_secret("postgres", "default") is None
-
-
-def test_redact_config():
-    from velune.resources.secrets import redact_config
-
-    red = redact_config({"host": "localhost", "password": "abc", "service_role_key": "xyz"})
-    assert red["host"] == "localhost"
-    assert red["password"] == "***"
-    assert red["service_role_key"] == "***"
 
 
 # ── Discovery ────────────────────────────────────────────────────────────────
@@ -560,11 +547,11 @@ async def test_manager_all_status_and_sessions():
     m.register("fake", FakeConnector)
     statuses = m.all_status()
     assert [s.resource_id for s in statuses] == ["fake"]
-    assert m.active_sessions() == []
+    assert m.get("fake").status().state is not ResourceState.CONNECTED
     await m.connect("fake")
-    assert m.active_sessions() == ["fake"]
+    assert m.get("fake").status().state is ResourceState.CONNECTED
     await m.disconnect_all()
-    assert m.active_sessions() == []
+    assert m.get("fake").status().state is not ResourceState.CONNECTED
 
 
 def test_manager_capabilities_and_status_unknown():
@@ -687,7 +674,7 @@ async def test_sql_query_requires_sql(monkeypatch):
     assert not (await c.execute("explain", {})).ok
 
 
-def test_sql_detail_and_redacted_config(monkeypatch):
+def test_sql_detail():
     from velune.resources.postgres.connector import PostgresConnector
 
     c = PostgresConnector(
@@ -695,8 +682,6 @@ def test_sql_detail_and_redacted_config(monkeypatch):
     )
     c._info = {"host": "localhost", "port": 5432, "database": "app"}
     assert "localhost:5432/app" in c._detail()
-    red = c.redacted_config()
-    assert red["password"] == "***"
 
 
 async def test_sql_disconnect_closes(monkeypatch):

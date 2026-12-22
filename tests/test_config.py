@@ -1,8 +1,6 @@
 from velune.kernel.config import (
     ConfigLoader,
     VeluneConfig,
-    _deep_merge,
-    _strip_defaults,
     get_default_config,
 )
 
@@ -102,20 +100,6 @@ def test_validate_workspace_root_invalid(tmp_path):
     # Filter for workspace.root error
     ws_errors = [e for e in errors if e.field == "workspace.root"]
     assert len(ws_errors) == 1
-
-
-def test_deep_merge():
-    base = {"a": 1, "b": {"c": 2}}
-    override = {"b": {"d": 3}, "e": 4}
-    merged = _deep_merge(base, override)
-    assert merged == {"a": 1, "b": {"c": 2, "d": 3}, "e": 4}
-
-
-def test_strip_defaults():
-    defaults = {"a": 1, "b": {"c": 2, "d": 3}}
-    current = {"a": 1, "b": {"c": 2, "d": 4}, "e": 5}
-    stripped = _strip_defaults(current, defaults)
-    assert stripped == {"b": {"d": 4}, "e": 5}
 
 
 async def test_startup_logs_config_problems_but_keeps_going(caplog):

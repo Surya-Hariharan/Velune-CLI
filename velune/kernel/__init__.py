@@ -1,6 +1,6 @@
 """Cognitive Kernel (the OS layer for Velune)."""
 
-from velune.events import CognitiveBus, Event, EventBus, EventHandler, Subscription
+from velune.events import CognitiveBus, Event, EventHandler, Subscription
 from velune.kernel.config import (
     ConfigLoader,
     ConfigService,
@@ -16,17 +16,15 @@ from velune.kernel.config import (
 )
 from velune.kernel.lifecycle import LifecycleCoordinator, Subsystem
 from velune.kernel.registry import ServiceContainer, get_container, inject
-from velune.kernel.schemas import ComponentStatus, HealthReport
+from velune.kernel.schemas import ComponentStatus
 
 __all__ = [
     # Schemas
     "ComponentStatus",
     "Event",
-    "HealthReport",
     # Bus
     "CognitiveBus",
     "Subscription",
-    "EventBus",
     "EventHandler",
     # Registry
     "ServiceContainer",

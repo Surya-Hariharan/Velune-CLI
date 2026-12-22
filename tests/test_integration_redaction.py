@@ -121,7 +121,9 @@ def test_loading_resource_secrets_registers_them(monkeypatch):
 def test_explicit_connector_config_is_registered():
     from velune.resources.postgres.connector import PostgresConnector
 
-    PostgresConnector(config={"host": "localhost", "password": "explicit-pass-9"})._resolve_config()
+    connector = PostgresConnector(config={"host": "localhost", "password": "explicit-pass-9"})
+    profile, _ = connector._profile_for(None)
+    assert profile is not None
     assert "explicit-pass-9" not in redact_secrets("explicit-pass-9")
 
 

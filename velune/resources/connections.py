@@ -226,15 +226,6 @@ class NamedConnections:
             return None, ResourceResult.failure(reason, code=ErrorCode.UNAVAILABLE)
         return profile, None
 
-    def _resolve_config(self) -> dict[str, Any] | None:
-        """The default connection's driver config (secrets registered for redaction)."""
-        names = self.connection_names()
-        default = self._default_name(names)
-        if default is None:
-            return None
-        profile, _ = self._build_profile(default)
-        return profile.config if profile else None
-
 
 def _coerce_settings(settings: Any) -> Any:
     from velune.kernel.config import DatabaseConfig

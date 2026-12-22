@@ -52,7 +52,3 @@ def classify_sql(sql: str, dialect: Dialect = Dialect.GENERIC) -> SQLVerdict:
     other than reads all resolve to at least WRITE.
     """
     return verdict_for(analyze_sql(sql, dialect))
-
-
-def is_read_only(sql: str, dialect: Dialect = Dialect.GENERIC) -> bool:
-    return classify_sql(sql, dialect).read_only

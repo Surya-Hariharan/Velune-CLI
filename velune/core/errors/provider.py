@@ -7,12 +7,6 @@ class ProviderError(Exception):
     pass
 
 
-class ProviderNotFoundError(ProviderError):
-    """Raised when a provider is not found."""
-
-    pass
-
-
 class ProviderConnectionError(ProviderError):
     """Raised when connection to provider fails."""
 

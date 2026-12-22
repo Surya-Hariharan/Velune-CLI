@@ -6,16 +6,13 @@ import asyncio
 import fnmatch
 import logging
 import uuid
-from collections import deque
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from typing import Any, cast
 
 from pydantic import BaseModel, ConfigDict, Field
 
 logger = logging.getLogger("velune.events")
-
-_HISTORY_MAXLEN = 1000
 
 
 class Event(BaseModel):
@@ -48,24 +45,13 @@ class Subscription:
 
 
 class CognitiveBus:
-    """Async event bus supporting wildcard routing, replay, and correlation waiting."""
+    """Async event bus with wildcard subscriptions."""
 
     def __init__(self) -> None:
         self._subscribers: dict[str, set[EventHandler]] = {}
-        self._history: deque[Event] = deque(maxlen=_HISTORY_MAXLEN)
 
     async def emit(self, event: Event) -> None:
-        """Publish an event: record it in history and run every matching handler."""
-        if len(self._history) >= _HISTORY_MAXLEN:
-            oldest = self._history[0]
-            logger.debug(
-                "Event history at capacity (%d); dropping oldest: %s [%s]",
-                _HISTORY_MAXLEN,
-                oldest.event_type,
-                oldest.event_id,
-            )
-        self._history.append(event)
-
+        """Publish an event: run every matching handler."""
         await self._dispatch_immediate(event)
 
     async def subscribe(self, event_type: str, handler: EventHandler) -> Subscription:
@@ -83,15 +69,6 @@ class CognitiveBus:
             if not self._subscribers[event_type]:
                 del self._subscribers[event_type]
             logger.debug("Unsubscribed from pattern '%s'", event_type)
-
-    async def replay(self, from_timestamp: datetime) -> AsyncIterator[Event]:
-        """Asynchronously stream events in history since from_timestamp."""
-        target_timestamp = from_timestamp.timestamp()
-        filtered_events = [evt for evt in self._history if evt.timestamp >= target_timestamp]
-
-        sorted_events = sorted(filtered_events, key=lambda x: x.timestamp)
-        for event in sorted_events:
-            yield event
 
     async def _dispatch_immediate(self, event: Event) -> None:
         """Match event type and invoke all registered subscriber handlers."""
@@ -126,10 +103,3 @@ class CognitiveBus:
             if fnmatch.fnmatchcase(event_type, pattern):
                 matched.extend(handlers)
         return matched
-
-
-# Maintain legacy class name alias as fallback compatibility
-class EventBus(CognitiveBus):
-    """Fallback alias for compatibility with existing modules."""
-
-    pass

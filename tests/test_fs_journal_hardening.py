@@ -723,7 +723,6 @@ def test_the_snapshot_records_each_files_mode_on_posix(tmp_path, monkeypatch):
     assert snap.entries == [("sub", None), ("a.txt", b"a"), ("sub/b.txt", b"b")]
     assert set(snap.modes) == {"a.txt", "sub/b.txt"}
     assert all(0 <= m <= 0o777 for m in snap.modes.values())
-    assert mut.snapshot_tree(tmp_path / "d") == snap.entries  # the old function is unchanged
 
 
 def test_no_modes_are_recorded_where_permission_bits_do_not_apply(tmp_path, monkeypatch):

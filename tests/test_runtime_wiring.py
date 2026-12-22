@@ -405,25 +405,15 @@ async def test_wiring_does_not_turn_on_model_probes(runtime_a, tmp_path, monkeyp
     """Each probe is a real completion request. Wiring the council must not enable them.
 
     A fake cloud provider is registered in the runtime and a cloud model is handed
-    to the registry's probe step; if the registry could now resolve providers
-    (e.g. because the runtime had been published as the process-wide container) it
-    would ping the model.
+    to the registry's probe step, which may only read cached scores.
     """
     from tests.swarm_fakes import ScriptedProvider
     from tests.swarm_fakes import descriptor as make_model
-    from velune.models.probes import FastProbe
 
-    pings: list[str] = []
-
-    async def ping(self, provider, model_id):  # pragma: no cover - must not run
-        pings.append(model_id)
-        return True
-
-    monkeypatch.setattr(FastProbe, "ping", ping)
     monkeypatch.chdir(tmp_path)  # the probe cache path is cwd-relative
     fake = ScriptedProvider([])
     fake.provider_id = "fakecloud"
     runtime_a.container.get("runtime.provider_registry").register("fakecloud", fake)
     model = make_model("cloud-model", "fakecloud", is_local=False)
     await runtime_a.container.get("runtime.model_registry")._probe([model])
-    assert pings == []
+    assert fake.requests == []

@@ -241,24 +241,3 @@ def _load_toml_hooks(toml_path: Path) -> list[HookBinding]:
             bindings.append(HookBinding(event=event, hooks=definitions))
 
     return bindings
-
-
-def write_default_hooks_config(workspace: Path) -> Path:
-    """Write a starter hooks.json to the workspace if none exists."""
-    target = Path(workspace) / ".velune" / "hooks.json"
-    if target.exists():
-        return target
-
-    target.parent.mkdir(parents=True, exist_ok=True)
-    starter = {
-        "hooks": {
-            "SessionStart": [],
-            "PreToolUse": [],
-            "PostToolUse": [],
-            "UserPromptSubmit": [],
-            "Stop": [],
-            "MessageDisplay": [],
-        }
-    }
-    target.write_text(json.dumps(starter, indent=2), encoding="utf-8")
-    return target

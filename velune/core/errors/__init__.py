@@ -14,16 +14,8 @@ from velune.core.errors.catalog import (
 )
 from velune.core.errors.execution import (
     ExecutionError,
-    RollbackError,
     SandboxError,
-    SnapshotError,
     ValidationError,
-)
-from velune.core.errors.memory import (
-    VeluneMemoryError,
-)
-from velune.core.errors.orchestration import (
-    OrchestrationError,
 )
 from velune.core.errors.provider import (
     InferenceError,
@@ -31,7 +23,6 @@ from velune.core.errors.provider import (
     ProviderAuthenticationError,
     ProviderConnectionError,
     ProviderError,
-    ProviderNotFoundError,
     ProviderPermissionError,
     StreamInterruptedError,
 )
@@ -46,21 +37,14 @@ __all__ = [
     "PathTraversalVeluneError",
     # Internal provider errors
     "ProviderError",
-    "ProviderNotFoundError",
     "ProviderConnectionError",
     "ProviderAuthenticationError",
     "ProviderPermissionError",
     "ModelNotFoundError",
     "InferenceError",
     "StreamInterruptedError",
-    # Internal orchestration errors
-    "OrchestrationError",
-    # Internal memory errors
-    "VeluneMemoryError",
     # Internal execution errors
     "ExecutionError",
     "SandboxError",
-    "SnapshotError",
-    "RollbackError",
     "ValidationError",
 ]

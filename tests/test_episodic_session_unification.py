@@ -38,8 +38,9 @@ async def test_start_session_uses_the_given_id_verbatim(tmp_path):
         )
         assert returned == "a1b2c3d4"
 
-        sessions = await episodic.list_recent_sessions(str(tmp_path))
-        assert [s.id for s in sessions] == ["a1b2c3d4"]
+        async with pool.read() as conn:
+            cursor = await conn.execute("SELECT id FROM sessions")
+            assert [row["id"] for row in await cursor.fetchall()] == ["a1b2c3d4"]
     finally:
         await pool.shutdown()
 

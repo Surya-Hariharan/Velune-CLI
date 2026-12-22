@@ -84,7 +84,7 @@ regardless of this flag; they're read-only by construction.
 `velune_search_memory` leaves out turns recorded with a local model, because the client may send
 what it receives to a cloud model.
 
-`velune_ask` (and `sampling/createMessage`) runs a council (`velune/swarm/`) in Plan mode
+`velune_ask` runs a council (`velune/swarm/`) in Plan mode
 through the server's own runtime, so the server has to be started with `velune mcp serve`.
 A run is limited to 120 seconds and returns `response`, `degraded`, `notes`,
 `files_changed`, `diagram`, `run_id` and `model`, or an `error` if it timed out or every

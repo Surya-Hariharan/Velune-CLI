@@ -460,18 +460,6 @@ class CredentialManager:
         self._cache_stamp = self._stamp()
         self.load_error = None
 
-    def _save_disk(
-        self, providers: dict[str, dict[str, Any]], *, removed: set[str] | None = None
-    ) -> None:
-        """Merge *providers* onto the on-disk state and drop *removed* (compat helper)."""
-
-        def _apply(state: dict[str, dict[str, Any]]) -> None:
-            state.update(providers)
-            for provider_id in removed or ():
-                state.pop(provider_id, None)
-
-        self._transact(_apply)
-
     def _attempt_backup_restore(self) -> bool:
         """Copy a *readable* backup over the primary, keeping the primary aside.
 
@@ -791,13 +779,6 @@ def verification_state(provider_id: str) -> KeyState:
         return KeyState.MISSING
     record = _manager.get_provider(provider_id) or {}
     return _stored_state(record)
-
-
-def list_stale_providers() -> list[str]:
-    """Provider IDs whose stored key is due a background re-check."""
-    return [
-        pid for pid in _manager.get_all_providers() if verification_state(pid) is KeyState.STALE
-    ]
 
 
 def list_invalid_providers() -> list[str]:

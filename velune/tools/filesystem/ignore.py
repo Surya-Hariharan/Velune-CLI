@@ -575,11 +575,6 @@ def parse_ignore_text_checked(text: str) -> tuple[list[_Rule], list[_Problem]]:
     return rules, problems
 
 
-def parse_ignore_text(text: str) -> list[_Rule]:
-    """Rules for the lines of an ignore file; unusable lines are skipped, never fatal."""
-    return parse_ignore_text_checked(text)[0]
-
-
 def _flags(case_sensitive: bool) -> int:
     return re.DOTALL | (0 if case_sensitive else re.IGNORECASE)
 
@@ -684,7 +679,6 @@ class VeluneIgnore:
         root: Path,
         defaults: Sequence[str] | None = None,
         *,
-        use_ignore_files: bool = True,
         case_sensitive: bool | None = None,
     ) -> None:
         """*case_sensitive* ``None`` (the default) follows Git/the filesystem; see
@@ -698,7 +692,6 @@ class VeluneIgnore:
         self._flags = _flags(case_sensitive)
         patterns = tuple(_DEFAULT_PATTERNS if defaults is None else defaults)
         self._defaults = _compiled_defaults(patterns, case_sensitive)
-        self._use_files = use_ignore_files
         # directory ("" = root) -> rule groups of it and its ancestors, deepest first, as
         # (length of the "dir/" prefix to strip from a path, rules)
         self._chains: dict[str, tuple[tuple[int, _RuleSet], ...]] = {}
@@ -832,8 +825,6 @@ class VeluneIgnore:
         return chain
 
     def _load_rules(self, directory: str) -> _RuleSet | None:
-        if not self._use_files:
-            return None
         rules: list[_Rule] = []
         for name in IGNORE_FILENAMES:
             text = self._read_ignore_file(directory, name)
@@ -916,8 +907,3 @@ def load_ignore(workspace: Path) -> VeluneIgnore:
     :attr:`VeluneIgnore.diagnostics`.
     """
     return VeluneIgnore(workspace)
-
-
-def default_ignore(workspace: Path) -> VeluneIgnore:
-    """A matcher built only from the default patterns (no ignore files are read)."""
-    return VeluneIgnore(workspace, use_ignore_files=False)

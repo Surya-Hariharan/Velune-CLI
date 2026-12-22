@@ -37,9 +37,7 @@ class RuntimeProfile:
     description: str
     # Ceiling on simultaneous background work (embedding batches, key
     # re-verification): max(1, min(cpu_cores, per-tier ceiling)). Defaults to
-    # today's uniform CAPABLE-tier value (4) so get_profile()'s static entries
-    # — used directly by tests — are unaffected;
-    # only derive_profile() (the live hardware-detection path) computes a
+    # the CAPABLE-tier value (4); only derive_profile() (the live hardware-detection path) computes a
     # tier/core-count-specific value.
     background_concurrency: int = 4
     # Multiplier on background poll intervals (git-state polling, MCP watch,
@@ -96,7 +94,7 @@ _TIER_TO_PROFILE: dict[HardwareTier, RuntimeProfileName] = {
 # maps to above — a CRITICAL and a LOW machine both land on LOW_RESOURCE for
 # context/retrieval budgeting, but a CRITICAL machine's background work should
 # still be throttled harder. Kept as separate tables rather than folded into
-# _PROFILES so the static 3 profiles (used by get_profile()) stay simple,
+# _PROFILES so the static 3 profiles stay simple,
 # hardware-independent constants.
 _TIER_CONCURRENCY_CEILING: dict[HardwareTier, int] = {
     HardwareTier.CRITICAL: 1,
@@ -115,10 +113,6 @@ _TIER_POLL_SCALE: dict[HardwareTier, float] = {
     HardwareTier.POWERFUL: 0.85,
     HardwareTier.ELITE: 0.75,
 }
-
-
-def get_profile(name: RuntimeProfileName) -> RuntimeProfile:
-    return _PROFILES[name]
 
 
 def derive_profile(hardware: HardwareProfile) -> RuntimeProfile:

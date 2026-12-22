@@ -506,11 +506,6 @@ def keyring_answered() -> bool:
     return _keyring_lookup()[1]
 
 
-def _keyring_read_key() -> bytes | None:
-    """The stored keyring master key, or None (absent *or* unreadable)."""
-    return _keyring_lookup()[0]
-
-
 def _keyring_create_key() -> bytes | None:
     """Generate and store a new random master key in the keyring; None if it can't.
 

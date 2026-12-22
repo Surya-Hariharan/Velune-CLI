@@ -494,7 +494,6 @@ def test_registration_round_trips_every_field(tmp_path):
     assert loaded.endpoint == "http://h:1" and loaded.source_path == "E:/models"
     assert loaded.metadata == {"context_length": 32768}
     assert loaded.last_error == "gone" and loaded.last_error_kind == "storage_unavailable"
-    assert "Reconnect the drive" in loaded.next_action()
 
 
 # ---------------------------------------------------------------------------

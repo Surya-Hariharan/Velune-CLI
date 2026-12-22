@@ -263,12 +263,6 @@ class AuthorizationRequest:
 Approver = Callable[[AuthorizationRequest], Awaitable[bool]]
 
 
-class ResourceConnectorError(Exception):
-    """Base for connector-internal errors. Operational failures are returned as
-    :class:`ResourceResult`, not raised — this is reserved for programming
-    errors (e.g. an action with no declared capability)."""
-
-
 class ResourceConnector(ABC):
     """Common interface every resource integration implements.
 

@@ -323,7 +323,7 @@ def test_ledger_round_trip_does_not_widen_ownership_across_sessions():
     ref = ResourceRef("docker", "container", "api")
     ledger.record_created(ref)
     same = OwnershipLedger.from_dict(ledger.to_dict())
-    assert same.is_owned(ref)
+    assert same.ownership(ref) is Ownership.OWNED
     other = OwnershipLedger.from_dict(ledger.to_dict(), session_id="s2")
     assert other.ownership(ref) is Ownership.PREEXISTING
 
@@ -372,7 +372,9 @@ async def test_auto_cannot_stop_a_container_it_did_not_create(tmp_path):
 
 async def test_auto_may_manage_a_container_the_task_owns(tmp_path):
     m, _, _ = _docker_manager(tmp_path, ExecutionMode.AUTO)
-    made = await m.execute("docker", "container_create", {"image": "nginx:1.27", "name": "velune-api"})
+    made = await m.execute(
+        "docker", "container_create", {"image": "nginx:1.27", "name": "velune-api"}
+    )
     assert made.ok
     for action in ("start", "stop", "restart"):
         assert (await m.execute("docker", action, {"container": "velune-api"})).ok
@@ -407,7 +409,9 @@ async def test_build_records_the_image_as_owned(tmp_path):
     result = await m.execute("docker", "build", {"path": ".", "tag": "velune/app:dev"})
     assert result.ok and result.resource_ids
     image_id = next(a["Id"] for a in m.daemon._images.values() if "velune/app:dev" in a["RepoTags"])
-    assert m.ledger.is_owned(ResourceRef("docker", "image", image_id))  # by id, not by tag
+    assert (
+        m.ledger.ownership(ResourceRef("docker", "image", image_id)) is Ownership.OWNED
+    )  # by id, not by tag
 
 
 async def test_build_context_outside_the_workspace_is_refused_in_auto(tmp_path):

@@ -25,7 +25,7 @@ Register ``KNOWLEDGE_MODULES`` with the ``RuntimeBootstrapper`` to get
 """
 
 from velune.knowledge.graph import KnowledgeGraph
-from velune.knowledge.query import FileContext, KnowledgeQuery, SubgraphContext
+from velune.knowledge.query import KnowledgeQuery
 from velune.knowledge.schemas import (
     EdgeType,
     KnowledgeEdge,
@@ -40,8 +40,6 @@ __all__ = [
     "KnowledgeGraph",
     # Query layer
     "KnowledgeQuery",
-    "FileContext",
-    "SubgraphContext",
     # Schemas
     "KnowledgeNode",
     "KnowledgeEdge",

@@ -275,7 +275,7 @@ async def test_a_link_inside_a_deleted_folder_is_never_followed_or_copied_into_t
 
     assert mut.is_link(ws / "proj" / "inner" / "link")
     assert not mut.is_link(ws / "proj" / "inner")
-    assert mut.snapshot_tree(ws / "proj") is None  # refuses rather than reading through the link
+    assert mut.capture_tree(ws / "proj") is None  # refuses rather than reading through the link
     assert mut.count_entries(ws / "proj") == 3  # inner, keep.txt, link: nothing beyond the link
 
     async def allow(tool_name, decision):

@@ -66,11 +66,9 @@ def _record(tracker: SessionUsageTracker, session: str = "s1", n: int = 1) -> No
 def test_every_operation_closes_its_connection(tracker, spy):
     _record(tracker)
     tracker.get_session_total_tokens("s1")
-    tracker.get_session_estimated_cost("s1")
     tracker.get_session_summary("s1")
     tracker.get_provider_usage()
     tracker.get_model_usage()
-    tracker.get_total_cost()
 
     assert spy.opened, "the tracker should have opened connections"
     assert spy.open_handles() == 0
@@ -134,7 +132,7 @@ def test_tmp_directory_can_be_removed_immediately(tmp_path):
     root = tmp_path / "telemetry"
     tracker = SessionUsageTracker(root / "usage.db")
     _record(tracker)
-    tracker.get_total_cost()
+    tracker.get_model_usage()
     shutil.rmtree(root)
     assert not root.exists()
 

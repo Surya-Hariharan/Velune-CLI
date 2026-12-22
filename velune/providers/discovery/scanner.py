@@ -130,11 +130,6 @@ class ModelDiscoveryScanner:
         # call. `/connect <provider>` in the REPL re-verifies and restores discovery.
         return verification_state(discoverer.provider_id) is not KeyState.INVALID
 
-    async def _collect(self, discoverer) -> list[ModelDescriptor]:
-        """Run a single discoverer, returning [] on any failure."""
-        models, _error = await self._collect_with_status(discoverer)
-        return models
-
     async def _collect_with_status(self, discoverer) -> tuple[list[ModelDescriptor], str | None]:
         """Run a discoverer; return its models and why it could not list, if it couldn't.
 
@@ -258,10 +253,6 @@ class ModelDiscoveryScanner:
             )
 
         return report
-
-    async def scan_provider(self, provider_id: str) -> list[ModelDescriptor]:
-        """Scan a specific provider by ID."""
-        return (await self.scan_provider_detailed(provider_id)).models
 
     async def scan_provider_detailed(self, provider_id: str) -> ScanReport:
         """Scan one provider, reporting whether its listing actually succeeded."""

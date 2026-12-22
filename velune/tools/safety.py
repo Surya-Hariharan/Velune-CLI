@@ -437,7 +437,3 @@ def classify_command(command: str) -> SafetyVerdict:
 
 def is_safe(command: str) -> bool:
     return classify_command(command).mode == ApprovalMode.SAFE
-
-
-def is_blocked(command: str) -> bool:
-    return classify_command(command).mode == ApprovalMode.BLOCK

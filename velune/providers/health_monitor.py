@@ -76,10 +76,6 @@ class ProviderHealthMonitor:
                 pass
         logger.info("ProviderHealthMonitor stopped")
 
-    def get_manifest(self, provider_id: str) -> CapabilityManifest | None:
-        """Get the latest manifest for a provider."""
-        return self._manifests.get(provider_id)
-
     def get_all_manifests(self) -> dict[str, CapabilityManifest]:
         """Get all provider manifests."""
         return self._manifests.copy()

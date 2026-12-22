@@ -83,8 +83,7 @@ def test_stale_credential_allows_activation(mock_config_dir, mock_keyring):
     record["last_verified"] = (
         datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=2)
     ).isoformat()
-    _manager._cache["groq"] = record
-    _manager._save_disk(_manager._cache)
+    _manager._commit(lambda providers: providers.update({"groq": record}))
 
     assert _activation_blocker(_model()) is None
 

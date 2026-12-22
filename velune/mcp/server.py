@@ -647,118 +647,6 @@ class VeluneMCPServer:
             logger.warning("_prompt_repository_summary index failed: %s", exc)
         return self._make_prompt_result(f"Repository: {workspace}")
 
-    # =========================================================================
-    # Sampling implementation
-    # =========================================================================
-
-    async def _velune_sampling_create_message(self, params: dict[str, Any]) -> dict[str, Any]:
-        """Handle a sampling/createMessage request by handing it to the council."""
-        messages = params.get("messages", [])
-        task_parts = []
-        for msg in messages:
-            content = msg.get("content", {})
-            if isinstance(content, dict):
-                text = content.get("text", "")
-            else:
-                text = str(content)
-            if text:
-                task_parts.append(text)
-        task = "\n".join(task_parts) or "Respond helpfully."
-
-        try:
-            outcome = await self._run_council(task)
-            if "error" in outcome:
-                return {
-                    "role": "assistant",
-                    "content": {"type": "text", "text": outcome["error"]},
-                    "model": "velune-council",
-                    "stopReason": "error",
-                }
-            return {
-                "role": "assistant",
-                "content": {"type": "text", "text": outcome["response"]},
-                "model": "velune-council",
-                "stopReason": "endTurn",
-            }
-        except Exception as exc:
-            logger.error("sampling/createMessage failed: %s", exc)
-            return {
-                "role": "assistant",
-                "content": {"type": "text", "text": f"Error: {exc}"},
-                "model": "velune-council",
-                "stopReason": "error",
-            }
-
-    async def handle_json_rpc_request(self, request: dict[str, Any]) -> dict[str, Any]:
-        """Process a JSON-RPC request (for testing/APIs)."""
-        method = request.get("method")
-        req_id = request.get("id")
-        params = request.get("params", {})
-
-        if not self._rate_limiter.is_allowed():
-            return {
-                "jsonrpc": "2.0",
-                "id": req_id,
-                "error": {
-                    "code": -32000,
-                    "message": "Rate limit exceeded — too many tool calls per minute.",
-                },
-            }
-
-        if method == "velune_ask":
-            res = await self._velune_ask(
-                params.get("prompt", ""),
-                params.get("workspace_path"),
-            )
-            return {"jsonrpc": "2.0", "id": req_id, "result": res}
-        elif method == "velune_search_memory":
-            res = await self._velune_search_memory(
-                params.get("query", ""),
-                params.get("workspace_path"),
-                params.get("limit", 5),
-            )
-            return {"jsonrpc": "2.0", "id": req_id, "result": res}
-        elif method == "velune_get_symbols":
-            res = await self._velune_get_symbols(
-                params.get("workspace_path"),
-                params.get("name_pattern"),
-            )
-            return {"jsonrpc": "2.0", "id": req_id, "result": res}
-        elif method == "velune_estimate_blast_radius":
-            res = await self._velune_estimate_blast_radius(
-                params.get("workspace_path"),
-                params.get("file_path"),
-            )
-            return {"jsonrpc": "2.0", "id": req_id, "result": res}
-        elif method == "sampling/createMessage":
-            res = await self._velune_sampling_create_message(params)
-            return {"jsonrpc": "2.0", "id": req_id, "result": res}
-        elif self.tool_registry and self.tool_registry.get(method):
-            from velune.tools.base.tool import authorize_and_execute
-
-            tool = self.tool_registry.get(method)
-            try:
-                res = await authorize_and_execute(tool, self._tool_context(), **params)
-                return {"jsonrpc": "2.0", "id": req_id, "result": res}
-            except Exception as e:
-                return {
-                    "jsonrpc": "2.0",
-                    "id": req_id,
-                    "error": {
-                        "code": -32603,
-                        "message": str(e),
-                    },
-                }
-        else:
-            return {
-                "jsonrpc": "2.0",
-                "id": req_id,
-                "error": {
-                    "code": -32601,
-                    "message": f"Method not found: {method}",
-                },
-            }
-
     async def run_stdio(self) -> None:
         """Run MCP server over stdio (for Claude Desktop)."""
         logger.info("Starting Velune MCP server (stdio)")
@@ -769,6 +657,6 @@ class VeluneMCPServer:
                 InitializationOptions(
                     server_name="velune",
                     server_version=__version__,
-                    capabilities={"tools": {}, "prompts": {}, "sampling": {}},
+                    capabilities={"tools": {}, "prompts": {}},
                 ),
             )

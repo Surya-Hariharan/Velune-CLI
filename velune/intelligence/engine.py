@@ -72,7 +72,7 @@ _DOWNSTREAM_QUEUE_MAXSIZE = 32
 # developing) defeats the git fast path, so every change tick walks the whole tree. When nothing
 # has changed for _IDLE_TICKS_BEFORE_BACKOFF consecutive ticks the polls stretch geometrically up
 # to these ceilings, and snap back to the base rate on the first change. Freshness for the model
-# is unaffected: each prompt re-probes for changes itself (RepositoryCognitionService.probe_for_changes).
+# is unaffected: each prompt reads a fresh snapshot (RepositoryCognitionService.get_snapshot_fresh).
 _IDLE_CHANGE_POLL_CEILING = 30.0
 _IDLE_GIT_POLL_CEILING = 60.0
 
@@ -454,15 +454,3 @@ class RepositoryIntelligenceEngine:
     @property
     def is_running(self) -> bool:
         return self._running
-
-    @property
-    def current_git_state(self) -> dict[str, Any]:
-        return {
-            "branch": self._git_state.branch,
-            "sha": self._git_state.sha,
-            "uncommitted": self._git_state.uncommitted,
-        }
-
-    @property
-    def downstream_queue_size(self) -> int:
-        return self._downstream_queue.qsize()

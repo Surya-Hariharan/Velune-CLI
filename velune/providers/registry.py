@@ -9,7 +9,6 @@ from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlparse
 
-from velune.core.errors import ProviderNotFoundError
 from velune.kernel.config import ProvidersConfig
 from velune.providers.base import ModelProvider
 from velune.providers.connections import disconnected
@@ -465,12 +464,6 @@ class ProviderRegistry:
         self._providers.pop(name, None)
         self._provider_key_revisions.pop(name, None)
 
-    def get_or_raise(self, name: str) -> ModelProvider:
-        provider = self.get(name)
-        if not provider:
-            raise ProviderNotFoundError(f"Provider not found: {name}")
-        return provider
-
     def list_providers(self) -> list[str]:
         """Return all registered provider names (sorted)."""
         return sorted(set(self._providers.keys()) | set(self._factories.keys()))
@@ -481,12 +474,6 @@ class ProviderRegistry:
         from velune.providers.keystore import has_key
 
         return not disconnected(provider_id) and has_key(canonical_provider_id(provider_id))
-
-    def list_available_providers(self) -> list[str]:
-        """Return registered cloud providers that have a key configured."""
-        from velune.providers.keystore import has_key
-
-        return sorted(p for p in self.list_providers() if not disconnected(p) and has_key(p))
 
     async def disconnect(self, name: str) -> None:
         """Close cached adapters without creating any new connections."""
@@ -501,7 +488,3 @@ class ProviderRegistry:
                 await adapter.shutdown()
             except Exception:
                 logger.warning("Could not close %s adapter", name, exc_info=True)
-
-    async def shutdown_all(self) -> None:
-        for provider in (*self._providers.values(), *self._endpoint_providers.values()):
-            await provider.shutdown()

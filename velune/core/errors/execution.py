@@ -13,18 +13,6 @@ class SandboxError(ExecutionError):
     pass
 
 
-class SnapshotError(ExecutionError):
-    """Raised when snapshot operation fails."""
-
-    pass
-
-
-class RollbackError(ExecutionError):
-    """Raised when rollback operation fails."""
-
-    pass
-
-
 class ValidationError(ExecutionError):
     """Raised when validation fails."""
 

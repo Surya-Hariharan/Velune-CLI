@@ -48,14 +48,6 @@ def preferred_formats(family: ModelFamily) -> list[EditFormat]:
     return _FORMAT_PREFERENCES.get(family, _FORMAT_PREFERENCES[ModelFamily.UNKNOWN])
 
 
-def format_instructions_for(family: ModelFamily) -> str:
-    """Return the system-prompt fragment for the primary format of *family*."""
-    fmts = preferred_formats(family)
-    if not fmts:
-        return ""
-    return _PARSERS[fmts[0]].format_instructions()
-
-
 def parse_with_fallback(
     response: str,
     family: ModelFamily,

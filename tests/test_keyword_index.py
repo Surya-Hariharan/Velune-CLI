@@ -14,9 +14,9 @@ def doc(name, content, namespace="default"):
 
 def test_sparse_scores_match_okapi_after_incremental_additions():
     search = BM25Retriever()
-    search.add_documents([doc("empty", "a the of")])
+    search.add_documents_batch([doc("empty", "a the of")])
     assert search.retrieve("rare") == []
-    search.add_documents([doc("one", "rare rare")])
+    search.add_documents_batch([doc("one", "rare rare")])
     assert search.retrieve("rare")[0].score == 0
     search.add_documents_batch([doc("two", "common"), doc("three", "common")])
     (hit,) = search.retrieve("rare rare")

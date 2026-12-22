@@ -158,7 +158,7 @@ class TestSchemas:
 class TestKnowledgeGraphPersistence:
     def test_upsert_and_get_node(self, graph: KnowledgeGraph):
         node = KnowledgeNode(id="n1", node_type=NodeType.FILE, label="a.py", file_path="a.py")
-        _run(graph.upsert_node(node))
+        _run(graph.apply_patch(nodes=[node]))
         fetched = _run(graph.get_node("n1"))
         assert fetched is not None
         assert fetched.id == "n1"
@@ -171,15 +171,14 @@ class TestKnowledgeGraphPersistence:
 
     def test_upsert_node_updates_on_conflict(self, graph: KnowledgeGraph):
         node = KnowledgeNode(id="n1", node_type=NodeType.FILE, label="old.py")
-        _run(graph.upsert_node(node))
+        _run(graph.apply_patch(nodes=[node]))
         updated = KnowledgeNode(id="n1", node_type=NodeType.FILE, label="new.py")
-        _run(graph.upsert_node(updated))
+        _run(graph.apply_patch(nodes=[updated]))
         fetched = _run(graph.get_node("n1"))
         assert fetched.label == "new.py"
 
     def test_upsert_edge_and_neighbors(self, graph: KnowledgeGraph, sample_nodes, sample_edges):
-        _run(graph.upsert_nodes_bulk(sample_nodes))
-        _run(graph.upsert_edges_bulk(sample_edges))
+        _run(graph.apply_patch(nodes=sample_nodes, edges=sample_edges))
 
         nbrs = _run(graph.neighbors("file:main.py", direction="out"))
         targets = {n.id for n, _ in nbrs}
@@ -187,8 +186,7 @@ class TestKnowledgeGraphPersistence:
         assert "sym:main.py:run" in targets
 
     def test_neighbors_direction_in(self, graph: KnowledgeGraph, sample_nodes, sample_edges):
-        _run(graph.upsert_nodes_bulk(sample_nodes))
-        _run(graph.upsert_edges_bulk(sample_edges))
+        _run(graph.apply_patch(nodes=sample_nodes, edges=sample_edges))
 
         nbrs = _run(graph.neighbors("file:utils.py", edge_type=EdgeType.IMPORTS, direction="in"))
         sources = {n.id for n, _ in nbrs}
@@ -197,8 +195,7 @@ class TestKnowledgeGraphPersistence:
     def test_neighbors_filtered_by_edge_type(
         self, graph: KnowledgeGraph, sample_nodes, sample_edges
     ):
-        _run(graph.upsert_nodes_bulk(sample_nodes))
-        _run(graph.upsert_edges_bulk(sample_edges))
+        _run(graph.apply_patch(nodes=sample_nodes, edges=sample_edges))
 
         defines_nbrs = _run(
             graph.neighbors("file:main.py", edge_type=EdgeType.DEFINES, direction="out")
@@ -206,23 +203,15 @@ class TestKnowledgeGraphPersistence:
         assert len(defines_nbrs) == 1
         assert defines_nbrs[0][0].id == "sym:main.py:run"
 
-    def test_get_nodes_by_type(self, graph: KnowledgeGraph, sample_nodes, sample_edges):
-        _run(graph.upsert_nodes_bulk(sample_nodes))
-        files = _run(graph.get_nodes_by_type(NodeType.FILE))
-        assert len(files) == 2
-        classes = _run(graph.get_nodes_by_type(NodeType.CLASS))
-        assert len(classes) == 1
-
     def test_get_nodes_by_file(self, graph: KnowledgeGraph, sample_nodes, sample_edges):
-        _run(graph.upsert_nodes_bulk(sample_nodes))
+        _run(graph.apply_patch(nodes=sample_nodes))
         nodes = _run(graph.get_nodes_by_file("utils.py"))
         labels = {n.label for n in nodes}
         assert "Helper" in labels
         assert "do_work" in labels
 
     def test_stats_counts(self, graph: KnowledgeGraph, sample_nodes, sample_edges):
-        _run(graph.upsert_nodes_bulk(sample_nodes))
-        _run(graph.upsert_edges_bulk(sample_edges))
+        _run(graph.apply_patch(nodes=sample_nodes, edges=sample_edges))
         stats = _run(graph.stats())
         assert stats.node_count == 5
         assert stats.edge_count == 4
@@ -230,29 +219,22 @@ class TestKnowledgeGraphPersistence:
         assert stats.symbol_count == 3
 
     def test_clear_removes_all(self, graph: KnowledgeGraph, sample_nodes, sample_edges):
-        _run(graph.upsert_nodes_bulk(sample_nodes))
-        _run(graph.upsert_edges_bulk(sample_edges))
+        _run(graph.apply_patch(nodes=sample_nodes, edges=sample_edges))
         _run(graph.clear())
         stats = _run(graph.stats())
         assert stats.node_count == 0
         assert stats.edge_count == 0
 
-    def test_set_and_get_meta(self, graph: KnowledgeGraph):
-        _run(graph.set_meta("root_path", "/workspace"))
-        value = _run(graph.get_meta("root_path"))
-        assert value == "/workspace"
-
     def test_bulk_upsert_is_idempotent(self, graph: KnowledgeGraph, sample_nodes):
-        _run(graph.upsert_nodes_bulk(sample_nodes))
-        _run(graph.upsert_nodes_bulk(sample_nodes))
+        _run(graph.apply_patch(nodes=sample_nodes))
+        _run(graph.apply_patch(nodes=sample_nodes))
         stats = _run(graph.stats())
         assert stats.node_count == len(sample_nodes)
 
     def test_apply_patch_removes_and_upserts_in_one_call(
         self, graph: KnowledgeGraph, sample_nodes, sample_edges
     ):
-        _run(graph.upsert_nodes_bulk(sample_nodes))
-        _run(graph.upsert_edges_bulk(sample_edges))
+        _run(graph.apply_patch(nodes=sample_nodes, edges=sample_edges))
 
         replacement = KnowledgeNode(
             id="sym:main.py:run2",
@@ -260,9 +242,7 @@ class TestKnowledgeGraphPersistence:
             label="run2",
             file_path="main.py",
         )
-        removed = _run(
-            graph.apply_patch(remove_files=["main.py"], nodes=[replacement], edges=[])
-        )
+        removed = _run(graph.apply_patch(remove_files=["main.py"], nodes=[replacement], edges=[]))
         assert removed == 2  # file:main.py + sym:main.py:run
 
         assert _run(graph.get_node("sym:main.py:run")) is None
@@ -277,11 +257,10 @@ class TestKnowledgeGraphPersistence:
         """A failure partway through must not leave a deleted-but-not-
         reinserted state — the whole patch is one transaction, so a crash
         (simulated here as a bad node) rolls back the delete too."""
-        _run(graph.upsert_nodes_bulk(sample_nodes))
-        _run(graph.upsert_edges_bulk(sample_edges))
+        _run(graph.apply_patch(nodes=sample_nodes, edges=sample_edges))
 
         bad_node = object()  # not a KnowledgeNode — will raise inside the upsert
-        with pytest.raises(Exception):
+        with pytest.raises(AttributeError):
             _run(
                 graph.apply_patch(remove_files=["main.py"], nodes=[bad_node], edges=[])  # type: ignore[list-item]
             )
@@ -298,7 +277,7 @@ class TestKnowledgeGraphPersistence:
             label="x.py",
             metadata={"language": "python", "size_bytes": 1024},
         )
-        _run(graph.upsert_node(node))
+        _run(graph.apply_patch(nodes=[node]))
         fetched = _run(graph.get_node("m1"))
         assert fetched.metadata["language"] == "python"
         assert fetched.metadata["size_bytes"] == 1024
@@ -311,15 +290,15 @@ class TestKnowledgeGraphPersistence:
             confidence=0.65,
             provenance=["llm_proposed", "structural_cohesion"],
         )
-        _run(graph.upsert_node(node))
+        _run(graph.apply_patch(nodes=[node]))
         fetched = _run(graph.get_node("cap1"))
         assert fetched.confidence == 0.65
         assert fetched.provenance == ["llm_proposed", "structural_cohesion"]
 
     def test_edge_confidence_and_provenance_roundtrip(self, graph: KnowledgeGraph):
         _run(
-            graph.upsert_nodes_bulk(
-                [
+            graph.apply_patch(
+                nodes=[
                     KnowledgeNode(id="a", node_type=NodeType.FILE, label="a.py"),
                     KnowledgeNode(id="b", node_type=NodeType.FILE, label="b.py"),
                 ]
@@ -333,7 +312,7 @@ class TestKnowledgeGraphPersistence:
             confidence=0.5,
             provenance=["imports_dynamic"],
         )
-        _run(graph.upsert_edge(edge))
+        _run(graph.apply_patch(edges=[edge]))
 
         results = _run(graph.neighbors("a"))
         assert len(results) == 1
@@ -353,7 +332,7 @@ class TestKnowledgeGraphPersistence:
                 provenance=["llm_proposed"],
             )
         ]
-        _run(graph.upsert_nodes_bulk(nodes))
+        _run(graph.apply_patch(nodes=nodes))
         fetched = _run(graph.get_node("cap1"))
         assert fetched.confidence == 0.7
         assert fetched.provenance == ["llm_proposed"]
@@ -395,10 +374,12 @@ class TestKnowledgeGraphPersistence:
 
         # And the migrated DB is now fully writable with the new columns.
         _run(
-            graph.upsert_node(
-                KnowledgeNode(
-                    id="file:y.py", node_type=NodeType.FILE, label="y.py", confidence=0.5
-                )
+            graph.apply_patch(
+                nodes=[
+                    KnowledgeNode(
+                        id="file:y.py", node_type=NodeType.FILE, label="y.py", confidence=0.5
+                    )
+                ]
             )
         )
         assert _run(graph.get_node("file:y.py")).confidence == 0.5
@@ -410,40 +391,6 @@ class TestKnowledgeGraphPersistence:
 
 
 # ---------------------------------------------------------------------------
-# Subgraph traversal tests
-# ---------------------------------------------------------------------------
-
-
-class TestSubgraph:
-    def test_subgraph_from_file_node(self, graph: KnowledgeGraph, sample_nodes, sample_edges):
-        _run(graph.upsert_nodes_bulk(sample_nodes))
-        _run(graph.upsert_edges_bulk(sample_edges))
-
-        nodes, edges = _run(graph.subgraph("file:main.py", depth=2))
-        node_ids = {n.id for n in nodes}
-        # Depth-1: utils.py, sym:main.py:run; Depth-2: sym:utils.py:Helper
-        assert "file:main.py" in node_ids
-        assert "file:utils.py" in node_ids
-        assert "sym:main.py:run" in node_ids
-
-    def test_subgraph_depth_zero_returns_root(self, graph: KnowledgeGraph, sample_nodes):
-        _run(graph.upsert_nodes_bulk(sample_nodes))
-        nodes, edges = _run(graph.subgraph("file:main.py", depth=0))
-        assert any(n.id == "file:main.py" for n in nodes)
-        assert len(edges) == 0
-
-    def test_subgraph_filtered_by_edge_type(
-        self, graph: KnowledgeGraph, sample_nodes, sample_edges
-    ):
-        _run(graph.upsert_nodes_bulk(sample_nodes))
-        _run(graph.upsert_edges_bulk(sample_edges))
-
-        nodes, edges = _run(graph.subgraph("file:main.py", depth=2, edge_types=[EdgeType.IMPORTS]))
-        edge_types = {e.edge_type for e in edges}
-        assert EdgeType.DEFINES not in edge_types
-
-
-# ---------------------------------------------------------------------------
 # KnowledgeQuery tests
 # ---------------------------------------------------------------------------
 
@@ -451,47 +398,8 @@ class TestSubgraph:
 class TestKnowledgeQuery:
     @pytest.fixture
     def query(self, graph: KnowledgeGraph, sample_nodes, sample_edges) -> KnowledgeQuery:
-        _run(graph.upsert_nodes_bulk(sample_nodes))
-        _run(graph.upsert_edges_bulk(sample_edges))
+        _run(graph.apply_patch(nodes=sample_nodes, edges=sample_edges))
         return KnowledgeQuery(graph)
-
-    def test_context_for_file_symbols(self, query: KnowledgeQuery):
-        ctx = _run(query.context_for_file("main.py"))
-        assert ctx.file_path == "main.py"
-        symbol_labels = {s.label for s in ctx.symbols}
-        assert "run" in symbol_labels
-
-    def test_context_for_file_imports(self, query: KnowledgeQuery):
-        ctx = _run(query.context_for_file("main.py"))
-        assert "utils.py" in ctx.imports_from
-
-    def test_context_for_file_imported_by(self, query: KnowledgeQuery):
-        ctx = _run(query.context_for_file("utils.py"))
-        assert "main.py" in ctx.imported_by
-
-    def test_context_as_text(self, query: KnowledgeQuery):
-        ctx = _run(query.context_for_file("main.py"))
-        text = ctx.as_text()
-        assert "main.py" in text
-        assert "run" in text
-
-    def test_importers_of(self, query: KnowledgeQuery):
-        importers = _run(query.importers_of("utils.py"))
-        assert "main.py" in importers
-
-    def test_dependencies_of(self, query: KnowledgeQuery):
-        deps = _run(query.dependencies_of("main.py"))
-        assert "utils.py" in deps
-
-    def test_find_classes(self, query: KnowledgeQuery):
-        classes = _run(query.find_classes())
-        labels = {c.label for c in classes}
-        assert "Helper" in labels
-
-    def test_find_functions(self, query: KnowledgeQuery):
-        funcs = _run(query.find_functions())
-        labels = {f.label for f in funcs}
-        assert "run" in labels
 
     def test_find_by_label_prefix(self, query: KnowledgeQuery):
         results = _run(query.find_by_label("He"))
@@ -511,10 +419,3 @@ class TestKnowledgeQuery:
         text = _run(query.summary_text())
         assert "files" in text
         assert "symbols" in text
-
-    def test_context_for_files_batch(self, query: KnowledgeQuery):
-        ctxs = _run(query.context_for_files(["main.py", "utils.py"]))
-        assert len(ctxs) == 2
-        paths = {c.file_path for c in ctxs}
-        assert "main.py" in paths
-        assert "utils.py" in paths

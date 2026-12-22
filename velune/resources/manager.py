@@ -425,12 +425,6 @@ class ResourceManager:
         except Exception:
             return []
 
-    def active_sessions(self) -> list[str]:
-        """Resource ids with a live connection."""
-        return [
-            rid for rid, c in self._connectors.items() if _safe_state(c) is ResourceState.CONNECTED
-        ]
-
     # ── Authorized execution ─────────────────────────────────────────────────
 
     async def execute(

@@ -91,10 +91,6 @@ class Applied:
     def header_names(self) -> set[str]:
         return {name.lower() for name, _ in self.headers}
 
-    @property
-    def query_names(self) -> set[str]:
-        return {name for name, _ in self.query}
-
 
 def valid_reference(ref: Any) -> bool:
     return isinstance(ref, str) and bool(REF_RE.match(ref))
@@ -273,11 +269,3 @@ async def oauth2_token(credential: Credential, cache: TokenCache, fetch: TokenFe
         ttl = 300.0
     cache.put(credential.ref, token, ttl)
     return token
-
-
-def describe_credential(credential: Credential) -> dict[str, Any]:
-    """A secret-free summary (for listings)."""
-    info: dict[str, Any] = {"reference": credential.ref, "type": credential.kind}
-    if credential.origin is not None:
-        info["origin"] = str(credential.origin)
-    return info

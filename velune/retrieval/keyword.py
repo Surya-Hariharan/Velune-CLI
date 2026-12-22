@@ -48,9 +48,6 @@ class BM25Retriever:
         self._idf: dict[str, float] | None = None
         self._lock = threading.Lock()
 
-    def add_documents(self, docs: list[RetrievalDocument]) -> None:
-        self.add_documents_batch(docs)
-
     def add_documents_batch(self, docs: list[RetrievalDocument]) -> None:
         """Keep one frequency per term and document, without retaining token lists."""
         with self._lock:
