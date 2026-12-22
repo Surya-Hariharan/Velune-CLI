@@ -481,6 +481,28 @@ class _ScrollableConversationWindow(Window):
         return super()._mouse_handler(mouse_event)
 
 
+_THINKING_WORDS = (
+    "Thinking...",
+    "Planning...",
+    "Connecting ideas...",
+    "Organizing thoughts...",
+    "Brewing...",
+    "Cooking...",
+    "Polishing...",
+    "Exploring...",
+    "Synthesizing...",
+    "Refactoring...",
+    "Mapping...",
+    "Reflecting...",
+    "Optimizing...",
+    "Calibrating...",
+    "Cross-checking...",
+    "Inspecting...",
+    "Verifying...",
+    "Composing...",
+)
+
+
 class FullscreenREPLUI:
     """Owns the alternate-screen UI, prompt buffer, status line, and transcript."""
 
@@ -669,26 +691,105 @@ class FullscreenREPLUI:
         self._live_cards: list[ToolCardHandle] = []
         self._thinking_task: asyncio.Task | None = None
         self._thinking_idx: int = 0
-        self._thinking_words = [
-            "Thinking...",
-            "Planning...",
-            "Connecting ideas...",
-            "Organizing thoughts...",
-            "Brewing...",
-            "Cooking...",
-            "Polishing...",
-            "Exploring...",
-            "Synthesizing...",
-            "Refactoring...",
-            "Mapping...",
-            "Reflecting...",
-            "Optimizing...",
-            "Calibrating...",
-            "Cross-checking...",
-            "Inspecting...",
-            "Verifying...",
-            "Composing...",
-        ]
+        self._thinking_words = list(_THINKING_WORDS)
+
+        self.buffer = self._make_buffer(history, completer, validator, inline_flow)
+        if inline_flow is not None:
+            inline_flow.bind(self.buffer, self.invalidate)
+
+        self.console = self._make_console()
+
+        # Kept so `restyle()` can rebuild the whole sheet after a theme change.
+        # A *callable* provider is preferred over the plain dict: the dict was
+        # interpolated from `design.*` by the caller and is therefore frozen at
+        # whichever theme was active then, which is exactly what made live
+        # theme switching impossible before.
+        self._style_provider = style_provider
+        self._style_fragments = dict(style_fragments)
+        style = self._build_style()
+
+        self._bind_keys(key_bindings, inline_flow, on_interrupt)
+
+        # Named (not built anonymously in the HSplit list below) so scroll
+        # methods can nudge `.vertical_scroll` directly — see
+        # `_sync_conversation_scroll`. `on_scroll_up`/`on_scroll_down` route
+        # mouse-wheel ticks over this pane through the same `_scroll_anchor`
+        # path as PageUp/PageDown — see `_ScrollableConversationWindow`.
+        self._conversation_window = _ScrollableConversationWindow(
+            FormattedTextControl(self._render_conversation),
+            style="class:conversation",
+            wrap_lines=True,
+            always_hide_cursor=True,
+            on_scroll_up=lambda: self.scroll_up(3),
+            on_scroll_down=lambda: self.scroll_down(3),
+        )
+
+        self._prompt_window = self._make_prompt_window(inline_flow)
+
+        floats = _build_floats(
+            command_palette,
+            model_switcher,
+            inline_flow,
+            model_palette=model_palette,
+            theme_palette=theme_palette,
+        )
+
+        from prompt_toolkit.enums import EditingMode
+
+        self._app = Application(
+            layout=Layout(self._make_root(inline_flow, floats), focused_element=self.buffer),
+            key_bindings=key_bindings,
+            editing_mode=EditingMode.VI if self._vim_mode else EditingMode.EMACS,
+            style=Style.from_dict(design.themed_style(style)),
+            color_depth=_color_depth(),
+            # The alternate screen buffer: Velune owns the terminal the way
+            # vim/k9s/btop do — the shell prompt is fully hidden while this
+            # app runs, and `erase_when_done=True` below makes exit restore
+            # the original primary-buffer content exactly (prompt_toolkit
+            # does this via a real second console buffer on Windows, ANSI
+            # 1049h/l elsewhere). The tradeoff is that this buffer has no
+            # native OS scrollback, so `self._lines` now stays resident for
+            # the whole session instead of being flushed out line-by-line —
+            # scrolling through history is handled in-app (see
+            # `scroll_up`/`scroll_page_up`/etc. and `_scroll_anchor` below)
+            # rather than via the terminal's own scrollback buffer.
+            full_screen=True,
+            # Without this, prompt_toolkit's own shutdown path
+            # (`Application._redraw(render_as_done=True)`, run unconditionally
+            # in a `finally` around `run_async`'s wait — covers `.exit()`,
+            # `/exit`, and an interrupt/cancellation alike) repaints the live
+            # chrome one last time in "done" state before leaving the
+            # alternate screen. `erase_when_done=True` makes that same
+            # finally-block erase instead of repaint — belt-and-suspenders,
+            # since leaving the alternate screen already discards whatever
+            # was drawn there, but this avoids a one-frame flash of the full
+            # chrome immediately before the screen swap.
+            erase_when_done=True,
+            # Needed for `Keys.ScrollUp`/`Keys.ScrollDown` (mouse wheel) to
+            # reach the key bindings below instead of being silently dropped.
+            mouse_support=True,
+            min_redraw_interval=0.016,
+            max_render_postpone_time=0.01,
+            # No idle polling: every state change (submit, console output,
+            # streaming, the thinking-spinner loop, interrupts) already calls
+            # invalidate() explicitly, so a periodic refresh only burned CPU and
+            # re-ran the status/home render callbacks 4x/second while idle.
+            refresh_interval=None,
+            input=input,
+            output=output,
+        )
+        # Measure what a frame really costs so animation can back off when it is expensive.
+        self._app.before_render += self._on_before_render
+        self._app.after_render += self._on_after_render
+
+    def _make_buffer(
+        self,
+        history: History,
+        completer: Completer | None,
+        validator: Validator | None,
+        inline_flow: Any | None,
+    ) -> Buffer:
+        """The prompt box's text buffer."""
 
         def _on_accept(buffer: Buffer) -> bool:
             text = buffer.text
@@ -706,7 +807,7 @@ class FullscreenREPLUI:
         # previous command behind a key the user is pasting.
         flow_idle = ~Condition(inline_flow.is_active) if inline_flow else True
 
-        self.buffer = Buffer(
+        return Buffer(
             history=history,
             completer=completer,
             auto_suggest=ConditionalAutoSuggest(AutoSuggestFromHistory(), flow_idle),
@@ -716,10 +817,10 @@ class FullscreenREPLUI:
             multiline=True,
             accept_handler=_on_accept,
         )
-        if inline_flow is not None:
-            inline_flow.bind(self.buffer, self.invalidate)
 
-        self.console = _LiveSizedConsole(
+    def _make_console(self) -> _LiveSizedConsole:
+        """The Rich console whose output becomes transcript lines."""
+        return _LiveSizedConsole(
             self,
             file=_ConsoleSink(self),
             force_terminal=True,
@@ -738,17 +839,7 @@ class FullscreenREPLUI:
             soft_wrap=False,
         )
 
-        # Kept so `restyle()` can rebuild the whole sheet after a theme change.
-        # A *callable* provider is preferred over the plain dict: the dict was
-        # interpolated from `design.*` by the caller and is therefore frozen at
-        # whichever theme was active then, which is exactly what made live
-        # theme switching impossible before.
-        self._style_provider = style_provider
-        self._style_fragments = dict(style_fragments)
-        style = self._build_style()
-
-        kb = key_bindings
-
+    def _bind_keys(self, kb: KeyBindings, inline_flow: Any | None, on_interrupt: Any) -> None:
         @kb.add("enter")
         def _(event) -> None:
             event.current_buffer.validate_and_handle()
@@ -845,24 +936,8 @@ class FullscreenREPLUI:
         def _(event) -> None:
             self.copy_last_code_block()
 
-        # Named (not built anonymously in the HSplit list below) so scroll
-        # methods can nudge `.vertical_scroll` directly — see
-        # `_sync_conversation_scroll`. `on_scroll_up`/`on_scroll_down` route
-        # mouse-wheel ticks over this pane through the same `_scroll_anchor`
-        # path as PageUp/PageDown — see `_ScrollableConversationWindow`.
-        self._conversation_window = _ScrollableConversationWindow(
-            FormattedTextControl(self._render_conversation),
-            style="class:conversation",
-            wrap_lines=True,
-            always_hide_cursor=True,
-            on_scroll_up=lambda: self.scroll_up(3),
-            on_scroll_down=lambda: self.scroll_down(3),
-        )
-
-        # Named for the same reason as `_conversation_window` — tests read
-        # `render_info.window_height` off of it directly to assert the
-        # grow/freeze contract in `_prompt_window_height`.
-        self._prompt_window = Window(
+    def _make_prompt_window(self, inline_flow: Any | None) -> Window:
+        return Window(
             BufferControl(
                 buffer=self.buffer,
                 input_processors=[
@@ -895,6 +970,8 @@ class FullscreenREPLUI:
             get_line_prefix=self._prompt_line_prefix,
         )
 
+    def _make_root(self, inline_flow: Any | None, floats: list[Float]) -> VSplit:
+        """Stack transcript, docked flow, status line and prompt box."""
         content = FloatContainer(
             content=HSplit(
                 [
@@ -932,65 +1009,11 @@ class FullscreenREPLUI:
                     else None
                 ),
             ),
-            floats=_build_floats(
-                command_palette,
-                model_switcher,
-                inline_flow,
-                model_palette=model_palette,
-                theme_palette=theme_palette,
-            ),
+            floats=floats,
         )
 
         root_style = f"bg:{design.BACKGROUND}" if design.color_enabled() else ""
-        root = VSplit([content], align=HorizontalAlign.LEFT, style=root_style)
-
-        from prompt_toolkit.enums import EditingMode
-
-        self._app = Application(
-            layout=Layout(root, focused_element=self.buffer),
-            key_bindings=kb,
-            editing_mode=EditingMode.VI if self._vim_mode else EditingMode.EMACS,
-            style=Style.from_dict(design.themed_style(style)),
-            color_depth=_color_depth(),
-            # The alternate screen buffer: Velune owns the terminal the way
-            # vim/k9s/btop do — the shell prompt is fully hidden while this
-            # app runs, and `erase_when_done=True` below makes exit restore
-            # the original primary-buffer content exactly (prompt_toolkit
-            # does this via a real second console buffer on Windows, ANSI
-            # 1049h/l elsewhere). The tradeoff is that this buffer has no
-            # native OS scrollback, so `self._lines` now stays resident for
-            # the whole session instead of being flushed out line-by-line —
-            # scrolling through history is handled in-app (see
-            # `scroll_up`/`scroll_page_up`/etc. and `_scroll_anchor` below)
-            # rather than via the terminal's own scrollback buffer.
-            full_screen=True,
-            # Without this, prompt_toolkit's own shutdown path
-            # (`Application._redraw(render_as_done=True)`, run unconditionally
-            # in a `finally` around `run_async`'s wait — covers `.exit()`,
-            # `/exit`, and an interrupt/cancellation alike) repaints the live
-            # chrome one last time in "done" state before leaving the
-            # alternate screen. `erase_when_done=True` makes that same
-            # finally-block erase instead of repaint — belt-and-suspenders,
-            # since leaving the alternate screen already discards whatever
-            # was drawn there, but this avoids a one-frame flash of the full
-            # chrome immediately before the screen swap.
-            erase_when_done=True,
-            # Needed for `Keys.ScrollUp`/`Keys.ScrollDown` (mouse wheel) to
-            # reach the key bindings below instead of being silently dropped.
-            mouse_support=True,
-            min_redraw_interval=0.016,
-            max_render_postpone_time=0.01,
-            # No idle polling: every state change (submit, console output,
-            # streaming, the thinking-spinner loop, interrupts) already calls
-            # invalidate() explicitly, so a periodic refresh only burned CPU and
-            # re-ran the status/home render callbacks 4x/second while idle.
-            refresh_interval=None,
-            input=input,
-            output=output,
-        )
-        # Measure what a frame really costs so animation can back off when it is expensive.
-        self._app.before_render += self._on_before_render
-        self._app.after_render += self._on_after_render
+        return VSplit([content], align=HorizontalAlign.LEFT, style=root_style)
 
     # ── Adaptive animation pacing ────────────────────────────────────
     #

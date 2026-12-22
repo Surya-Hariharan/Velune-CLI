@@ -848,6 +848,9 @@ def _repl_for_run(workspace: Path, events: list[str], monkeypatch) -> MagicMock:
         "_ensure_workspace_trust",
         "_apply_workspace_trust",
         "_load_workspace_extensions",
+        "_start_background_checks",
+        "_dispatch",
+        "_close_session",
     ):
         setattr(repl, name, getattr(VeluneREPL, name).__get__(repl))
     return repl

@@ -420,7 +420,6 @@ class VeluneREPL:
         from velune.cli.inline_flow import InlineFlow
         from velune.cli.model_palette import ModelPalette
         from velune.cli.model_switcher import ModelSwitcher
-        from velune.cli.prompt_recall import PromptRecallState
         from velune.cli.theme_palette import ThemePalette, all_palette_styles
         from velune.cli.validators import InlineSyntaxValidator
 
@@ -476,6 +475,66 @@ class VeluneREPL:
         model_switcher.add_bindings(kb)
         flow.add_bindings(kb)
 
+        self._bind_prompt_keys(kb)
+
+        try:
+            display = getattr(self.container.get_optional("runtime.config"), "display", None)
+        except Exception:
+            display = None
+
+        screen = FullscreenREPLUI(
+            status_state=self._status_state,
+            history=FileHistory(str(self._history_file)),
+            completer=completer,
+            validator=InlineSyntaxValidator(),
+            style_fragments=style_fragments,
+            # Re-invoked on every theme change so the whole sheet is rebuilt
+            # from the new palette rather than the one captured above.
+            style_provider=all_palette_styles,
+            key_bindings=kb,
+            on_interrupt=self._on_interrupt_key,
+            on_stop=self._stop_foreground,
+            on_status_render=self._refresh_status_state,
+            command_palette=palette,
+            model_palette=model_palette,
+            theme_palette=theme_palette,
+            model_switcher=model_switcher,
+            inline_flow=flow,
+            home_provider=self._home_state,
+            max_content_width=getattr(display, "content_max_width", None),
+            composer_min_lines=getattr(display, "composer_min_lines", None),
+            composer_max_lines=getattr(display, "composer_max_lines", None),
+        )
+
+        from velune.cli.handlers.model import sync_local_models
+
+        async def follow_store() -> None:
+            while (
+                model_palette.model.query_from_text(screen.buffer.text) is not None
+                and not flow.is_active()
+            ):
+                if await sync_local_models(self):
+                    screen.invalidate()
+                await asyncio.sleep(1)
+
+        def watch_picker(buffer) -> None:
+            task = getattr(self, "_model_watch", None)
+            if model_palette.model.query_from_text(buffer.text) is None or flow.is_active():
+                if task and not task.done():
+                    task.cancel()
+                self._model_watch = None
+            elif task is None or task.done():
+                self._model_watch = asyncio.create_task(follow_store())
+
+        screen.buffer.on_text_changed += watch_picker
+        return screen
+
+    def _bind_prompt_keys(self, kb: Any) -> None:
+        """Shift+Tab cycles the execution mode; Up/Down recall sent messages."""
+        from prompt_toolkit.filters import Condition
+
+        from velune.cli.prompt_recall import PromptRecallState
+
         # Edit-and-resend: Up/Down on an empty (or already-recalled) prompt
         # box cycles through this session's own previously *sent* chat
         # messages — not slash commands, and not FileHistory's flat mix of
@@ -496,8 +555,6 @@ class VeluneREPL:
                 for m in self._conversation
                 if m.get("role") == "user" and m.get("content")
             ]
-
-        from prompt_toolkit.filters import Condition
 
         @Condition
         def _no_completion_menu() -> bool:
@@ -536,79 +593,21 @@ class VeluneREPL:
             buf.text = new_text
             buf.cursor_position = len(buf.text)
 
-        def _interrupt(event):
-            # A generation or tool turn is running: a single Ctrl+C aborts it.
-            # In the fullscreen app SIGINT never fires (raw mode), so this key
-            # binding is the only path that can cancel foreground work.
-            if self._interrupts.has_foreground:
-                self._interrupts.cancel_foreground()
-                self._interrupts.reset_exit_window()
-                event.app.invalidate()
-                return False
-            # Idle: keep the "press Ctrl+C again to exit" double-press contract.
-            if self._interrupts.note_interrupt():
-                return True
+    def _on_interrupt_key(self, event: Any) -> bool:
+        """Handle Ctrl+C. True means the session should exit."""
+        # A generation or tool turn is running: a single Ctrl+C aborts it.
+        # In the fullscreen app SIGINT never fires (raw mode), so this key
+        # binding is the only path that can cancel foreground work.
+        if self._interrupts.has_foreground:
+            self._interrupts.cancel_foreground()
+            self._interrupts.reset_exit_window()
             event.app.invalidate()
             return False
-
-        max_content_width = None
-        composer_min_lines = None
-        composer_max_lines = None
-        try:
-            config = self.container.get_optional("runtime.config")
-            display = getattr(config, "display", None)
-            max_content_width = getattr(display, "content_max_width", None)
-            composer_min_lines = getattr(display, "composer_min_lines", None)
-            composer_max_lines = getattr(display, "composer_max_lines", None)
-        except Exception:
-            pass
-
-        screen = FullscreenREPLUI(
-            status_state=self._status_state,
-            history=FileHistory(str(self._history_file)),
-            completer=completer,
-            validator=InlineSyntaxValidator(),
-            style_fragments=style_fragments,
-            # Re-invoked on every theme change so the whole sheet is rebuilt
-            # from the new palette rather than the one captured above.
-            style_provider=all_palette_styles,
-            key_bindings=kb,
-            on_interrupt=_interrupt,
-            on_stop=self._stop_foreground,
-            on_status_render=self._refresh_status_state,
-            command_palette=palette,
-            model_palette=model_palette,
-            theme_palette=theme_palette,
-            model_switcher=model_switcher,
-            inline_flow=flow,
-            home_provider=self._home_state,
-            max_content_width=max_content_width,
-            composer_min_lines=composer_min_lines,
-            composer_max_lines=composer_max_lines,
-        )
-
-        from velune.cli.handlers.model import sync_local_models
-
-        async def follow_store() -> None:
-            while (
-                model_palette.model.query_from_text(screen.buffer.text) is not None
-                and not flow.is_active()
-            ):
-                if await sync_local_models(self):
-                    screen.invalidate()
-                await asyncio.sleep(1)
-
-        def watch_picker(buffer) -> None:
-            task = getattr(self, "_model_watch", None)
-            if model_palette.model.query_from_text(buffer.text) is None or flow.is_active():
-                if task and not task.done():
-                    task.cancel()
-                self._model_watch = None
-            elif task is None or task.done():
-                self._model_watch = asyncio.create_task(follow_store())
-
-        screen.buffer.on_text_changed += watch_picker
-        return screen
+        # Idle: keep the "press Ctrl+C again to exit" double-press contract.
+        if self._interrupts.note_interrupt():
+            return True
+        event.app.invalidate()
+        return False
 
     def _apply_theme_choice(self, theme) -> None:
         """Apply *theme* to the live UI and persist it for next launch.
@@ -932,7 +931,6 @@ class VeluneREPL:
         needing a second implementation of any of that.
         """
         from velune.cli.handlers.model import restore_active_model
-        from velune.cli.interactive import host as interactive_host
 
         ui = None
         ui_task: asyncio.Task | None = None
@@ -949,21 +947,7 @@ class VeluneREPL:
         if vim_enabled(self):
             apply_vim_mode(self, True)
         if not plain:
-            self.console = ui.console
-            self.runtime.console = ui.console
-            self.container.register_instance("runtime.console", ui.console)
-            self._stream_renderer.attach_fullscreen_ui(ui)
-            ui_task = asyncio.create_task(ui.run(), name="velune.fullscreen_ui")
-            ui_task.add_done_callback(lambda _task: ui.request_exit())
-
-            # From here until teardown, palette-styled steps render inside
-            # this UI rather than in Applications of their own. Uninstalled
-            # in the `finally` below so a `velune setup` in the same process
-            # still runs standalone. Skipped entirely in --plain mode: there
-            # is no Application for a flow to draw into, so it falls back to
-            # its own standalone-Application path automatically (see
-            # velune.cli.interactive.host's module docstring).
-            interactive_host.install(self._inline_flow, repaint=ui.repaint)
+            ui_task = self._start_fullscreen(ui)
 
         from velune.cli.handlers.model import sync_local_models
 
@@ -980,32 +964,11 @@ class VeluneREPL:
 
         trusted = await self._apply_workspace_trust()
         if trusted and not resume_session and self.active_model and not self._conversation:
-            from velune.cli.handlers.session_mgmt import _resume_snapshot
-            from velune.models.identity import model_ref
-
-            workspace = str(self.container.get("runtime.workspace") or "")
-            sid = self._session_store.current(workspace, model_ref(self.active_model))
-            if sid:
-                await _resume_snapshot(self, sid)
-                self._context_tracker.update(self._conversation)
+            await self._resume_last_conversation()
         await self._load_workspace_extensions(trusted)
 
-        from velune.cli.handlers.cognition import auto_detect_on_entry
-
-        track(asyncio.create_task(auto_detect_on_entry(self), name="velune.auto_index"))
-
-        track(asyncio.create_task(self._reverify_stale_keys(), name="velune.reverify_keys"))
-
-        from velune.cli.handlers import instructions as _instructions
-        from velune.cli.handlers import shell as _shell
-        from velune.cli.handlers import updates as _updates
-
-        _updates.report_last_result(self)
-        track(asyncio.create_task(_updates.background_check(self), name="velune.update_check"))
-
-        self._ollama_probe_task = track(
-            asyncio.create_task(self._ollama_probe_loop(), name="velune.ollama_probe")
-        )
+        self._start_background_checks()
+        from velune.cli.handlers import updates
 
         self._interrupts.install()
         try:
@@ -1020,7 +983,7 @@ class VeluneREPL:
                 try:
                     # Asked here, between prompts, so the question never draws over the
                     # input line. No-op unless the background check found a new release.
-                    await _updates.maybe_ask(self)
+                    await updates.maybe_ask(self)
                     seed = self._pending_prompt_text
                     self._pending_prompt_text = ""
                     if plain:
@@ -1030,25 +993,7 @@ class VeluneREPL:
                             ui.buffer.text = seed
                             ui.buffer.cursor_position = len(seed)
                         raw = await ui.read_input()
-                    from velune.cli.handlers.council import poll_and_render_alerts
-
-                    poll_and_render_alerts(self)
-                    text = raw.strip()
-                    if text:
-                        self._interrupts.reset_exit_window()
-                    if not text:
-                        continue
-                    if text.lower() in ("clear", "cls"):
-                        await self._cmd_clear("")
-                    elif text.startswith("/"):
-                        await self._handle_slash_command(text)
-                    elif _instructions.is_note_input(text):
-                        await _instructions.add_note(self, text)
-                    elif _shell.is_bang_input(text):
-                        await _shell.run_bang(self, text)
-                    else:
-                        async with self._interrupts.foreground():
-                            await self._handle_prompt(text)
+                    await self._dispatch(raw.strip())
                 except KeyboardInterrupt:
                     self.console.print()
                     break
@@ -1065,58 +1010,134 @@ class VeluneREPL:
                         uncancel_task(task)
                     self._print_interrupted_frame()
                 except Exception as e:
-                    from velune.cli.rendering.error_panel import (
-                        render_error,
-                        render_provider_error,
-                        render_unexpected_error,
-                    )
-                    from velune.core.errors.catalog import VeluneError
-                    from velune.core.errors.provider import ProviderError
-
-                    if isinstance(e, VeluneError):
-                        self.console.print(render_error(e))
-                    elif isinstance(e, ProviderError):
-                        self.console.print(render_provider_error(e))
-                    else:
-                        self.console.print(render_unexpected_error(e))
+                    self._print_turn_error(e)
                     if ui is not None:
                         ui.repaint()
         finally:
-            from velune.core.background import request_stop
+            await self._close_session(ui, ui_task)
 
-            request_stop()  # indexing and warm-up stop at their next safe point
-            watch = getattr(self, "_model_watch", None)
-            if watch:
-                watch.cancel()
-                await asyncio.gather(watch, return_exceptions=True)
-            interactive_host.uninstall(self._inline_flow)  # no-op if never installed
-            self._interrupts.uninstall()
-            try:
-                # Only a daemon Velune launched itself (/connect ollama) is stopped here.
-                from velune.providers.ollama_manager import stop_started_server
+    def _start_fullscreen(self, ui: Any) -> asyncio.Task:
+        """Point every output at *ui* and start drawing it."""
+        from velune.cli.interactive import host as interactive_host
 
-                stop_started_server()
-            except Exception:
-                pass
-            try:
-                from velune.providers import engine_manager
+        self.console = ui.console
+        self.runtime.console = ui.console
+        self.container.register_instance("runtime.console", ui.console)
+        self._stream_renderer.attach_fullscreen_ui(ui)
+        ui_task = asyncio.create_task(ui.run(), name="velune.fullscreen_ui")
+        ui_task.add_done_callback(lambda _task: ui.request_exit())
 
-                if engine_manager.is_running():
-                    await asyncio.to_thread(engine_manager.stop)
-            except Exception as exc:
-                _log.debug("Could not stop the Velune engine: %s", exc)
-            try:
-                await self._shutdown_repl()
-            finally:
-                if ui is not None:
-                    ui.stop()
-                    try:
-                        await ui_task
-                    except Exception as exc:
-                        _report_ui_crash(exc)
-                # Last: the helper waits for this process (and every other Velune) to exit
-                # before it touches the installation.
-                _updates.on_exit()
+        # From here until teardown, palette-styled steps render inside
+        # this UI rather than in Applications of their own. Uninstalled
+        # in `_close_session` so a `velune setup` in the same process
+        # still runs standalone.
+        interactive_host.install(self._inline_flow, repaint=ui.repaint)
+        return ui_task
+
+    async def _resume_last_conversation(self) -> None:
+        """Reopen this workspace's last conversation with the active model, if there is one."""
+        from velune.cli.handlers.session_mgmt import _resume_snapshot
+        from velune.models.identity import model_ref
+
+        workspace = str(self.container.get("runtime.workspace") or "")
+        sid = self._session_store.current(workspace, model_ref(self.active_model))
+        if sid:
+            await _resume_snapshot(self, sid)
+            self._context_tracker.update(self._conversation)
+
+    def _start_background_checks(self) -> None:
+        """Start the checks that run beside the prompt: project detection, keys, updates, Ollama."""
+        from velune.cli.handlers.cognition import auto_detect_on_entry
+
+        track(asyncio.create_task(auto_detect_on_entry(self), name="velune.auto_index"))
+
+        track(asyncio.create_task(self._reverify_stale_keys(), name="velune.reverify_keys"))
+
+        from velune.cli.handlers import updates
+
+        updates.report_last_result(self)
+        track(asyncio.create_task(updates.background_check(self), name="velune.update_check"))
+
+        self._ollama_probe_task = track(
+            asyncio.create_task(self._ollama_probe_loop(), name="velune.ollama_probe")
+        )
+
+    async def _dispatch(self, text: str) -> None:
+        """Route one line of input: command, note, shell line or prompt."""
+        from velune.cli.handlers import instructions, shell
+        from velune.cli.handlers.council import poll_and_render_alerts
+
+        poll_and_render_alerts(self)
+        if not text:
+            return
+        self._interrupts.reset_exit_window()
+        if text.lower() in ("clear", "cls"):
+            await self._cmd_clear("")
+        elif text.startswith("/"):
+            await self._handle_slash_command(text)
+        elif instructions.is_note_input(text):
+            await instructions.add_note(self, text)
+        elif shell.is_bang_input(text):
+            await shell.run_bang(self, text)
+        else:
+            async with self._interrupts.foreground():
+                await self._handle_prompt(text)
+
+    def _print_turn_error(self, e: Exception) -> None:
+        from velune.cli.rendering.error_panel import (
+            render_error,
+            render_provider_error,
+            render_unexpected_error,
+        )
+        from velune.core.errors.catalog import VeluneError
+        from velune.core.errors.provider import ProviderError
+
+        if isinstance(e, VeluneError):
+            self.console.print(render_error(e))
+        elif isinstance(e, ProviderError):
+            self.console.print(render_provider_error(e))
+        else:
+            self.console.print(render_unexpected_error(e))
+
+    async def _close_session(self, ui: Any, ui_task: asyncio.Task | None) -> None:
+        """Stop what the session started: background work, servers, the UI, then any update."""
+        from velune.cli.handlers import updates
+        from velune.cli.interactive import host as interactive_host
+        from velune.core.background import request_stop
+
+        request_stop()  # indexing and warm-up stop at their next safe point
+        watch = getattr(self, "_model_watch", None)
+        if watch:
+            watch.cancel()
+            await asyncio.gather(watch, return_exceptions=True)
+        interactive_host.uninstall(self._inline_flow)  # no-op if never installed
+        self._interrupts.uninstall()
+        try:
+            # Only a daemon Velune launched itself (/connect ollama) is stopped here.
+            from velune.providers.ollama_manager import stop_started_server
+
+            stop_started_server()
+        except Exception:
+            pass
+        try:
+            from velune.providers import engine_manager
+
+            if engine_manager.is_running():
+                await asyncio.to_thread(engine_manager.stop)
+        except Exception as exc:
+            _log.debug("Could not stop the Velune engine: %s", exc)
+        try:
+            await self._shutdown_repl()
+        finally:
+            if ui is not None:
+                ui.stop()
+                try:
+                    await ui_task
+                except Exception as exc:
+                    _report_ui_crash(exc)
+            # Last: the helper waits for this process (and every other Velune) to exit
+            # before it touches the installation.
+            updates.on_exit()
 
     def _print_interrupted_frame(self) -> None:
         self.console.print("[dim]╭─[/dim] [yellow]Generation interrupted[/yellow]")
@@ -1724,35 +1745,10 @@ class VeluneREPL:
             self.console.print("[dim]→ Run [bold]/connect[/bold] to configure a model.[/dim]")
             return
 
-        # PrePrompt hook — may inject context or transform the user message
-        try:
-            from velune.context.mentions import build_mention_context, parse_mentions
-
-            workspace = Path(self.container.get("runtime.workspace") or ".")
-            cleaned_text, mentioned_files, _unresolved = parse_mentions(text, workspace)
-            if mentioned_files:
-                text = cleaned_text
-                mention_context = build_mention_context(mentioned_files)
-                if mention_context:
-                    self._conversation.append({"role": "system", "content": mention_context})
-
-            _hook_pre = await self._hook_dispatcher.dispatch_user_prompt(
-                user_prompt=text,
-                session_id=self._episodic_session_id or self._hook_dispatcher.session_id,
-            )
-            if _hook_pre.transformed_prompt:
-                text = _hook_pre.transformed_prompt
-            if _hook_pre.system_message:
-                self._conversation.append({"role": "system", "content": _hook_pre.system_message})
-            if _hook_pre.blocked:
-                if _hook_pre.block_reason:
-                    self.console.print(
-                        f"[yellow]Prompt blocked by hook:[/yellow] {_hook_pre.block_reason}"
-                    )
-                return
-
-        except Exception as exc:
-            _log.debug("Mention resolution error (non-fatal): %s", exc)
+        prepared = await self._prepare_prompt(text)
+        if prepared is None:
+            return
+        text = prepared
 
         # Near the context limit: summarize older messages before this turn is
         # assembled. Failures are swallowed inside; the turn always proceeds.
@@ -1820,167 +1816,11 @@ class VeluneREPL:
             local=bool(model.is_local),
         )
 
-        # Native tool loop first (models that support function calling can act
-        # on the workspace); returns None when unsupported/disabled, in which
-        # case the legacy streaming path below is used unchanged.
-        #
-        # Wrapped in a fallback loop: a provider/connectivity failure (not a
-        # "this model can't do tools" rejection — see TurnProviderError) on a
-        # turn that hasn't executed any tool yet is safe to silently retry
-        # against the next configured provider, rather than surfacing a raw
-        # error to the user for an outage they had no part in. Once a tool has
-        # run, side effects are already real, so that case still surfaces as
-        # a hard error instead of risking a silent replay elsewhere.
-        from velune.cli.handlers.tool_chat import TurnProviderError, run_tool_chat
-        from velune.core.errors.provider import (
-            ModelNotFoundError,
-            ProviderAuthenticationError,
-            ProviderConnectionError,
-            ProviderTimeoutError,
-            RateLimitError,
-        )
-
-        tried_provider_ids = {provider.provider_id}
-        # Decided once, from the model the user picked: a local turn stays local
-        # for every fallback step, not just the first.
-        local_only = bool(model.is_local)
-        while True:
-            try:
-                loop_result = await run_tool_chat(
-                    self, model, provider, request, intent_confidence=intent_confidence
-                )
-                if loop_result is not None:
-                    if loop_result.stop_reason == "interrupted":
-                        self._record_usage(model, loop_result.usage)
-                        self._stats.interrupted += 1
-                        self.console.print()
-                        self._print_interrupted_frame()
-                        # Tools that already ran changed the workspace. Keep the user
-                        # turn and the record of those side effects; only a turn that
-                        # did nothing at all is safe to erase.
-                        if loop_result.invocations:
-                            from velune.orchestration.tool_loop import format_tool_activity
-
-                            activity = format_tool_activity(loop_result.invocations)
-                            if activity:
-                                self._conversation.append(
-                                    {
-                                        "role": "tool",
-                                        "content": activity + "\n[turn interrupted by user]",
-                                    }
-                                )
-                            self._autosave(force=True)
-                        elif self._conversation and self._conversation[-1].get("role") == "user":
-                            self._conversation.pop()
-                        return
-                    assistant_text = loop_result.content
-                    usage = loop_result.usage
-
-                    # Persist what the tools actually did. Previously only the final
-                    # assistant text survived the turn, so on the next prompt the model
-                    # had no record that it had read a file or run a command — and read
-                    # the same files again, every turn.
-                    if loop_result.invocations:
-                        from velune.orchestration.tool_loop import format_tool_activity
-
-                        activity = format_tool_activity(loop_result.invocations)
-                        if activity:
-                            self._conversation.append({"role": "tool", "content": activity})
-
-                    if loop_result.stop_reason == "max_turns" and not assistant_text.strip():
-                        assistant_text = (
-                            "[Velune] The tool loop reached its turn limit before the model "
-                            "produced a final answer. Partial work may have been applied — "
-                            "see the tool activity above."
-                        )
-                        self.console.print(f"[yellow]{assistant_text}[/yellow]")
-                    elif not assistant_text.strip():
-                        # A turn can legitimately finish with no text at all —
-                        # e.g. the provider's last turn was tool-calls only,
-                        # with no accompanying explanation. Silently recording
-                        # an empty assistant turn is confusing both in the
-                        # transcript and in token accounting (0 tokens looks
-                        # identical to "still running"); say so explicitly.
-                        assistant_text = (
-                            "[Velune] The model finished this turn without returning any text."
-                            + (" See the tool activity above." if loop_result.invocations else "")
-                        )
-                else:
-                    render = await self._stream_renderer.render(provider, request)
-                    full_content = render.full_content
-                    usage = render.usage
-                    interrupted = render.interrupted
-
-                    if interrupted:
-                        self._record_usage(model, usage)
-                        self._stats.interrupted += 1
-                        self.console.print()
-                        self._print_interrupted_frame()
-                        partial = "".join(full_content)
-                        if partial.strip():
-                            self._conversation.append(
-                                {
-                                    "role": "assistant",
-                                    "content": partial + "\n\n[response interrupted]",
-                                }
-                            )
-                        else:
-                            if self._conversation and self._conversation[-1].get("role") == "user":
-                                self._conversation.pop()
-                        return
-
-                    assistant_text = "".join(full_content)
-                break
-            except (
-                TurnProviderError,
-                ProviderConnectionError,
-                ProviderAuthenticationError,
-                RateLimitError,
-                ModelNotFoundError,
-                ProviderTimeoutError,
-            ) as exc:
-                # The legacy StreamRenderer path never executes tools, so a
-                # bare provider exception from it is always safe to retry
-                # elsewhere; TurnProviderError carries that verdict explicitly
-                # for the tool-loop path, where it isn't always true. A raw
-                # ModelNotFoundError (404) or ProviderTimeoutError (no
-                # response within budget) reaching here directly, rather than
-                # wrapped in TurnProviderError, means it came from the legacy
-                # path too, so it is likewise always safe to retry elsewhere.
-                safe = exc.safe_to_retry_elsewhere if isinstance(exc, TurnProviderError) else True
-                original = exc.original if isinstance(exc, TurnProviderError) else exc
-                self._stats.failed_requests += 1
-                if isinstance(exc, TurnProviderError):
-                    self._record_usage(model, exc.usage)
-                if not safe:
-                    raise original
-                fallback = self._next_fallback_candidate(tried_provider_ids, local_only=local_only)
-                if fallback is None:
-                    raise original
-                model, provider = fallback
-                tried_provider_ids.add(provider.provider_id)
-                request = request.model_copy(update={"model_id": model.model_id})
-                self.console.print(
-                    f"[dim]{original}[/dim]\n"
-                    f"[yellow]Falling back to {model.model_id} "
-                    f"({model.provider_id})...[/yellow]"
-                )
-            except Exception:
-                self._stats.failed_requests += 1
-                raise
-
-        try:
-            _hook_msg = await self._hook_dispatcher.dispatch_message_display(
-                message=assistant_text,
-                role="assistant",
-                session_id=self._episodic_session_id or self._hook_dispatcher.session_id,
-            )
-            if _hook_msg.transformed_message:
-                assistant_text = _hook_msg.transformed_message
-            if _hook_msg.system_message:
-                self.console.print(f"[dim]{_hook_msg.system_message}[/dim]")
-        except Exception as exc:
-            _log.debug("MessageDisplay hook error (non-fatal): %s", exc)
+        answered = await self._run_with_fallback(model, provider, request, intent_confidence)
+        if answered is None:
+            return  # interrupted; already reported and recorded
+        model, assistant_text, usage = answered
+        assistant_text = await self._apply_display_hook(assistant_text)
 
         self._conversation.append({"role": "assistant", "content": assistant_text})
         try:
@@ -2019,6 +1859,233 @@ class VeluneREPL:
                 name="emit_turn_events",
             )
         )
+
+    async def _prepare_prompt(self, text: str) -> str | None:
+        """Resolve @file mentions and run the prompt hooks. None means a hook blocked it."""
+        try:
+            from velune.context.mentions import build_mention_context, parse_mentions
+
+            workspace = Path(self.container.get("runtime.workspace") or ".")
+            cleaned_text, mentioned_files, _unresolved = parse_mentions(text, workspace)
+            if mentioned_files:
+                text = cleaned_text
+                mention_context = build_mention_context(mentioned_files)
+                if mention_context:
+                    self._conversation.append({"role": "system", "content": mention_context})
+
+            _hook_pre = await self._hook_dispatcher.dispatch_user_prompt(
+                user_prompt=text,
+                session_id=self._episodic_session_id or self._hook_dispatcher.session_id,
+            )
+            if _hook_pre.transformed_prompt:
+                text = _hook_pre.transformed_prompt
+            if _hook_pre.system_message:
+                self._conversation.append({"role": "system", "content": _hook_pre.system_message})
+            if _hook_pre.blocked:
+                if _hook_pre.block_reason:
+                    self.console.print(
+                        f"[yellow]Prompt blocked by hook:[/yellow] {_hook_pre.block_reason}"
+                    )
+                return None
+        except Exception as exc:
+            _log.debug("Mention resolution error (non-fatal): %s", exc)
+        return text
+
+    async def _run_with_fallback(
+        self,
+        model: ModelDescriptor,
+        provider: ModelProvider,
+        request: Any,
+        intent_confidence: Any,
+    ) -> tuple[ModelDescriptor, str, Any] | None:
+        """Answer the turn, moving to another provider when that is safe.
+
+        Returns the model that answered, its text and usage, or None when interrupted.
+        """
+        # Native tool loop first (models that support function calling can act
+        # on the workspace); returns None when unsupported/disabled, in which
+        # case the legacy streaming path below is used unchanged.
+        #
+        # Wrapped in a fallback loop: a provider/connectivity failure (not a
+        # "this model can't do tools" rejection — see TurnProviderError) on a
+        # turn that hasn't executed any tool yet is safe to silently retry
+        # against the next configured provider, rather than surfacing a raw
+        # error to the user for an outage they had no part in. Once a tool has
+        # run, side effects are already real, so that case still surfaces as
+        # a hard error instead of risking a silent replay elsewhere.
+        from velune.cli.handlers.tool_chat import TurnProviderError
+        from velune.core.errors.provider import (
+            ModelNotFoundError,
+            ProviderAuthenticationError,
+            ProviderConnectionError,
+            ProviderTimeoutError,
+            RateLimitError,
+        )
+
+        tried_provider_ids = {provider.provider_id}
+        # Decided once, from the model the user picked: a local turn stays local
+        # for every fallback step, not just the first.
+        local_only = bool(model.is_local)
+        while True:
+            try:
+                reply = await self._answer_once(model, provider, request, intent_confidence)
+                return None if reply is None else (model, *reply)
+            except (
+                TurnProviderError,
+                ProviderConnectionError,
+                ProviderAuthenticationError,
+                RateLimitError,
+                ModelNotFoundError,
+                ProviderTimeoutError,
+            ) as exc:
+                # The legacy StreamRenderer path never executes tools, so a
+                # bare provider exception from it is always safe to retry
+                # elsewhere; TurnProviderError carries that verdict explicitly
+                # for the tool-loop path, where it isn't always true. A raw
+                # ModelNotFoundError (404) or ProviderTimeoutError (no
+                # response within budget) reaching here directly, rather than
+                # wrapped in TurnProviderError, means it came from the legacy
+                # path too, so it is likewise always safe to retry elsewhere.
+                safe = exc.safe_to_retry_elsewhere if isinstance(exc, TurnProviderError) else True
+                original = exc.original if isinstance(exc, TurnProviderError) else exc
+                self._stats.failed_requests += 1
+                if isinstance(exc, TurnProviderError):
+                    self._record_usage(model, exc.usage)
+                if not safe:
+                    raise original
+                fallback = self._next_fallback_candidate(tried_provider_ids, local_only=local_only)
+                if fallback is None:
+                    raise original
+                model, provider = fallback
+                tried_provider_ids.add(provider.provider_id)
+                request = request.model_copy(update={"model_id": model.model_id})
+                self.console.print(
+                    f"[dim]{original}[/dim]\n"
+                    f"[yellow]Falling back to {model.model_id} "
+                    f"({model.provider_id})...[/yellow]"
+                )
+            except Exception:
+                self._stats.failed_requests += 1
+                raise
+
+    async def _answer_once(
+        self,
+        model: ModelDescriptor,
+        provider: ModelProvider,
+        request: Any,
+        intent_confidence: Any,
+    ) -> tuple[str, Any] | None:
+        """One attempt with one model: the tool loop, or a plain reply when it has no tools."""
+        from velune.cli.handlers.tool_chat import run_tool_chat
+
+        loop_result = await run_tool_chat(
+            self, model, provider, request, intent_confidence=intent_confidence
+        )
+        if loop_result is not None:
+            return self._finish_tool_turn(model, loop_result)
+        return await self._stream_reply(model, provider, request)
+
+    def _finish_tool_turn(self, model: ModelDescriptor, loop_result: Any) -> tuple[str, Any] | None:
+        """Record what the tool loop did. Returns (text, usage), or None when interrupted."""
+        if loop_result.stop_reason == "interrupted":
+            self._record_usage(model, loop_result.usage)
+            self._stats.interrupted += 1
+            self.console.print()
+            self._print_interrupted_frame()
+            # Tools that already ran changed the workspace. Keep the user
+            # turn and the record of those side effects; only a turn that
+            # did nothing at all is safe to erase.
+            if loop_result.invocations:
+                from velune.orchestration.tool_loop import format_tool_activity
+
+                activity = format_tool_activity(loop_result.invocations)
+                if activity:
+                    self._conversation.append(
+                        {
+                            "role": "tool",
+                            "content": activity + "\n[turn interrupted by user]",
+                        }
+                    )
+                self._autosave(force=True)
+            elif self._conversation and self._conversation[-1].get("role") == "user":
+                self._conversation.pop()
+            return None
+        assistant_text = loop_result.content
+
+        # Persist what the tools actually did. Previously only the final
+        # assistant text survived the turn, so on the next prompt the model
+        # had no record that it had read a file or run a command — and read
+        # the same files again, every turn.
+        if loop_result.invocations:
+            from velune.orchestration.tool_loop import format_tool_activity
+
+            activity = format_tool_activity(loop_result.invocations)
+            if activity:
+                self._conversation.append({"role": "tool", "content": activity})
+
+        if loop_result.stop_reason == "max_turns" and not assistant_text.strip():
+            assistant_text = (
+                "[Velune] The tool loop reached its turn limit before the model "
+                "produced a final answer. Partial work may have been applied — "
+                "see the tool activity above."
+            )
+            self.console.print(f"[yellow]{assistant_text}[/yellow]")
+        elif not assistant_text.strip():
+            # A turn can legitimately finish with no text at all —
+            # e.g. the provider's last turn was tool-calls only,
+            # with no accompanying explanation. Silently recording
+            # an empty assistant turn is confusing both in the
+            # transcript and in token accounting (0 tokens looks
+            # identical to "still running"); say so explicitly.
+            assistant_text = "[Velune] The model finished this turn without returning any text." + (
+                " See the tool activity above." if loop_result.invocations else ""
+            )
+        return assistant_text, loop_result.usage
+
+    async def _stream_reply(
+        self, model: ModelDescriptor, provider: ModelProvider, request: Any
+    ) -> tuple[str, Any] | None:
+        """Stream a reply without tools. Returns (text, usage), or None when interrupted."""
+        render = await self._stream_renderer.render(provider, request)
+        full_content = render.full_content
+        usage = render.usage
+        interrupted = render.interrupted
+
+        if interrupted:
+            self._record_usage(model, usage)
+            self._stats.interrupted += 1
+            self.console.print()
+            self._print_interrupted_frame()
+            partial = "".join(full_content)
+            if partial.strip():
+                self._conversation.append(
+                    {
+                        "role": "assistant",
+                        "content": partial + "\n\n[response interrupted]",
+                    }
+                )
+            else:
+                if self._conversation and self._conversation[-1].get("role") == "user":
+                    self._conversation.pop()
+            return None
+
+        return "".join(full_content), usage
+
+    async def _apply_display_hook(self, assistant_text: str) -> str:
+        """Let a MessageDisplay hook change the reply before it is stored."""
+        try:
+            _hook_msg = await self._hook_dispatcher.dispatch_message_display(
+                message=assistant_text,
+                role="assistant",
+                session_id=self._episodic_session_id or self._hook_dispatcher.session_id,
+            )
+            if _hook_msg.transformed_message:
+                assistant_text = _hook_msg.transformed_message
+            if _hook_msg.system_message:
+                self.console.print(f"[dim]{_hook_msg.system_message}[/dim]")
+        except Exception as exc:
+            _log.debug("MessageDisplay hook error (non-fatal): %s", exc)
+        return assistant_text
 
     # ------------------------------------------------------------------
     # Thin _cmd_* delegation stubs — all logic lives in handlers/
