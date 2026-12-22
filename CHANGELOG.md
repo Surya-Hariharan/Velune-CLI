@@ -8,6 +8,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Removed
+
+- Code that nothing called, including the pull request read and list methods and the issue comment
+  method of the GitHub and GitLab clients. No command or tool behaves differently.
+
 ## [0.10.0] - Unreleased
 
 ### Added

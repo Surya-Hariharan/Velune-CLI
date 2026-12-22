@@ -12,7 +12,6 @@ from velune.integrations.base import (
     AuthenticationError,
     BaseGitProvider,
     GitProviderError,
-    IssueComment,
     IssueInfo,
     PRInfo,
     RateLimitError,
@@ -52,5 +51,4 @@ __all__ = [
     "ResourceNotFoundError",
     "PRInfo",
     "IssueInfo",
-    "IssueComment",
 ]

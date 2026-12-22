@@ -24,7 +24,6 @@ from velune.integrations.base import (
     AuthenticationError,
     BaseGitProvider,
     GitProviderError,
-    IssueComment,
     IssueInfo,
     PRInfo,
     RateLimitError,
@@ -78,47 +77,6 @@ class GitHubProvider(BaseGitProvider):
             provider="github",
         )
 
-    async def get_pr(self, repo: str, pr_number: int) -> PRInfo:
-        data = await self._get(f"/repos/{repo}/pulls/{pr_number}")
-        merged = data.get("merged", False)
-        state = "merged" if merged else data["state"]
-        return PRInfo(
-            number=data["number"],
-            title=data["title"],
-            url=data["html_url"],
-            state=state,
-            head=data["head"]["ref"],
-            base=data["base"]["ref"],
-            draft=data.get("draft", False),
-            body=data.get("body") or "",
-            provider="github",
-        )
-
-    async def list_prs(
-        self,
-        repo: str,
-        state: str = "open",
-        head: str | None = None,
-    ) -> list[PRInfo]:
-        params: dict = {"state": state, "per_page": 100}
-        if head:
-            params["head"] = head
-        data = await self._get(f"/repos/{repo}/pulls", params=params)
-        return [
-            PRInfo(
-                number=pr["number"],
-                title=pr["title"],
-                url=pr["html_url"],
-                state=pr["state"],
-                head=pr["head"]["ref"],
-                base=pr["base"]["ref"],
-                draft=pr.get("draft", False),
-                body=pr.get("body") or "",
-                provider="github",
-            )
-            for pr in data
-        ]
-
     # ------------------------------------------------------------------
     # Issues
     # ------------------------------------------------------------------
@@ -134,24 +92,6 @@ class GitHubProvider(BaseGitProvider):
             labels=[lbl["name"] for lbl in data.get("labels", [])],
             assignees=[u["login"] for u in data.get("assignees", [])],
             provider="github",
-        )
-
-    async def comment_on_issue(
-        self,
-        repo: str,
-        issue_number: int,
-        body: str,
-    ) -> IssueComment:
-        data = await self._post(
-            f"/repos/{repo}/issues/{issue_number}/comments",
-            {"body": body},
-        )
-        return IssueComment(
-            comment_id=data["id"],
-            body=data["body"],
-            url=data["html_url"],
-            created_at=data.get("created_at", ""),
-            author=data.get("user", {}).get("login", ""),
         )
 
     # ------------------------------------------------------------------

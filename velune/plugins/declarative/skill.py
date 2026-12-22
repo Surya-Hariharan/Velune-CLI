@@ -83,41 +83,6 @@ class PluginSkill:
         return f"## Skill: {title}\n\n{self.body}"
 
     @property
-    def full_context_block(self) -> str:
-        """Extended context block including references/ and examples/ content.
-
-        Use this when the user explicitly asks for deep context or when the
-        task is clearly in this skill's domain and references would help.
-        """
-        parts = [self.context_block]
-
-        if self.references_dir.exists():
-            for ref in sorted(self.references_dir.glob("*.md")):
-                try:
-                    text = ref.read_text(encoding="utf-8").strip()
-                    if text:
-                        parts.append(f"### Reference: {ref.stem}\n\n{text}")
-                except OSError:
-                    pass
-
-        if self.examples_dir.exists():
-            for ex in sorted(self.examples_dir.iterdir()):
-                if ex.is_file() and ex.suffix in (".md", ".py", ".sh", ".js", ".ts", ".json"):
-                    try:
-                        text = ex.read_text(encoding="utf-8").strip()
-                        if text:
-                            lang = ex.suffix.lstrip(".")
-                            parts.append(f"### Example: {ex.name}\n\n```{lang}\n{text}\n```")
-                    except OSError:
-                        pass
-
-        return "\n\n---\n\n".join(parts)
-
-    @property
-    def has_references(self) -> bool:
-        return self.references_dir.exists() and any(self.references_dir.iterdir())
-
-    @property
     def help_label(self) -> str:
         return f"(plugin:{self.plugin_name})"
 

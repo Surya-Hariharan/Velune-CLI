@@ -104,10 +104,6 @@ class OpenAIStreamToolAccumulator:
             if fn.get("arguments"):
                 slot["arguments"] += fn["arguments"]
 
-    @property
-    def has_calls(self) -> bool:
-        return bool(self._slots)
-
     def finalize(self) -> list[ToolCall] | None:
         if not self._slots:
             return None
@@ -152,10 +148,6 @@ class AnthropicStreamToolAccumulator:
     def on_input_json_delta(self, index: int, partial_json: str) -> None:
         if index in self._blocks:
             self._blocks[index]["partial_json"] += partial_json or ""
-
-    @property
-    def has_calls(self) -> bool:
-        return bool(self._blocks)
 
     def finalize(self) -> list[ToolCall] | None:
         if not self._blocks:

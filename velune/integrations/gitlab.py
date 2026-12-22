@@ -26,7 +26,6 @@ from velune.integrations.base import (
     AuthenticationError,
     BaseGitProvider,
     GitProviderError,
-    IssueComment,
     IssueInfo,
     PRInfo,
     RateLimitError,
@@ -71,27 +70,6 @@ class GitLabProvider(BaseGitProvider):
         data = await self._post(f"/projects/{project_id}/merge_requests", payload)
         return self._mr_to_prinfo(data)
 
-    async def get_pr(self, repo: str, pr_number: int) -> PRInfo:
-        """Fetch a merge request by IID."""
-        project_id = self._encode_project(repo)
-        data = await self._get(f"/projects/{project_id}/merge_requests/{pr_number}")
-        return self._mr_to_prinfo(data)
-
-    async def list_prs(
-        self,
-        repo: str,
-        state: str = "open",
-        head: str | None = None,
-    ) -> list[PRInfo]:
-        project_id = self._encode_project(repo)
-        # GitLab uses "opened" not "open"
-        gl_state = "opened" if state == "open" else state
-        params: dict = {"state": gl_state, "per_page": 100}
-        if head:
-            params["source_branch"] = head
-        data = await self._get(f"/projects/{project_id}/merge_requests", params=params)
-        return [self._mr_to_prinfo(mr) for mr in data]
-
     # ------------------------------------------------------------------
     # Issues
     # ------------------------------------------------------------------
@@ -108,25 +86,6 @@ class GitLabProvider(BaseGitProvider):
             labels=data.get("labels", []),
             assignees=[u["username"] for u in data.get("assignees", [])],
             provider="gitlab",
-        )
-
-    async def comment_on_issue(
-        self,
-        repo: str,
-        issue_number: int,
-        body: str,
-    ) -> IssueComment:
-        project_id = self._encode_project(repo)
-        data = await self._post(
-            f"/projects/{project_id}/issues/{issue_number}/notes",
-            {"body": body},
-        )
-        return IssueComment(
-            comment_id=data["id"],
-            body=data["body"],
-            url=data.get("noteable_url", ""),
-            created_at=data.get("created_at", ""),
-            author=data.get("author", {}).get("username", ""),
         )
 
     # ------------------------------------------------------------------

@@ -143,10 +143,6 @@ class DockerSandbox:
         return self._session_id
 
     @property
-    def session_api_key(self) -> str:
-        return self._session_api_key
-
-    @property
     def status(self) -> str:
         """Return container status: running, paused, stopped, or unknown."""
         if not self._started or self._container is None:

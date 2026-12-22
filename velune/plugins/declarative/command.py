@@ -45,11 +45,6 @@ class PluginCommand:
     source_file: Path = field(default_factory=Path)
 
     @property
-    def full_name(self) -> str:
-        """Canonical name: same as ``name`` (no namespace — keeps it simple)."""
-        return self.name
-
-    @property
     def help_label(self) -> str:
         """Label shown in /help: "(plugin:name)"."""
         return f"(plugin:{self.plugin_name})"

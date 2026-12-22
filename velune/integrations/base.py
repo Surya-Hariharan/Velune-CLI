@@ -68,17 +68,6 @@ class IssueInfo:
     provider: str = ""
 
 
-@dataclass
-class IssueComment:
-    """A comment posted on an issue or PR."""
-
-    comment_id: int
-    body: str
-    url: str
-    created_at: str = ""
-    author: str = ""
-
-
 # ---------------------------------------------------------------------------
 # Abstract provider
 # ---------------------------------------------------------------------------
@@ -141,41 +130,10 @@ class BaseGitProvider(ABC):
             PRInfo with the newly created PR/MR details.
         """
 
-    @abstractmethod
-    async def get_pr(self, repo: str, pr_number: int) -> PRInfo:
-        """Fetch details of an existing PR/MR."""
-
-    @abstractmethod
-    async def list_prs(
-        self,
-        repo: str,
-        state: str = "open",
-        head: str | None = None,
-    ) -> list[PRInfo]:
-        """List PRs/MRs for a repo, optionally filtered by state or head branch."""
-
     # ── Issues ──────────────────────────────────────────────────────────────
 
     @abstractmethod
     async def get_issue(self, repo: str, issue_number: int) -> IssueInfo:
         """Fetch an issue by number."""
-
-    @abstractmethod
-    async def comment_on_issue(
-        self,
-        repo: str,
-        issue_number: int,
-        body: str,
-    ) -> IssueComment:
-        """Post a comment on an issue or PR thread.
-
-        Args:
-            repo:         "owner/repo" or "namespace/project".
-            issue_number: Issue or PR number.
-            body:         Markdown comment body.
-
-        Returns:
-            IssueComment with the created comment's metadata.
-        """
 
     # ── Push (via git CLI, not HTTP) is handled by GitPushTool ─────────────

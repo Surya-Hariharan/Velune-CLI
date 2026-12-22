@@ -68,21 +68,6 @@ class ProviderManager:
 
             return ProviderHealth.OFFLINE
 
-    async def check_all_health(self) -> dict[str, ProviderHealth]:
-        """Concurrently check the health of all registered and available providers."""
-        available = self.registry.list_available_providers()
-        tasks = [self.initialize_provider(pid) for pid in available]
-        results = await asyncio.gather(*tasks, return_exceptions=True)
-
-        health_map = {}
-        for pid, res in zip(available, results, strict=False):
-            if isinstance(res, Exception):
-                logger.error("Failed to check health for %s: %s", pid, res)
-                health_map[pid] = ProviderHealth.OFFLINE
-            else:
-                health_map[pid] = res
-        return health_map
-
     async def shutdown_all(self) -> None:
         """Shutdown all providers gracefully."""
         await self.registry.shutdown_all()

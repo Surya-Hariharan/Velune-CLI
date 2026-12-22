@@ -338,8 +338,6 @@ def bootstrap_level(command: str | None) -> str:
 
 PANEL_ORDER: tuple[str, ...] = (_CORE, _WORKSPACE, _SETUP, _ANALYTICS, _DIAG, _RECOVERY)
 
-BUILTIN_COMMAND_MODULES: Sequence[str] = tuple(dict.fromkeys(spec.module for spec in COMMAND_SPECS))
-
 
 def discover_plugin_entry_points(group: str = "velune.commands") -> list[EntryPoint]:
     """Return third-party command extension entry points."""

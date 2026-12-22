@@ -48,10 +48,6 @@ class BM25Retriever:
         self._idf: dict[str, float] | None = None
         self._lock = threading.Lock()
 
-    @property
-    def index_size(self) -> int:
-        return len(self.documents)
-
     def add_documents(self, docs: list[RetrievalDocument]) -> None:
         self.add_documents_batch(docs)
 
