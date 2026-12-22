@@ -14,15 +14,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - **Velune engine (experimental, Windows x64, no download yet).** `/connect velune-engine` runs mixture-of-experts models
   larger than the GPU by streaming them from RAM and SSD. It is based on the Magnitude inference engine (Apache-2.0,
-  Magnitude AI Inc.); the source is in `engine/` and has to be built with `scripts/build_engine.py`. Velune starts it on
+  Magnitude AI Inc.); its source is not part of this repository, so there
+  is nothing to build from a checkout. Velune starts it on
   loopback with a random token and stops it on exit. Only `inkling-2-mini` has been tested end to end.
 - `velune models resources` previews machine-specific RAM and VRAM budgets. Use `--save` to apply
   them to the private engine. The optional `[nvml]` extra enables NVIDIA activity monitoring,
   round pacing and energy measurements where supported. Expert balancing can shift eligible
   cache misses to the CPU and withdraw that preference when decoding slows down.
   Pacing can reduce throughput. GPU savings against Ollama remain unverified.
-- The source checkout includes a guarded Windows build and a single-pair comparison tool.
-  See the [engine guide](engine/README.md) and [benchmark notes](engine/moe-efficiency-audit.md).
 - **Tell Velune what to remember.** `/memory add` saves something for this project, `--user` for every project, and
   `--pin` sends it with every message. `/memory` opens a browser to edit, pin, move or delete what is saved, and
   `velune memory` does the same in the terminal.

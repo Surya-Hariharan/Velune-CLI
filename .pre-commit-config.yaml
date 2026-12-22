@@ -20,14 +20,10 @@ repos:
     rev: v4.5.0
     hooks:
       - id: trailing-whitespace
-        exclude: ^engine/
       - id: end-of-file-fixer
-        exclude: ^engine/
       - id: check-yaml
       - id: check-added-large-files
         args: ["--maxkb=1000"]
-        # Test vocabularies, planner fixtures and large Rust sources.
-        exclude: ^engine/
       - id: check-merge-conflict
       - id: detect-private-key
 

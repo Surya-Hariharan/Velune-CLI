@@ -287,15 +287,13 @@ def _require_pacing(*, balance: bool = False) -> None:
         capabilities = json.loads(result.stdout)["capabilities"]
         if balance and "expert_balance_v1" not in capabilities:
             raise ProviderConnectionError(
-                "This engine lacks expert balancing. Rebuild it with scripts/build_engine.py."
+                "This engine lacks expert balancing. Install a newer engine build."
             )
         if "round_pacing_v1" in capabilities:
             return
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
         raise ProviderConnectionError("Could not verify the engine's pacing support.") from exc
-    raise ProviderConnectionError(
-        "This engine predates GPU pacing. Rebuild it with scripts/build_engine.py."
-    )
+    raise ProviderConnectionError("This engine predates GPU pacing. Install a newer engine build.")
 
 
 def _watch(running: _Running, guard: resources.PressureGuard, duty_path: Path | None) -> None:

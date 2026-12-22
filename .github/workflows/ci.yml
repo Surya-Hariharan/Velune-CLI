@@ -91,17 +91,6 @@ jobs:
           # which are installed normally and audited as usual.
           pip-audit --skip-editable
 
-      - name: Audit Rust dependencies
-        run: |
-          version="0.23.0"
-          asset="cargo-audit-x86_64-unknown-linux-gnu-v${version}"
-          sha256="b77993532b253fcbf550996d7716465ec3d734d4e74e7f87bfb65a19add0fb59"
-          curl -fsSL -o "$RUNNER_TEMP/$asset.tgz" \
-            "https://github.com/rustsec/rustsec/releases/download/cargo-audit/v${version}/$asset.tgz"
-          echo "$sha256  $RUNNER_TEMP/$asset.tgz" | sha256sum --check --strict
-          tar -xzf "$RUNNER_TEMP/$asset.tgz" -C "$RUNNER_TEMP" "$asset/cargo-audit"
-          "$RUNNER_TEMP/$asset/cargo-audit" audit --file engine/Cargo.lock
-
       - name: Verify lockfile reproducibility
         # `uv.lock` pins the exact resolved dependency graph (versions +
         # hashes) so a dev machine, CI, and a release build all resolve
