@@ -347,7 +347,7 @@ def _in_user_site(location: Path) -> bool:
         return False
     try:
         user_site = site.getusersitepackages()
-    except Exception:  # noqa: BLE001 - site can fail in odd embedded interpreters
+    except Exception:
         return False
     if not user_site:
         return False

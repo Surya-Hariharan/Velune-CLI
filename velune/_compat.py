@@ -38,7 +38,7 @@ else:  # pragma: no cover - exercised only on Python 3.10
         __str__ = str.__str__
 
         @staticmethod
-        def _generate_next_value_(name, start, count, last_values):  # noqa: N805
+        def _generate_next_value_(name, start, count, last_values):
             return name.lower()
 
 

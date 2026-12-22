@@ -37,7 +37,7 @@ HOW_TO_GET = (
     "https://github.com/Surya-Hariharan/Velune-CLI/tree/main/engine. "
     f"Use {ENGINE_DIR_ENV} for a custom folder."
 )
-_TOKEN_ENV = "VELUNE_ENGINE_TOKEN"  # noqa: S105 - the variable's name, not a secret
+_TOKEN_ENV = "VELUNE_ENGINE_TOKEN"
 _READY_PREFIX = "VELUNE_ENGINE_READY "
 _DUTY_ENV = "VELUNE_ROUND_DUTY_FILE"
 #: The first start reads the hardware and scans for models.
@@ -375,7 +375,7 @@ def _start(policy: resources.ResourcePolicy | None = None) -> _Running:
                 ]
             )
         with log_path.open("wb") as log:
-            process = subprocess.Popen(  # noqa: S603 - fixed argv, no shell
+            process = subprocess.Popen(
                 command,
                 env=env,
                 stdin=subprocess.PIPE,

@@ -1,9 +1,9 @@
-"""The local-model engine behind ``/connect``: register, re-check and relocate.
+"""The local-model engine behind ``/connect``: register and re-check.
 
 Local models live on drives and behind servers that come and go. These
-commands are the recovery surface for that: register a model from a path,
-re-test one that is unavailable (drive reconnected, daemon restarted), and
-point a registration at a new location after a drive was remounted elsewhere.
+commands are the recovery surface for that: register a model from a path (a
+moved model is registered again from its new path), and re-test one that is
+unavailable (drive reconnected, daemon restarted).
 Velune never guesses a new location and never copies model files without an
 explicit confirmation that states the size.
 """
@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import shlex
 from typing import TYPE_CHECKING
 
 from velune.cli import design
@@ -27,7 +26,6 @@ REGISTER_USAGE = (
     "/connect ollama <path> [--name <model-name>]  — a .gguf file, a safetensors "
     "model folder, or an Ollama model store"
 )
-RELOCATE_USAGE = "/connect ollama → Point a model at a new location"
 
 
 # ---------------------------------------------------------------------------
@@ -384,11 +382,10 @@ async def _offer_to_serve(repl: VeluneREPL, store_root) -> bool:
     return result.ok
 
 
-async def _import_flow(repl: VeluneREPL, inspection, name: str | None, *, replaces=None):
+async def _import_flow(repl: VeluneREPL, inspection, name: str | None):
     """Confirm, import into Ollama, verify, then persist the registration.
 
-    *replaces* is an existing registration being relocated; it is only updated
-    once the import has succeeded, so a failed import leaves it untouched.
+    Nothing is saved until the import has succeeded.
     Returns the model name on success, else None.
     """
     from velune.cli.interactive import confirm, run_with_status
@@ -406,7 +403,7 @@ async def _import_flow(repl: VeluneREPL, inspection, name: str | None, *, replac
     registry = _registry(repl)
     if registry is None:
         return None
-    model_name = name or (replaces.model_id if replaces else suggest_model_name(inspection))
+    model_name = name or suggest_model_name(inspection)
     base = ollama_base_url()
     what = "convert and copy" if inspection.kind is PathKind.SAFETENSORS_DIR else "copy"
     repl.console.print(
@@ -458,8 +455,6 @@ async def _import_flow(repl: VeluneREPL, inspection, name: str | None, *, replac
         status=Availability.AVAILABLE,
         origin="user",
     )
-    if replaces is not None:
-        record.metadata["previous_source_path"] = replaces.source_path
     try:
         registry.local_models.upsert(record)
     except OSError as exc:
@@ -477,103 +472,9 @@ async def _import_flow(repl: VeluneREPL, inspection, name: str | None, *, replac
         f"[{design.MUTED}]Capabilities: "
         f"{', '.join(caps) if caps else 'not reported by Ollama — shown as unknown'}[/{design.MUTED}]"
     )
-    if model is not None and replaces is None:
+    if model is not None:
         if await confirm(f"Switch to {result.model_name} now?", default=True) is True:
             from velune.cli.handlers.model import activate_model
 
             await activate_model(repl, model)
     return result.model_name
-
-
-# ---------------------------------------------------------------------------
-# relocate
-# ---------------------------------------------------------------------------
-
-
-def _split_model_and_path(args: str) -> tuple[str, str]:
-    try:
-        parts = shlex.split(args, posix=False)
-    except ValueError:
-        parts = args.split()
-    if len(parts) < 2:
-        return (parts[0] if parts else ""), ""
-    model_id = parts[0]
-    path = args.strip()[len(model_id) :].strip().strip("\"'")
-    return model_id, path
-
-
-async def cmd_model_relocate(repl: VeluneREPL, args: str) -> None:
-    """Point a registered local model at a new storage location.
-
-    The previous configuration is kept until the new location has been
-    validated (and, for files, imported) successfully.
-    """
-    from velune.models.local_models import record_from_descriptor
-    from velune.providers.local_import import PathKind, inspect_path
-    from velune.providers.ollama_locations import OllamaLocationRegistry
-
-    model_id, raw_path = _split_model_and_path(args)
-    if not model_id or not raw_path:
-        repl.console.print(f"[{design.WARN}]Usage: {RELOCATE_USAGE}[/{design.WARN}]")
-        return
-    registry = _registry(repl)
-    if registry is None:
-        return
-    model = _find_model(registry, model_id)
-    if model is None or not model.is_local:
-        repl.console.print(
-            f"[{design.WARN}]{model_id} is not a registered local model.[/{design.WARN}] "
-            f"[{design.MUTED}]Use /connect ollama <path> to add one.[/{design.MUTED}]"
-        )
-        return
-    record = registry.registration(model.provider_id, model.model_id) or record_from_descriptor(
-        model
-    )
-
-    inspection = await asyncio.to_thread(inspect_path, raw_path)
-    repl.console.print(f"[{design.MUTED}]Detected:[/{design.MUTED}] {inspection.summary}")
-
-    if inspection.kind is PathKind.OLLAMA_STORE:
-        if model.model_id not in inspection.store_models:
-            listed = ", ".join(inspection.store_models[:6]) or "no models"
-            repl.console.print(
-                f"[{design.WARN}]{model.model_id} is not in that store (it has: {listed}).[/{design.WARN}] "
-                f"[{design.MUTED}]The previous location was kept.[/{design.MUTED}]"
-            )
-            return
-        added = OllamaLocationRegistry().add(inspection.path)
-        if not added.ok:
-            repl.console.print(f"[{design.DANGER}]{added.message}[/{design.DANGER}]")
-            return
-        previous = record.source_path
-        record.source_path = str(inspection.path)
-        record.source_kind = "ollama_store"
-        if previous and previous != record.source_path:
-            record.metadata["previous_source_path"] = previous
-        record.origin = "user"
-        try:
-            registry.local_models.upsert(record)
-        except OSError as exc:
-            repl.console.print(
-                f"[{design.DANGER}]Could not save the new location: {exc}[/{design.DANGER}]"
-            )
-            return
-        repl.console.print(
-            f"[{design.OK}]{model.model_id} now points at {inspection.path}.[/{design.OK}]"
-        )
-        await registry.refresh()
-        refreshed = registry.get(model.model_id, model.provider_id) or model
-        await cmd_model_recheck(repl, f"{refreshed.provider_id}/{refreshed.model_id}")
-        return
-
-    if inspection.kind is PathKind.GGUF_DIR:
-        chosen = await _choose_gguf(inspection)
-        if chosen is None:
-            return
-        inspection = await asyncio.to_thread(inspect_path, chosen)
-    if inspection.importable:
-        await _import_flow(repl, inspection, model.model_id, replaces=record)
-        return
-    repl.console.print(
-        f"[{design.MUTED}]The previous configuration was kept. {RELOCATE_USAGE}[/{design.MUTED}]"
-    )

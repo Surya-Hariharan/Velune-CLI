@@ -436,7 +436,7 @@ class InlineFlow:
                         aborted = True
                         raise FlowCancelled() from None
                     raise
-                except Exception as exc:  # noqa: BLE001 - shown, then re-raised
+                except Exception as exc:
                     stage.settle(ok=False, message=str(exc))
                     raise
                 good = is_ok(value) if is_ok is not None else bool(value)

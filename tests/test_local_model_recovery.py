@@ -275,44 +275,6 @@ async def test_prompt_is_kept_when_the_active_model_is_unavailable(env, monkeypa
 
 
 # ---------------------------------------------------------------------------
-# Relocation after the path changed
-# ---------------------------------------------------------------------------
-
-
-async def test_relocate_to_the_new_mount_point(env, monkeypatch):
-    from velune.cli.handlers.model_local import cmd_model_relocate
-
-    registry = make_registry(env, monkeypatch)
-    await registry.refresh()
-    registry.remember_local(registry.get(MODEL, "ollama"))
-    moved = env.tmp / "E_drive" / "models"
-    moved.parent.mkdir()
-    env.ssd.rename(moved)  # the OS mounted the SSD under a different path
-    await registry.refresh()
-
-    repl = fake_repl(registry)
-    await cmd_model_relocate(repl, f"{MODEL} {moved}")
-    record = env.local.get("ollama", MODEL)
-    assert record.source_path == str(moved)
-    assert record.metadata["previous_source_path"] == str(env.ssd)
-    assert is_available(registry.get(MODEL, "ollama"))
-
-
-async def test_relocate_to_a_store_without_the_model_keeps_the_old_path(env, monkeypatch):
-    from velune.cli.handlers.model_local import cmd_model_relocate
-
-    registry = make_registry(env, monkeypatch)
-    await registry.refresh()
-    registry.remember_local(registry.get(MODEL, "ollama"))
-    elsewhere = make_store(env.tmp / "other" / "models", ["llama3:8b"])
-
-    repl = fake_repl(registry)
-    await cmd_model_relocate(repl, f"{MODEL} {elsewhere}")
-    assert env.local.get("ollama", MODEL).source_path == str(env.ssd)
-    assert "not in that store" in repl.console.export_text()
-
-
-# ---------------------------------------------------------------------------
 # Registering a GGUF file through Ollama's import API
 # ---------------------------------------------------------------------------
 
@@ -426,24 +388,15 @@ async def test_register_gguf_imports_verifies_and_survives_restart(env, monkeypa
     assert restarted.get("tiny:latest", "ollama") is not None
 
 
-async def test_failed_import_leaves_the_previous_registration_unchanged(
-    env, monkeypatch, auto_confirm
-):
-    from velune.cli.handlers.model_local import cmd_model_relocate
-
-    registry = make_registry(env, monkeypatch)
-    await registry.refresh()
-    registry.remember_local(registry.get(MODEL, "ollama"))
-    before = env.local.get("ollama", MODEL)
+async def test_failed_import_registers_nothing_and_says_why(env, monkeypatch, auto_confirm):
+    from velune.cli.handlers.model_local import cmd_model_register
 
     env.fake.create_status = 500
     env.fake.create_error = "unsupported architecture"
-    gguf = write_gguf(env.tmp / "replacement.gguf")
-    repl = fake_repl(registry)
-    await cmd_model_relocate(repl, f"{MODEL} {gguf}")
+    repl = fake_repl(make_registry(env, monkeypatch))
+    await cmd_model_register(repl, str(write_gguf(env.tmp / "tiny.gguf")))
 
-    after = env.local.get("ollama", MODEL)
-    assert after.source_path == before.source_path and after.source_kind == before.source_kind
+    assert env.local.load() == []
     assert "unsupported architecture" in repl.console.export_text()
 
 
@@ -499,30 +452,6 @@ def test_registration_round_trips_every_field(tmp_path):
 # ---------------------------------------------------------------------------
 # Wrong paths, hostile files, and the cost of recovery
 # ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("kind", ["nonexistent", "plain_file"])
-async def test_relocating_to_a_wrong_path_keeps_the_old_registration(env, monkeypatch, kind):
-    from velune.cli.handlers.model_local import cmd_model_relocate
-
-    registry = make_registry(env, monkeypatch)
-    await registry.refresh()
-    registry.remember_local(registry.get(MODEL, "ollama"))
-    before = env.local.get("ollama", MODEL)
-
-    if kind == "nonexistent":
-        target = env.tmp / "typo" / "models"
-    else:
-        target = env.tmp / "notes.txt"
-        target.write_text("not a model store", encoding="utf-8")
-
-    repl = fake_repl(registry)
-    await cmd_model_relocate(repl, f"{MODEL} {target}")
-
-    after = env.local.get("ollama", MODEL)
-    assert after.source_path == before.source_path == str(env.ssd)
-    assert after.source_kind == before.source_kind
-    assert repl.console.export_text().strip(), "the user must be told why nothing changed"
 
 
 async def test_recovery_does_not_scan_the_blob_store(env, monkeypatch):

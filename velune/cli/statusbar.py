@@ -65,16 +65,12 @@ class StatusBarState:
     # Brief confirmation after Shift+Tab; shown until the monotonic deadline.
     mode_notice: str | None = None
     mode_notice_until: float = 0.0
-    profile_label: str | None = None  # kept for compat; no longer rendered
     context_pct: float = 0.0
     last_latency_ms: float | None = None
     last_tokens_per_sec: float | None = None
-    retrieval_note: str | None = None  # kept for compat; shown inline now
-    workspace_name: str | None = None  # kept for compat; shown in prompt
     exit_hint: bool = False
     context_used: int | None = None
     context_max: int | None = None
-    session_cost: float = 0.0  # kept for compat; use /stats to view
     provider_health: str | None = None  # "ok" | "degraded" | "down"
     bg_job_count: int = 0
     alert_count: int = 0

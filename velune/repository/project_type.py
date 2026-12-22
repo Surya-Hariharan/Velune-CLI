@@ -49,47 +49,8 @@ class ProjectProfile:
     entry_points: list[str]
     test_directories: list[str]
     config_files: list[str]
-    suggested_model_skill: str  # "coding" | "reasoning" | "balanced"
     context_hints: list[str]
-    system_prompt_addon: str
 
-
-PROJECT_SYSTEM_PROMPTS: dict[ProjectType, str] = {
-    ProjectType.PYTHON_FASTAPI: (
-        "This is a Python FastAPI project. When suggesting code changes, "
-        "prefer async/await patterns, Pydantic models for validation, "
-        "and dependency injection. Routes are in routers/. Models in models/."
-    ),
-    ProjectType.PYTHON_DJANGO: (
-        "This is a Django project. Follow Django conventions: fat models, "
-        "thin views, use Django ORM patterns, signals, and class-based views "
-        "where appropriate. Settings are in settings.py or settings/."
-    ),
-    ProjectType.PYTHON_FLASK: (
-        "This is a Flask project. Follow Flask patterns: blueprints for "
-        "routing, application factory pattern, SQLAlchemy for ORM if present."
-    ),
-    ProjectType.NODE_REACT: (
-        "This is a React frontend project. Prefer functional components "
-        "with hooks, TypeScript if tsconfig.json exists, and modern React "
-        "patterns. Components in src/components/."
-    ),
-    ProjectType.NODE_NEXTJS: (
-        "This is a Next.js project. Use App Router patterns if app/ exists, "
-        "Pages Router if pages/ exists. Server components by default, "
-        "client components only when needed."
-    ),
-    ProjectType.RUST: (
-        "This is a Rust project. Follow Rust idioms: ownership semantics, "
-        "Result/Option for error handling, no unwrap() in library code. "
-        "Check Cargo.toml for edition and features."
-    ),
-    ProjectType.GO: (
-        "This is a Go project. Follow Go conventions: simple interfaces, "
-        "error returns, goroutines and channels for concurrency. "
-        "Entry point is main.go or cmd/."
-    ),
-}
 
 _DISPLAY_NAMES: dict[ProjectType, str] = {
     ProjectType.PYTHON_FASTAPI: "Python / FastAPI",
@@ -136,8 +97,7 @@ class ProjectTypeDetector:
     All manifest/dependency-file reading is delegated to
     :class:`~velune.repository.technology_detector.TechnologyDetector` —
     this class only maps that single, canonical stack answer onto the
-    ``ProjectType`` enum and the presentation fields unique to it (system
-    prompt addon, context hints, entry points, test/config file probes).
+    ``ProjectType`` enum and the presentation fields unique to it (context hints, entry points, test/config file probes).
     """
 
     def detect(self, workspace: Path) -> ProjectProfile:
@@ -151,7 +111,6 @@ class ProjectTypeDetector:
         test_dirs = self._find_test_dirs(workspace)
         config_files = self._find_config_files(workspace, files)
         context_hints = self._build_context_hints(project_type)
-        system_prompt = PROJECT_SYSTEM_PROMPTS.get(project_type, "")
 
         return ProjectProfile(
             project_type=project_type,
@@ -161,9 +120,7 @@ class ProjectTypeDetector:
             entry_points=entry_points,
             test_directories=test_dirs,
             config_files=config_files,
-            suggested_model_skill="coding",
             context_hints=context_hints,
-            system_prompt_addon=system_prompt,
         )
 
     def _list_root_files(self, workspace: Path) -> set[str]:

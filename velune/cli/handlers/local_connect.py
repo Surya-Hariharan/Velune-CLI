@@ -7,8 +7,8 @@ models*: scan what is already there, browse to a folder or drive (an external
 SSD, say), or type a path.
 
 The heavy lifting — inspecting a path, registering an Ollama store in place,
-importing a GGUF, offering to serve a store on another drive, re-checking and
-relocating — lives in :mod:`velune.cli.handlers.model_local`; this module is the
+importing a GGUF, offering to serve a store on another drive, re-checking —
+lives in :mod:`velune.cli.handlers.model_local`; this module is the
 menu that reaches it.
 """
 
@@ -207,8 +207,7 @@ async def _connect_server(repl: VeluneREPL, provider_id: str) -> None:
     from velune.models.registry import is_available
     from velune.providers import catalog
 
-    meta = catalog.get(provider_id)
-    label = meta.display_name if meta else provider_id
+    label = catalog.display_name(provider_id)
     await _refresh(repl, provider_id, label)
     found = _models_of(repl, provider_id)
     if not found:

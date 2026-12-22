@@ -81,12 +81,7 @@ def run_async(coro: Coroutine[Any, Any, _T]) -> _T:
             "run_async() called from a running event loop — await the coroutine directly instead."
         )
     _install_uvloop()
-    try:
-        return asyncio.run(_with_shutdown_race_guard(coro))
-    except KeyboardInterrupt:
-        raise
-    except SystemExit:
-        raise
+    return asyncio.run(_with_shutdown_race_guard(coro))
 
 
 async def _async_main(

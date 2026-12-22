@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import time
 from collections import defaultdict, deque
 
 from velune.core.types.provider import CapabilityManifest, ProviderHealth
@@ -115,7 +114,6 @@ class ProviderHealthMonitor:
             health=ProviderHealth.UNCONFIGURED,
             available_models=[],
             is_online=False,
-            refreshed_at=time.time(),
         )
 
     async def _polling_loop(self) -> None:
@@ -209,8 +207,6 @@ class ProviderHealthMonitor:
             provider_id=provider_id,
             health=health,
             available_models=available_models,
-            rate_limit_remaining=None,  # Would be populated from response headers
-            rate_limit_reset_at=None,
             estimated_latency_ms=int(
                 sum(self._latency_windows[provider_id]) / len(self._latency_windows[provider_id])
             )
@@ -219,7 +215,6 @@ class ProviderHealthMonitor:
             supports_streaming=capabilities.supports_streaming,
             supports_tools=capabilities.supports_function_calling,
             is_online=True,  # Connected check would be done here
-            refreshed_at=time.time(),
         )
 
         # Detect status changes

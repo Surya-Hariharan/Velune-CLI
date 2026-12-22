@@ -939,7 +939,6 @@ def _display_benchmark_results(cli_context: Any, benchmark_results: list[dict]) 
         reasoning = result["reasoning"]
         instruction = result["instruction"]
         speed_score = result["speed_score"]
-        result["avg_latency_ms"]
 
         def format_score(probe_result) -> str:
             if probe_result.latency_ms < 0:

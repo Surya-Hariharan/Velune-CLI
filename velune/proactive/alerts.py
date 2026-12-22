@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import time
-import uuid
 from collections import deque
 from dataclasses import dataclass, field
 
@@ -18,7 +17,6 @@ class AlertSeverity(StrEnum):
 
 @dataclass
 class Alert:
-    alert_id: str
     severity: AlertSeverity
     title: str
     body: str
@@ -29,7 +27,6 @@ class Alert:
 
 def make_alert(severity: AlertSeverity, title: str, body: str, source: str) -> Alert:
     return Alert(
-        alert_id=uuid.uuid4().hex[:8],
         severity=severity,
         title=title,
         body=body,

@@ -45,7 +45,6 @@ _BINARY_EXTS = frozenset(
 
 @dataclass
 class MentionedFile:
-    raw_token: str  # the original @... token
     resolved_path: Path  # absolute path to the file
     content: str  # file content (may be truncated)
     truncated: bool  # True if content was capped at MAX_MENTION_CHARS
@@ -99,7 +98,6 @@ def parse_mentions(
 
         mentioned.append(
             MentionedFile(
-                raw_token=f"@{token}",
                 resolved_path=resolved,
                 content=content,
                 truncated=truncated,

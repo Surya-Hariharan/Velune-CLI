@@ -6,7 +6,7 @@ docstring claimed). This still eliminates two classes of injection risk:
   - Shell injection: args are passed as a list, never through a shell, so
     there is no shell metacharacter interpretation to exploit.
   - Argument injection: ``_validate_ref_name`` rejects any branch name that
-    starts with ``-`` before it reaches ``_git_run``, so a value like
+    starts with ``-`` before it reaches ``git_run``, so a value like
     ``--upload-pack=...`` can't be smuggled in as a flag instead of a ref.
 """
 
@@ -17,24 +17,7 @@ from pathlib import Path
 
 from velune.execution.path_guard import resolve_in_workspace
 from velune.tools.base.tool import BaseTool, ToolPermission
-
-
-def _git_run(cwd: Path, *args: str, strip: bool = True) -> str:
-    import subprocess
-
-    res = subprocess.run(
-        ["git", *args],
-        cwd=str(cwd),
-        stdin=subprocess.DEVNULL,  # git must never read the REPL's keyboard
-        capture_output=True,
-        text=True,
-        check=False,
-        encoding="utf-8",
-        errors="replace",
-    )
-    if res.returncode != 0:
-        raise RuntimeError(f"Git error: {res.stderr.strip() or res.stdout.strip()}")
-    return res.stdout.strip() if strip else res.stdout
+from velune.tools.git._run import ensure_git_repo, git_run
 
 
 def stageable_secret_files(repo: Path) -> list[str]:
@@ -47,7 +30,7 @@ def stageable_secret_files(repo: Path) -> list[str]:
     """
     from velune.permissions.boundary import is_secret_path
 
-    out = _git_run(repo, "status", "--porcelain", "-z", "--untracked-files=all", strip=False)
+    out = git_run(repo, "status", "--porcelain", "-z", "--untracked-files=all", strip=False)
     entries = out.split(chr(0))
     found: list[str] = []
     index = 0
@@ -114,14 +97,6 @@ def command_stages_secrets(command: str, cwd: Path) -> list[str]:
     return found
 
 
-def _ensure_git_repo(path: Path) -> Path:
-    try:
-        _git_run(path, "rev-parse", "--is-inside-work-tree")
-        return path
-    except Exception as exc:
-        raise ValueError(f"Not a git repository: {path}") from exc
-
-
 def _validate_ref_name(name: str, label: str = "name") -> None:
     """Reject ref names that look like git option flags."""
     if name.startswith("-"):
@@ -182,15 +157,15 @@ class GitCommit(BaseTool):
         add_all: bool = True,
     ) -> str:
         safe_root = resolve_in_workspace(directory, self.workspace, label=self.get_name())
-        _ensure_git_repo(safe_root)
+        ensure_git_repo(safe_root)
 
         def _do_commit() -> str:
             if add_all:
-                _git_run(safe_root, "add", "-A")
-            _git_run(safe_root, "commit", "-m", message)
+                git_run(safe_root, "add", "-A")
+            git_run(safe_root, "commit", "-m", message)
 
             # Get the new commit hash
-            new_sha = _git_run(safe_root, "rev-parse", "--short", "HEAD")
+            new_sha = git_run(safe_root, "rev-parse", "--short", "HEAD")
             return f"Committed: {message} ({new_sha})"
 
         return await asyncio.to_thread(_do_commit)
@@ -243,15 +218,15 @@ class GitCheckout(BaseTool):
     ) -> str:
         _validate_ref_name(branch, label="branch")
         safe_root = resolve_in_workspace(directory, self.workspace, label=self.get_name())
-        _ensure_git_repo(safe_root)
+        ensure_git_repo(safe_root)
 
         def _do_checkout() -> str:
             if create:
-                _git_run(safe_root, "checkout", "-b", branch)
+                git_run(safe_root, "checkout", "-b", branch)
             else:
                 # verify branch exists
-                _git_run(safe_root, "rev-parse", "--verify", branch)
-                _git_run(safe_root, "checkout", branch)
+                git_run(safe_root, "rev-parse", "--verify", branch)
+                git_run(safe_root, "checkout", branch)
             return f"Checked out: {branch}"
 
         return await asyncio.to_thread(_do_checkout)

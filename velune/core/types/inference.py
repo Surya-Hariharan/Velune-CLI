@@ -41,10 +41,6 @@ class InferenceRequest(BaseModel):
     top_p: float = Field(default=1.0, ge=0.0, le=1.0)
     stop_sequences: list[str] | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
-    # Cache hints: maps message index → cache type string.
-    # -1 = system message, 0+ = non-system messages[index].
-    # None means no caching requested (default, fully backward-compatible).
-    cache_hints: dict[int, str] | None = None
     # Tool definitions in OpenAI function format:
     #   {"type": "function", "function": {"name", "description", "parameters"}}
     # None (default) means tool calling is not requested — providers that do

@@ -130,14 +130,14 @@ async def test_git_status_raises_instead_of_reporting_a_clean_tree(
 ) -> None:
     from velune.tools.git import state
 
-    real = state._git_run
+    real = state.git_run
 
     def failing(cwd: Path, *args: str, **kw):
         if args[:1] == ("status",):
             raise RuntimeError("Git error: index file corrupt")
         return real(cwd, *args, **kw)
 
-    monkeypatch.setattr(state, "_git_run", failing)
+    monkeypatch.setattr(state, "git_run", failing)
     with pytest.raises(RuntimeError, match="index file corrupt"):
         await _call(repo, "git_status")
 

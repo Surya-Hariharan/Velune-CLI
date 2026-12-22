@@ -4,19 +4,13 @@
 class ProviderError(Exception):
     """Base exception for provider errors."""
 
-    pass
-
 
 class ProviderConnectionError(ProviderError):
     """Raised when connection to provider fails."""
 
-    pass
-
 
 class ProviderAuthenticationError(ProviderError):
     """Raised when provider authentication fails."""
-
-    pass
 
 
 class ProviderPermissionError(ProviderAuthenticationError):
@@ -29,8 +23,6 @@ class ProviderPermissionError(ProviderAuthenticationError):
     key being bad — it must never mark the stored credential invalid (see
     ``swarm/agent.py``'s ``note_provider_failure``).
     """
-
-    pass
 
 
 class ModelNotFoundError(ProviderError):
@@ -47,8 +39,6 @@ class ModelNotFoundError(ProviderError):
     ``ProviderConnectionError``.
     """
 
-    pass
-
 
 class InvalidRequestError(ProviderError):
     """Raised when a provider rejects a request as malformed (HTTP 400/422).
@@ -56,8 +46,6 @@ class InvalidRequestError(ProviderError):
     Like :class:`ModelNotFoundError`, this is a verdict about the request
     itself, not the network or the provider's availability — never retryable.
     """
-
-    pass
 
 
 class InferenceError(ProviderError):
@@ -70,8 +58,6 @@ class InferenceError(ProviderError):
     :class:`InvalidRequestError`, :class:`ProviderAuthenticationError`).
     """
 
-    pass
-
 
 class StreamInterruptedError(InferenceError):
     """A reply stream failed or ended before the reply was complete.
@@ -82,8 +68,6 @@ class StreamInterruptedError(InferenceError):
     so callers must not treat it like a rejected request. Still an :class:`InferenceError`, so
     it is retried like any other transient failure.
     """
-
-    pass
 
 
 class ProviderTimeoutError(InferenceError):
@@ -98,8 +82,6 @@ class ProviderTimeoutError(InferenceError):
     must reach a terminal state (a clean error) rather than sit at "Cooking…"
     indefinitely if a provider genuinely never responds.
     """
-
-    pass
 
 
 class RateLimitError(InferenceError):

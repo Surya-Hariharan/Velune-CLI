@@ -24,7 +24,6 @@ class ModeConfig:
     use_fastest_model: bool  # optimus: pick smallest capable model
     use_largest_model: bool  # godly: pick largest available model
     description: str
-    prompt_color: str  # Rich color for prompt badge
 
 
 MODE_CONFIGS: dict[SessionMode, ModeConfig] = {
@@ -37,7 +36,6 @@ MODE_CONFIGS: dict[SessionMode, ModeConfig] = {
         use_fastest_model=False,
         use_largest_model=False,
         description="Balanced — model, context and retrieval follow your hardware",
-        prompt_color="cyan",
     ),
     SessionMode.OPTIMUS: ModeConfig(
         mode=SessionMode.OPTIMUS,
@@ -48,7 +46,6 @@ MODE_CONFIGS: dict[SessionMode, ModeConfig] = {
         use_fastest_model=True,
         use_largest_model=False,
         description="Speed mode — smallest model, compressed context",
-        prompt_color="yellow",
     ),
     SessionMode.GODLY: ModeConfig(
         mode=SessionMode.GODLY,
@@ -59,7 +56,6 @@ MODE_CONFIGS: dict[SessionMode, ModeConfig] = {
         use_fastest_model=False,
         use_largest_model=True,
         description="Maximum — largest model, full context",
-        prompt_color="magenta",
     ),
 }
 

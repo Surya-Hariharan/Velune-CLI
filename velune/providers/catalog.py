@@ -263,6 +263,12 @@ def get(provider_id: str) -> ProviderMeta | None:
     return _BY_ID.get(canonical_provider_id(provider_id))
 
 
+def display_name(provider_id: str) -> str:
+    """The provider's catalog name ("google" -> "Gemini"), or the id when it is unknown."""
+    meta = get(provider_id)
+    return meta.display_name if meta is not None else provider_id
+
+
 def list_providers_alphabetical() -> list[ProviderMeta]:
     """All known providers, sorted by ``display_name`` — never by price."""
     return sorted(_PROVIDERS, key=lambda p: p.display_name.lower())

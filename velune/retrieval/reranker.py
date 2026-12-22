@@ -96,10 +96,6 @@ class HeuristicReranker:
         "test_generation": {"vector": 0.05, "lexical": 0.05},
     }
 
-    def __init__(self) -> None:
-        """Initialize reranker."""
-        pass
-
     def rerank(
         self,
         chunks: list[Any],
@@ -120,13 +116,7 @@ class HeuristicReranker:
         # mutating the (possibly immutable) input objects.
         scores: dict[int, float] = {}
         for chunk in chunks:
-            score = self._calculate_combined_score(chunk, intent_value)
-            scores[id(chunk)] = score
-            # Write back for callers (ContextChunk) whose downstream reads it.
-            try:
-                chunk.combined_score = score
-            except (AttributeError, ValueError, TypeError):
-                pass  # immutable RetrievalHit — score lives in the map instead
+            scores[id(chunk)] = self._calculate_combined_score(chunk, intent_value)
 
         ranked = sorted(chunks, key=lambda c: scores[id(c)], reverse=True)
         deduplicated = self._deduplicate_by_content(ranked, scores)

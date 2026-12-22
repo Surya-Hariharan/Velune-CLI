@@ -47,7 +47,6 @@ def _mode_config(**overrides) -> ModeConfig:
         "use_fastest_model": False,
         "use_largest_model": False,
         "description": "test",
-        "prompt_color": "cyan",
     }
     base.update(overrides)
     return ModeConfig(**base)

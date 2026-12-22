@@ -60,13 +60,9 @@ class VeluneREPL:
         except Exception:
             self._runtime_profile = None
         self._mode_manager = ModeManager(runtime_profile=self._runtime_profile)
-        self._status_state = StatusBarState(
-            profile_label=self._runtime_profile.label if self._runtime_profile else None,
-        )
+        self._status_state = StatusBarState()
         self._completer = None
         self._command_palette = None
-        self._model_palette = None
-        self._model_switcher = None
         self.session_tokens: int = 0
         self.session_cost: float = 0.0
         self._history_file = Path.home() / ".velune" / "repl_history"
@@ -444,14 +440,12 @@ class VeluneREPL:
         # ("/model" is a valid command-palette query too) and would render
         # stacked in the same float.
         model_palette = ModelPalette(self.container, suppressed=flow.is_active)
-        self._model_palette = model_palette
 
         # "/theme" claims the same rectangle on the same terms.
         theme_palette = ThemePalette(
             suppressed=flow.is_active,
             on_select=self._apply_theme_choice,
         )
-        self._theme_palette = theme_palette
 
         palette = CommandPalette(
             self._registry.all_unique(),
@@ -472,7 +466,6 @@ class VeluneREPL:
                 or theme_palette.is_active()
             ),
         )
-        self._model_switcher = model_switcher
 
         kb = KeyBindings()
         # Registered before the command palette so that if both were ever
@@ -687,9 +680,6 @@ class VeluneREPL:
             _log.debug("Background key re-verification failed (non-fatal): %s", exc)
 
     def _refresh_status_state(self) -> None:
-        workspace_path = self.container.get("runtime.workspace")
-        folder_name = Path(workspace_path).name if workspace_path else "velune"
-
         if self.active_model:
             self._context_tracker.max_tokens = self.active_model.context_length
             # Re-tokenizing the whole conversation is real work (tiktoken over
@@ -720,8 +710,6 @@ class VeluneREPL:
         else:
             self._status_state.context_used = None
             self._status_state.context_max = None
-        self._status_state.session_cost = self.session_cost
-        self._status_state.workspace_name = folder_name
         if self._job_registry is not None:
             self._status_state.bg_job_count = self._job_registry.active_count()
 

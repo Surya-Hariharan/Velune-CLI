@@ -44,9 +44,9 @@ class Widget(Generic[R]):
     never need to know which host they're running under.
     """
 
-    on_submit: Callable[[R], None] = lambda value: None  # noqa: E731
-    on_back: Callable[[], None] = lambda: None  # noqa: E731
-    on_cancel: Callable[[], None] = lambda: None  # noqa: E731
+    on_submit: Callable[[R], None] = lambda value: None
+    on_back: Callable[[], None] = lambda: None
+    on_cancel: Callable[[], None] = lambda: None
 
     def render(self) -> StyleAndTextTuples:
         raise NotImplementedError

@@ -256,7 +256,6 @@ class SQLConnector(NamedConnections, ResourceConnector):
         self.workspace = workspace
         self._trusted = _workspace_trusted(workspace, workspace_trusted)
         self._sessions: dict[str, _Session] = {}
-        self._create_lock = asyncio.Lock()
         self._tx_by_id: dict[str, str] = {}
         self._info: dict[str, Any] = {}
 

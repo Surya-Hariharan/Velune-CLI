@@ -10,6 +10,7 @@ from rich.table import Table
 
 from velune.cli import design
 from velune.models.identity import model_endpoint, model_key, same_model
+from velune.providers import catalog
 from velune.providers.connections import disconnected
 from velune.providers.registry import provider_for
 
@@ -29,15 +30,6 @@ _SEL_BG = f"bg:{design.LIGHT_BG} "
 def _sel(style: str, selected: bool) -> str:
     """Apply the selected-row background to *style*."""
     return f"{_SEL_BG}{style}" if selected else style
-
-
-def _provider_display_name(provider_id: str) -> str:
-    """Canonical provider display name from the catalog — the single source of
-    truth also used by ``/providers`` and ``/connect``, not an ad hoc mapping."""
-    from velune.providers import catalog
-
-    meta = catalog.get(provider_id)
-    return meta.display_name if meta is not None else provider_id
 
 
 def _print_no_models_guidance(repl: VeluneREPL, *, has_registered_models: bool) -> None:
@@ -252,7 +244,7 @@ async def _show_model_picker(
         s1 = fuzzy_score(query, m.model_id)
         s2 = fuzzy_score(query, m.display_name or "")
         s3 = fuzzy_score(query, m.provider_id)
-        s4 = fuzzy_score(query, _provider_display_name(m.provider_id))
+        s4 = fuzzy_score(query, catalog.display_name(m.provider_id))
         return max(s1, s2, s3, s4)
 
     def check_reasoning(m: ModelDescriptor) -> bool:
@@ -512,7 +504,7 @@ async def _show_model_picker(
             # catalog (the same source /providers and /connect use), not the
             # raw internal id ("google" -> "Gemini", "xai" -> "xAI").
             lines.append((row_bg, "  "))
-            lines.append((provider_style, f"{_provider_display_name(m.provider_id):<12}"[:12]))
+            lines.append((provider_style, f"{catalog.display_name(m.provider_id):<12}"[:12]))
 
             # 3. Context (8 chars)
             if m.context_length >= 1_000_000:

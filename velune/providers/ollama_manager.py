@@ -218,7 +218,7 @@ class OllamaManager:
         if sys.platform == "win32":
             flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP  # type: ignore[attr-defined]
         try:
-            proc = subprocess.Popen(  # noqa: S603 - fixed argv, no shell
+            proc = subprocess.Popen(
                 [exe, "serve"],
                 env=env,
                 stdin=subprocess.DEVNULL,

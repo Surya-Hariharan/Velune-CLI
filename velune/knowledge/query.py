@@ -33,7 +33,7 @@ class KnowledgeQuery:
         """
 
         pattern = f"{label.lower()}%"
-        async with self._graph._read() as conn:  # noqa: SLF001
+        async with self._graph._read() as conn:
             cursor = await conn.execute(
                 "SELECT * FROM kg_nodes WHERE LOWER(label) LIKE ? LIMIT 50",
                 (pattern,),

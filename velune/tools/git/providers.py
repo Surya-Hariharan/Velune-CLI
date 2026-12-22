@@ -19,6 +19,7 @@ from urllib.parse import urlparse as _urlparse
 
 from velune.integrations.base import GitProviderError, IssueInfo, PRInfo
 from velune.tools.base.tool import BaseTool, ToolPermission
+from velune.tools.git._run import git_run
 
 _log = logging.getLogger("velune.tools.git.providers")
 
@@ -54,24 +55,6 @@ def _remote_hostname(url: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _git_run(cwd: Path, *args: str) -> str:
-    import subprocess
-
-    res = subprocess.run(
-        ["git", *args],
-        stdin=subprocess.DEVNULL,
-        cwd=str(cwd),
-        capture_output=True,
-        text=True,
-        check=False,
-        encoding="utf-8",
-        errors="replace",
-    )
-    if res.returncode != 0:
-        raise RuntimeError(f"Git error: {res.stderr.strip() or res.stdout.strip()}")
-    return res.stdout.strip()
-
-
 def _detect_provider(workspace: Path) -> tuple[str, str]:
     """Infer (provider_name, repo_slug) from the origin remote URL.
 
@@ -82,13 +65,13 @@ def _detect_provider(workspace: Path) -> tuple[str, str]:
         ValueError if no suitable remote is found.
     """
     try:
-        url = _git_run(workspace, "remote", "get-url", "origin")
+        url = git_run(workspace, "remote", "get-url", "origin")
     except Exception:
         try:
-            out = _git_run(workspace, "remote")
+            out = git_run(workspace, "remote")
             if out:
                 first_remote = out.splitlines()[0]
-                url = _git_run(workspace, "remote", "get-url", first_remote)
+                url = git_run(workspace, "remote", "get-url", first_remote)
             else:
                 raise ValueError("No remotes found")
         except Exception as exc:
@@ -120,7 +103,7 @@ def _detect_provider(workspace: Path) -> tuple[str, str]:
 
 def _get_current_branch(workspace: Path) -> str:
     try:
-        return _git_run(workspace, "symbolic-ref", "--short", "HEAD")
+        return git_run(workspace, "symbolic-ref", "--short", "HEAD")
     except Exception as exc:
         raise ValueError(f"Cannot determine current branch: {exc}") from exc
 
@@ -201,7 +184,7 @@ class GitPushTool(BaseTool):
             target_branch = branch
             if not target_branch:
                 try:
-                    target_branch = _git_run(self.workspace, "symbolic-ref", "--short", "HEAD")
+                    target_branch = git_run(self.workspace, "symbolic-ref", "--short", "HEAD")
                 except Exception:
                     raise ValueError("Cannot determine current branch for push")
 
@@ -218,7 +201,7 @@ class GitPushTool(BaseTool):
                 push_args.insert(0, "--force")
 
             try:
-                _git_run(self.workspace, "push", *push_args)
+                git_run(self.workspace, "push", *push_args)
             except RuntimeError as e:
                 raise RuntimeError(f"Push failed: {e}")
 

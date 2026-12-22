@@ -26,7 +26,7 @@ logger = logging.getLogger("velune.mcp.client")
 
 def _base_tool_cls() -> type:
     """Lazy import of BaseTool to avoid CLI-layer circular imports."""
-    from velune.tools.base.tool import BaseTool  # noqa: PLC0415
+    from velune.tools.base.tool import BaseTool
 
     return BaseTool
 

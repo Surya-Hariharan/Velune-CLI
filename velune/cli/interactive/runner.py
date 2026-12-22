@@ -212,7 +212,7 @@ async def run_with_status(
             except asyncio.CancelledError:
                 widget.settle(ok=False, message="Cancelled.")
                 raise
-            except Exception as exc:  # noqa: BLE001 - surfaced in the frame, then re-raised
+            except Exception as exc:
                 widget.settle(ok=False, message=str(exc))
                 raise
             else:

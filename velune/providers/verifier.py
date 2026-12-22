@@ -107,7 +107,7 @@ async def reverify_stale(max_concurrency: int | None = None) -> list[ValidationR
         async with semaphore:
             try:
                 return await reverify(pid)
-            except Exception as exc:  # noqa: BLE001 - background sweep must not raise
+            except Exception as exc:
                 logger.debug("Re-verification of %s failed: %s", pid, exc)
                 return None
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 from pydantic import BaseModel
@@ -33,8 +33,6 @@ class ProviderCapabilities(BaseModel):
     supports_function_calling: bool = False
     supports_embeddings: bool = False
     max_context_window: int | None = None
-    rate_limit_rpm: int | None = None
-    rate_limit_tpm: int | None = None
 
 
 @dataclass
@@ -44,13 +42,10 @@ class CapabilityManifest:
     provider_id: str
     health: ProviderHealth
     available_models: list[Any]
-    rate_limit_remaining: int | None = None
-    rate_limit_reset_at: float | None = None
     estimated_latency_ms: int = 0
     supports_streaming: bool = False
     supports_tools: bool = False
     is_online: bool = True
-    refreshed_at: float = field(default_factory=lambda: __import__("time").time())
 
     @property
     def is_available(self) -> bool:

@@ -490,7 +490,7 @@ class FullscreenREPLUI:
     _render_started: float = 0.0
     # Finished part of the reply being streamed, rendered once (see _stream_fragments).
     _stable_text: str = ""
-    _stable_frags: list[list[tuple[str, str]]] = []  # noqa: RUF012 - replaced, never mutated
+    _stable_frags: list[list[tuple[str, str]]] = []
     _stable_width: int = 0
     # The console.print being recorded (see _LiveSizedConsole.print), if any.
     _capture: _Block | None = None
@@ -632,7 +632,6 @@ class FullscreenREPLUI:
         # sent, or manually cleared) — see `_prompt_window_height`.
         self._prompt_frozen_at_max = False
         self._inline_flow = inline_flow
-        self._theme_palette = theme_palette
         self._on_status_render = on_status_render
         # Callable returning a fresh HomeState; rendered while the transcript
         # is empty. None falls back to a minimal wordmark line.

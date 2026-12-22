@@ -43,10 +43,6 @@ class Option:
     detail: str = ""
 
 
-# Backwards-compatible alias — picker.py's existing callers construct PickItem.
-PickItem = Option
-
-
 @dataclass(kw_only=True)
 class SelectWidget(Widget):
     """Arrow-key list. ``multiple=False`` submits one id; ``multiple=True``

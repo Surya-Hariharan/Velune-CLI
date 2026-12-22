@@ -42,9 +42,9 @@ async def ensure_search_index(
     fts = f"{table}_fts"
     new, old = only_if.format(row="new"), only_if.format(row="old")
     rowid = "seq" if key == "seq" else "rowid"
-    add = f"INSERT INTO {fts}(rowid, {column}) SELECT new.{rowid}, new.{column} WHERE {new};"  # noqa: S608  # nosec B608
+    add = f"INSERT INTO {fts}(rowid, {column}) SELECT new.{rowid}, new.{column} WHERE {new};"  # nosec B608
     drop = (
-        f"INSERT INTO {fts}({fts}, rowid, {column}) "  # noqa: S608  # nosec B608
+        f"INSERT INTO {fts}({fts}, rowid, {column}) "  # nosec B608
         f"SELECT 'delete', old.{rowid}, old.{column} WHERE {old};"
     )
     triggers = {
@@ -56,7 +56,7 @@ async def ensure_search_index(
     }
     marks = ",".join("?" * len(triggers))
     cursor = await conn.execute(
-        f"SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name IN ({marks})",  # noqa: S608  # nosec B608
+        f"SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name IN ({marks})",  # nosec B608
         tuple(triggers),
     )
     complete = (await cursor.fetchone())[0] == len(triggers)
@@ -65,7 +65,7 @@ async def ensure_search_index(
             f"CREATE VIRTUAL TABLE IF NOT EXISTS {fts} USING fts5({column}, "
             f"content='{content}', content_rowid='{key}', tokenize='porter unicode61')"
         )
-        await conn.execute(f"SELECT rowid FROM {fts} LIMIT 1")  # noqa: S608  # nosec B608
+        await conn.execute(f"SELECT rowid FROM {fts} LIMIT 1")  # nosec B608
     except sqlite3.OperationalError as exc:
         logger.info("Full-text search unavailable (%s); searching %s with LIKE.", exc, table)
         for name in triggers:
@@ -75,7 +75,7 @@ async def ensure_search_index(
         for name, body in triggers.items():
             await conn.execute(f"CREATE TRIGGER IF NOT EXISTS {name} {body}")
         # Rows written while the triggers were missing are not in the index yet.
-        await conn.execute(f"INSERT INTO {fts}({fts}) VALUES ('rebuild')")  # noqa: S608  # nosec B608
+        await conn.execute(f"INSERT INTO {fts}({fts}) VALUES ('rebuild')")  # nosec B608
     return True
 
 
@@ -88,7 +88,7 @@ async def scrub_deleted(pool: Any, *indexes: str) -> None:
     try:
         async with pool.write() as conn:
             for fts in indexes:
-                await conn.execute(f"INSERT INTO {fts}({fts}) VALUES ('optimize')")  # noqa: S608  # nosec B608
+                await conn.execute(f"INSERT INTO {fts}({fts}) VALUES ('optimize')")  # nosec B608
     except sqlite3.OperationalError as exc:
         logger.debug("Could not merge the search index: %s", exc)
     try:

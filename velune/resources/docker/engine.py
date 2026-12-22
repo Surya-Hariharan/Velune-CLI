@@ -326,7 +326,6 @@ class DockerEngine:
         self.server_version = ""
         self.api_version = ""
         self.last_error: EngineError | None = None
-        self.connects = 0
         self._epoch = 0  # bumped by abandon(): a connect that started earlier is unwanted
 
     @property
@@ -393,7 +392,6 @@ class DockerEngine:
                 self.server_version = str(version.get("Version") or "")
                 self.api_version = api
                 self.last_error = None
-                self.connects += 1
                 return self._summary()
             err = (
                 failures[0]

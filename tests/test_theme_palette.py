@@ -134,16 +134,12 @@ def test_apply_theme_repoints_every_design_token():
 
 
 def test_apply_theme_updates_derived_aliases():
-    """PINK/CONTROL/HIGHLIGHT and friends are aliases of the accent. If they
-    kept their old value the UI would render half in each theme."""
+    """HIGHLIGHT is an alias of the accent. If it kept its old value the UI would render half in each theme."""
     crimson = themes.get("crimson")
     assert crimson is not None
     design.apply_theme(crimson)
 
-    for alias in ("PINK", "ACCENT_TEXT", "CONTROL", "HIGHLIGHT"):
-        assert getattr(design, alias) == crimson.primary, alias
-    assert design.SUCCESS == design.OK
-    assert design.ERROR == design.DANGER
+    assert design.HIGHLIGHT == crimson.primary
 
 
 def test_gradient_follows_the_active_theme():
@@ -261,7 +257,9 @@ def test_arrow_navigation_wraps_like_the_other_palettes():
     model.move("", -1)
     assert model.selected("").id == "velune"
     model.move("", -1)
-    assert model.selected("").id == themes.list_themes()[-1].id, "up from the first row should wrap to the last"
+    assert model.selected("").id == themes.list_themes()[-1].id, (
+        "up from the first row should wrap to the last"
+    )
 
 
 def test_palette_reuses_the_shared_float_geometry():

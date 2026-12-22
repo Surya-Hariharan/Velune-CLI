@@ -137,8 +137,6 @@ class ModelCapabilityRegistry:
         self._models: dict[str, ModelDescriptor] = {}
         self._local = local_models or LocalModelRegistry()
         self._throttle = RecheckThrottle()
-        #: provider id -> why its last listing failed (for /model and diagnostics)
-        self.last_scan_failures: dict[str, str] = {}
         # Pre-populate from disk cache so `models list` works without a scan
         try:
             from velune.models.registry_cache import ModelRegistryCache
@@ -280,7 +278,6 @@ class ModelCapabilityRegistry:
         await self._apply_scan(report, probe=False)
 
     async def _apply_scan(self, report: ScanReport, *, probe: bool) -> None:
-        self.last_scan_failures = dict(report.failed)
         merged = self._merge(self.list_all(), report)
         try:
             self._overlay_registrations(merged, report, write=True)

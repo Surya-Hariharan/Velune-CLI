@@ -367,8 +367,7 @@ class ProviderPalette:
     # ------------------------------------------------------------------
 
     async def _discover_one(self, pid: str) -> None:
-        meta = catalog.get(pid)
-        label = meta.display_name if meta else pid
+        label = catalog.display_name(pid)
 
         async def _scan():
             try:

@@ -70,7 +70,6 @@ def _engine(tmp_path: Path, base: float):
     eng._change_poll = base
     eng._git_poll = base
     eng._running = True
-    eng._last_change_at = 0.0
     eng._emitted = []
 
     async def emit(event):

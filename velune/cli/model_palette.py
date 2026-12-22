@@ -35,6 +35,7 @@ from prompt_toolkit.widgets import Frame
 from velune.cli import design
 from velune.cli.palette_overlay import overlay
 from velune.models.identity import model_endpoint, short_ref
+from velune.providers import catalog
 
 if TYPE_CHECKING:
     from prompt_toolkit.shortcuts import PromptSession
@@ -73,16 +74,6 @@ _SUBCOMMANDS = frozenset(
 )
 
 _VISIBLE_ROWS = 9
-
-
-def _provider_display_name(provider_id: str) -> str:
-    """Canonical provider display name from the catalog — the single source of
-    truth also used by ``/providers``, ``/connect``, and the ``/model`` full
-    picker, not an ad hoc mapping local to this palette."""
-    from velune.providers import catalog
-
-    meta = catalog.get(provider_id)
-    return meta.display_name if meta is not None else provider_id
 
 
 @dataclass(frozen=True, slots=True)
@@ -355,7 +346,7 @@ class ModelPalette:
                 name = name[:29].rstrip() + "…"
             lines.append((style, f" {marker} {name:<31}"))
             lines.append(
-                ("class:model-palette.muted", f"{_provider_display_name(model.provider_id)}\n")
+                ("class:model-palette.muted", f"{catalog.display_name(model.provider_id)}\n")
             )
 
         end = start + len(visible)
@@ -390,8 +381,7 @@ class ModelPalette:
             ("class:model-palette.title", f"  {model.model_id}\n"),
             (
                 "class:model-palette.muted",
-                f"  {_provider_display_name(model.provider_id)} · "
-                f"{model_endpoint(model) or tag}\n\n",
+                f"  {catalog.display_name(model.provider_id)} · {model_endpoint(model) or tag}\n\n",
             ),
             ("class:model-palette.label", "  CONTEXT\n"),
             ("class:model-palette.code", f"  {context_length:,} tokens\n\n"),

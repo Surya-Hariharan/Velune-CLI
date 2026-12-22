@@ -198,7 +198,7 @@ def _passphrase_file_path() -> Path:
     return Path(user_config_dir("Velune")) / "master.passphrase"
 
 
-def _windll():  # noqa: ANN202 - deliberately untyped; ctypes.windll only exists on win32
+def _windll():
     """``ctypes.windll`` fetched via getattr so this module still type-checks on non-Windows CI."""
     import ctypes
 

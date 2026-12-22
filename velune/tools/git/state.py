@@ -13,32 +13,7 @@ from pathlib import Path
 
 from velune.execution.path_guard import resolve_in_workspace
 from velune.tools.base.tool import BaseTool, ToolPermission
-
-
-def _git_run(cwd: Path, *args: str, strip: bool = True) -> str:
-    import subprocess
-
-    res = subprocess.run(
-        ["git", *args],
-        stdin=subprocess.DEVNULL,
-        cwd=str(cwd),
-        capture_output=True,
-        text=True,
-        check=False,
-        encoding="utf-8",
-        errors="replace",
-    )
-    if res.returncode != 0:
-        raise RuntimeError(f"Git error: {res.stderr.strip() or res.stdout.strip()}")
-    return res.stdout.strip() if strip else res.stdout
-
-
-def _ensure_git_repo(path: Path) -> Path:
-    try:
-        _git_run(path, "rev-parse", "--is-inside-work-tree")
-        return path
-    except Exception as exc:
-        raise ValueError(f"Not a git repository: {path}") from exc
+from velune.tools.git._run import ensure_git_repo, git_run
 
 
 class GitStatus(BaseTool):
@@ -58,7 +33,7 @@ class GitStatus(BaseTool):
 
     async def execute(self, directory: str = ".") -> dict:
         safe_root = resolve_in_workspace(directory, self.workspace, label=self.get_name())
-        _ensure_git_repo(safe_root)
+        ensure_git_repo(safe_root)
 
         def _fetch() -> dict:
             status: dict[str, list[str]] = {
@@ -70,7 +45,7 @@ class GitStatus(BaseTool):
             # Not stripped: the first column of a porcelain line is significant (" M file" is an
             # unstaged change), and stripping the output used to cut the first character off
             # the first path. A git failure is raised, never reported as a clean tree.
-            out = _git_run(safe_root, "status", "--porcelain", strip=False)
+            out = git_run(safe_root, "status", "--porcelain", strip=False)
             for line in out.splitlines():
                 if len(line) < 4:
                     continue
@@ -118,16 +93,16 @@ class GitBranch(BaseTool):
 
     async def execute(self, directory: str = ".") -> dict:
         safe_root = resolve_in_workspace(directory, self.workspace, label=self.get_name())
-        _ensure_git_repo(safe_root)
+        ensure_git_repo(safe_root)
 
         def _fetch() -> dict:
             try:
-                current = _git_run(safe_root, "symbolic-ref", "--short", "HEAD")
+                current = git_run(safe_root, "symbolic-ref", "--short", "HEAD")
             except Exception:
                 current = "(detached HEAD)"
 
             try:
-                out = _git_run(safe_root, "branch", "-a", "--format=%(refname:short)")
+                out = git_run(safe_root, "branch", "-a", "--format=%(refname:short)")
                 branches = [b for b in out.splitlines() if b]
             except Exception:
                 branches = []

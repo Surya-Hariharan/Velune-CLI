@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from velune.cli import design
-from velune.cli.interactive.chrome import StageInfo, WizardCancelled, WizardController
+from velune.cli.interactive.chrome import StageInfo, WizardController
 from velune.cli.interactive.result import BACK
 from velune.cli.interactive.widgets import ConfirmWidget, Option, SelectWidget, TextInputWidget
 from velune.cli.onboarding import logic
@@ -86,83 +86,80 @@ async def _drive(controller: WizardController, start_stage: int, workspace: Path
 
     idx = start_stage
     while idx < len(STAGES):
-        try:
-            if idx == 0:
-                result = await _stage_welcome(controller)
-                if result == "skip":
-                    await _stage_degraded(controller)
-                    return
-                if result is BACK:
-                    continue  # nothing before Welcome; re-show it
-                mode = result
-                controller.mark_complete("welcome")
-                logic.save_stage_progress("welcome")
+        if idx == 0:
+            result = await _stage_welcome(controller)
+            if result == "skip":
+                await _stage_degraded(controller)
+                return
+            if result is BACK:
+                continue  # nothing before Welcome; re-show it
+            mode = result
+            controller.mark_complete("welcome")
+            logic.save_stage_progress("welcome")
 
-            elif idx == 1:
-                result = await _stage_environment(controller)
-                if result is BACK:
-                    idx -= 1
-                    continue
-                controller.mark_complete("detect_environment")
-                logic.save_stage_progress("detect_environment")
+        elif idx == 1:
+            result = await _stage_environment(controller)
+            if result is BACK:
+                idx -= 1
+                continue
+            controller.mark_complete("detect_environment")
+            logic.save_stage_progress("detect_environment")
 
-            elif idx == 2:
-                result = await _stage_providers(controller, mode)
-                if result is BACK:
-                    idx -= 1
-                    continue
-                configured = result
-                if not configured:
-                    await _stage_degraded(controller)
-                    return
-                preferred_local = mode in ("local", "hybrid")
-                controller.mark_complete("configure_providers")
-                logic.save_stage_progress("configure_providers")
+        elif idx == 2:
+            result = await _stage_providers(controller, mode)
+            if result is BACK:
+                idx -= 1
+                continue
+            configured = result
+            if not configured:
+                await _stage_degraded(controller)
+                return
+            preferred_local = mode in ("local", "hybrid")
+            controller.mark_complete("configure_providers")
+            logic.save_stage_progress("configure_providers")
 
-            elif idx == 3:
-                result = await _stage_discover_models(controller)
-                if result is BACK:
-                    idx -= 1
-                    continue
-                models = result
-                controller.mark_complete("discover_models")
-                logic.save_stage_progress("discover_models")
+        elif idx == 3:
+            result = await _stage_discover_models(controller)
+            if result is BACK:
+                idx -= 1
+                continue
+            models = result
+            controller.mark_complete("discover_models")
+            logic.save_stage_progress("discover_models")
 
-            elif idx == 4:
-                result = await _stage_select_model(controller, models, preferred_local)
-                if result is BACK:
-                    idx -= 1
-                    continue
-                controller.mark_complete("select_default_model")
-                logic.save_stage_progress("select_default_model")
+        elif idx == 4:
+            result = await _stage_select_model(controller, models, preferred_local)
+            if result is BACK:
+                idx -= 1
+                continue
+            controller.mark_complete("select_default_model")
+            logic.save_stage_progress("select_default_model")
 
-            elif idx == 5:
-                result = await _stage_health_check(controller)
-                if result is BACK:
-                    idx -= 1
-                    continue
-                controller.mark_complete("health_check")
-                logic.save_stage_progress("health_check")
+        elif idx == 5:
+            result = await _stage_health_check(controller)
+            if result is BACK:
+                idx -= 1
+                continue
+            controller.mark_complete("health_check")
+            logic.save_stage_progress("health_check")
 
-            elif idx == 6:
-                result = await _stage_workspace(controller, workspace)
-                if result is BACK:
-                    idx -= 1
-                    continue
-                controller.mark_complete("workspace_setup")
-                logic.save_stage_progress("workspace_setup")
+        elif idx == 6:
+            result = await _stage_workspace(controller, workspace)
+            if result is BACK:
+                idx -= 1
+                continue
+            controller.mark_complete("workspace_setup")
+            logic.save_stage_progress("workspace_setup")
 
-            elif idx == 7:
-                await _stage_ready(controller, workspace)
-                controller.mark_complete("ready")
-                logic.save_stage_progress("ready")
-                logic.mark_onboarding_complete()
+        elif idx == 7:
+            await _stage_ready(controller, workspace)
+            controller.mark_complete("ready")
+            logic.save_stage_progress("ready")
+            logic.mark_onboarding_complete()
 
-            if idx != 7:
-                await _stage_transition(controller, idx)
-            idx += 1
-        except WizardCancelled:
-            raise
+        if idx != 7:
+            await _stage_transition(controller, idx)
+        idx += 1
 
 
 async def _stage_transition(controller: WizardController, idx: int) -> None:

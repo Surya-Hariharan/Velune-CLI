@@ -146,7 +146,6 @@ class OllamaProvider(ModelProvider):
 
     async def authenticate(self) -> None:
         """Ollama is local and unauthenticated."""
-        pass
 
     async def reconnect(self) -> None:
         """Attempt to re-establish connection."""

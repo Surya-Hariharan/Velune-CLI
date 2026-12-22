@@ -168,11 +168,6 @@ class TechStack:
     is_monorepo: bool = False
     has_typescript: bool = False
     expo_sdk_version: str | None = None
-    node_version: str | None = None
-
-    # Raw dependency lists (for downstream querying)
-    all_deps: list[str] = field(default_factory=list)
-    all_dev_deps: list[str] = field(default_factory=list)
 
     # Confidence-scored, multi-valued views of `language`/`framework` —
     # additive alongside the scalar fields above, not a replacement, so
@@ -290,11 +285,7 @@ class TechnologyDetector:
         # Collect all deps (prod + dev)
         deps: dict[str, str] = {}
         deps.update(pkg.get("dependencies", {}))
-        dev_deps: dict[str, str] = dict(pkg.get("devDependencies", {}))
-        deps.update(dev_deps)
-
-        stack.all_deps = list(pkg.get("dependencies", {}).keys())
-        stack.all_dev_deps = list(dev_deps.keys())
+        deps.update(pkg.get("devDependencies", {}))
 
         # Default language for package.json projects
         if stack.language == "unknown":
@@ -304,11 +295,6 @@ class TechnologyDetector:
         # Workspaces → monorepo
         if "workspaces" in pkg or (self.root / "pnpm-workspace.yaml").exists():
             stack.is_monorepo = True
-
-        # Node engine version
-        engines = pkg.get("engines", {})
-        if "node" in engines:
-            stack.node_version = engines["node"]
 
         # Scan deps against the map
         for dep_name, dep_version in deps.items():

@@ -143,7 +143,6 @@ class RepositoryIntelligenceEngine:
             maxsize=_DOWNSTREAM_QUEUE_MAXSIZE
         )
         self._git_state = _GitState()
-        self._last_change_at: float = 0.0
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -230,7 +229,6 @@ class RepositoryIntelligenceEngine:
                     continue
 
                 idle_ticks = 0
-                self._last_change_at = time.monotonic()
                 logger.debug(
                     "RIE change detected: +%d ~%d -%d files",
                     len(delta.to_add),

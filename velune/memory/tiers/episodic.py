@@ -403,7 +403,7 @@ class EpisodicMemory:
         scope = (workspace_root, exclude_session, int(include_local))
         if self._fts:
             sql = (
-                f"SELECT {_TURN_COLUMNS} FROM (SELECT rowid AS k, rank AS r FROM turns_fts "  # noqa: S608  # nosec B608
+                f"SELECT {_TURN_COLUMNS} FROM (SELECT rowid AS k, rank AS r FROM turns_fts "  # nosec B608
                 "WHERE turns_fts MATCH ? ORDER BY rank LIMIT ?) f "
                 "JOIN turns t ON t.rowid = f.k JOIN sessions s ON s.id = t.session_id "
                 f"WHERE {where} ORDER BY f.r LIMIT ?"
@@ -419,7 +419,7 @@ class EpisodicMemory:
         else:
             clause, patterns = like_clause("t.content", terms)
             sql = (
-                f"SELECT {_TURN_COLUMNS} FROM turns t "  # noqa: S608  # nosec B608
+                f"SELECT {_TURN_COLUMNS} FROM turns t "  # nosec B608
                 f"JOIN sessions s ON s.id = t.session_id WHERE {clause} AND {where} "
                 "ORDER BY t.created_at DESC LIMIT ?"
             )
@@ -434,7 +434,7 @@ class EpisodicMemory:
             return {}
         marks = ",".join("?" * len(turn_ids))
         turns = await self._select_turns(
-            f"SELECT {_TURN_COLUMNS} FROM turns t WHERE t.id IN ({marks}) "  # noqa: S608  # nosec B608
+            f"SELECT {_TURN_COLUMNS} FROM turns t WHERE t.id IN ({marks}) "  # nosec B608
             "AND t.clean = 1 AND t.session_id <> ? AND (? OR t.is_local = 0)",
             (*turn_ids, exclude_session, int(include_local)),
         )
@@ -455,7 +455,7 @@ class EpisodicMemory:
         if value is None:
             raise ValueError("Name a session or a time.")
         async with self._pool.read() as conn:
-            cursor = await conn.execute(f"SELECT id FROM turns WHERE {clause}", (value,))  # noqa: S608  # nosec B608
+            cursor = await conn.execute(f"SELECT id FROM turns WHERE {clause}", (value,))  # nosec B608
             return [row[0] for row in await cursor.fetchall()]
 
     async def delete_before(self, cutoff: float) -> int:
@@ -488,7 +488,7 @@ class EpisodicMemory:
         """
         async with self._pool.read() as conn:
             cursor = await conn.execute(
-                f"SELECT {_TURN_COLUMNS} FROM turns t WHERE t.clean = 0 LIMIT ?",  # noqa: S608  # nosec B608
+                f"SELECT {_TURN_COLUMNS} FROM turns t WHERE t.clean = 0 LIMIT ?",  # nosec B608
                 (_CLEAN_BATCH,),
             )
             batch = [_row_to_turn(row) for row in await cursor.fetchall()]

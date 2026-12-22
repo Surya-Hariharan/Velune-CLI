@@ -136,7 +136,7 @@ class _Table:
     async def select(self, clause: str = "1", params: Iterable[Any] = ()) -> list[Memory]:
         async with self.pool.read() as conn:
             cursor = await conn.execute(
-                f"SELECT {_COLUMNS} FROM memories WHERE {clause}",  # noqa: S608  # nosec B608
+                f"SELECT {_COLUMNS} FROM memories WHERE {clause}",  # nosec B608
                 tuple(params),
             )
             return [_memory(row) for row in await cursor.fetchall()]
@@ -145,7 +145,7 @@ class _Table:
         if self._fts:
             columns = ", ".join(f"m.{c.strip()}" for c in _COLUMNS.split(","))
             sql = (
-                f"SELECT {columns} FROM memories_fts f JOIN memories m ON m.seq = f.rowid "  # noqa: S608  # nosec B608
+                f"SELECT {columns} FROM memories_fts f JOIN memories m ON m.seq = f.rowid "  # nosec B608
                 "WHERE memories_fts MATCH ? ORDER BY bm25(memories_fts) LIMIT ?"
             )
             async with self.pool.read() as conn:
@@ -174,7 +174,7 @@ class _Table:
         async with self.pool.write() as conn:
             await conn.execute("BEGIN IMMEDIATE")
             cursor = await conn.execute(
-                f"SELECT {_COLUMNS} FROM memories WHERE text_hash = ?",  # noqa: S608  # nosec B608
+                f"SELECT {_COLUMNS} FROM memories WHERE text_hash = ?",  # nosec B608
                 (_hash(text),),
             )
             if row := await cursor.fetchone():
@@ -216,7 +216,7 @@ class _Table:
         try:
             async with self.pool.write() as conn:
                 await conn.execute(
-                    f"UPDATE memories SET {columns} WHERE id = ?",  # noqa: S608  # nosec B608
+                    f"UPDATE memories SET {columns} WHERE id = ?",  # nosec B608
                     (*values.values(), memory_id),
                 )
         except sqlite3.IntegrityError as exc:
@@ -227,10 +227,10 @@ class _Table:
         params = tuple(params)
         async with self.pool.write() as conn:
             await conn.execute("BEGIN IMMEDIATE")
-            cursor = await conn.execute(f"SELECT id FROM memories WHERE {clause}", params)  # noqa: S608  # nosec B608
+            cursor = await conn.execute(f"SELECT id FROM memories WHERE {clause}", params)  # nosec B608
             ids = [row[0] for row in await cursor.fetchall()]
             if ids:
-                await conn.execute(f"DELETE FROM memories WHERE {clause}", params)  # noqa: S608  # nosec B608
+                await conn.execute(f"DELETE FROM memories WHERE {clause}", params)  # nosec B608
         if ids:
             await scrub_deleted(self.pool, *(["memories_fts"] if self._fts else []))
         return ids
@@ -289,7 +289,7 @@ class MemoryStore:
         so whatever is typed right after launch has to wait here."""
         try:
             await asyncio.wait_for(self._ready.wait(), timeout)
-        except (asyncio.TimeoutError, TimeoutError):  # noqa: UP041 - two classes before 3.11
+        except (asyncio.TimeoutError, TimeoutError):
             return False
         return True
 

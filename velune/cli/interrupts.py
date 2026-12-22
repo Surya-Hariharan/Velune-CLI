@@ -71,7 +71,7 @@ class InterruptController:
         self._installed = False
         self._loop = None
 
-    def _on_sigint(self, signum, frame) -> None:  # noqa: ANN001 — signal API
+    def _on_sigint(self, signum, frame) -> None:
         self.note_interrupt()
         if self.cancel_foreground():
             return

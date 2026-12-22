@@ -27,8 +27,7 @@ class LlamaCppProvider(ModelProvider):
     #: the load, and a retry would start it again from zero.
     FIRST_CHUNK_TIMEOUT_S = 300.0
 
-    def __init__(self, models_dir: str | None = None) -> None:
-        self._models_dir = Path(models_dir) if models_dir else Path.home() / "models"
+    def __init__(self) -> None:
         self._loaded_models = {}
         self._capabilities = ProviderCapabilities(
             supports_streaming=True,

@@ -52,7 +52,7 @@ from typing import Any
 
 from velune.core.paths import app_data_root
 from velune.lifecycle import journal as journal_mod
-from velune.lifecycle.apply import UV_TIMEOUT, _run_uv
+from velune.lifecycle.apply import UV_TIMEOUT, _refuse, _run_uv
 from velune.lifecycle.errors import ExitCode, LifecycleError, LifecycleResult
 from velune.lifecycle.integrity import Integrity, check_installation
 from velune.lifecycle.ownership import (
@@ -101,16 +101,6 @@ def observe(prefix: str | Path) -> Observed:
         return Observed(root.exists(), (root / RECEIPT_NAME).exists(), in_prefix, siblings, data)
     except (OSError, ValueError):
         return Observed(True, True, True, frozenset(), True)  # unreadable: assume the worst
-
-
-def _refuse(message: str, recovery: str, command: str | None, reason: str) -> LifecycleError:
-    return LifecycleError(
-        ExitCode.REFUSED,
-        f"{message} Nothing was changed.",
-        recovery=recovery,
-        manual_command=command,
-        details={"reason": reason},
-    )
 
 
 def describe(report: OwnershipReport) -> str:

@@ -75,7 +75,7 @@ from pathlib import Path
 from typing import Any
 
 from velune.lifecycle import journal as journal_mod
-from velune.lifecycle.apply import UV_TIMEOUT, _facts, _run_uv, _why
+from velune.lifecycle.apply import UV_TIMEOUT, _facts, _refuse, _run_uv, _why
 from velune.lifecycle.errors import ExitCode, LifecycleError, LifecycleResult
 from velune.lifecycle.index import index_override_warnings
 from velune.lifecycle.integrity import Integrity, check_installation
@@ -100,16 +100,6 @@ ENTRY_POINT = "velune"
 
 Runner = Callable[..., Any]
 EntryPointCheck = Callable[[str | Path, str], "tuple[bool, str | None]"]
-
-
-def _refuse(message: str, recovery: str, command: str | None, reason: str) -> LifecycleError:
-    return LifecycleError(
-        ExitCode.REFUSED,
-        f"{message} Nothing was changed.",
-        recovery=recovery,
-        manual_command=command,
-        details={"reason": reason},
-    )
 
 
 def _eligibility(report: OwnershipReport) -> str:

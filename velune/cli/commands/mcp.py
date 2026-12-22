@@ -116,8 +116,3 @@ async def _serve(server, container) -> None:
         for part in reversed(opened):
             if hasattr(part, "shutdown"):
                 await part.shutdown()
-
-
-def mcp_serve(ctx: typer.Context) -> None:
-    """Start Velune as an MCP server for Claude Desktop / VS Code."""
-    mcp_serve_subcmd(ctx)

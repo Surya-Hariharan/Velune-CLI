@@ -59,11 +59,9 @@ PRIMARY_GREEN = ACCENT_SOFT  # (emphasis, highlights)
 GREEN = _active_theme.success  # = OK (accents, active states, success)
 
 HIGHLIGHT = ACCENT  # (modes, indicators)
-ENERGY = ACCENT_SOFT  # (active processes)
 
 # Info & feedback — desaturated, accent-tinted gray rather than a new hue.
 INFO = _active_theme.info  # informational text
-SUBTLE = _active_theme.muted  # subtle elements
 
 # Semantic state colors (shared by status bar, badges, diffs). Desaturated so
 # they sit quietly against the theme's background while staying legible.
@@ -79,18 +77,6 @@ MUTED = _active_theme.muted  # secondary/dim text
 FAINT = _active_theme.border  # frame glyphs, separators
 SURFACE = _active_theme.panel  # panel background
 LIGHT_BG = _active_theme.selection  # selected rows, slightly lighter panels
-
-# --- Semantic role aliases -------------------------------------------------
-# NOTE: "PINK" is a legacy name from a previous brand palette — it now points
-# at the theme accent, not an actual pink hue. Left unrenamed to avoid a mass
-# rename across every importer.
-PINK = ACCENT
-SUCCESS = OK
-ERROR = DANGER
-ACCENT_TEXT = ACCENT
-CONTROL = ACCENT  # orchestration/control
-PRIVACY = PRIMARY_GREEN  # local-first, secure
-SPEED = HIGHLIGHT  # performance, energy
 
 
 def apply_theme(theme: themes.Theme) -> None:
@@ -108,10 +94,9 @@ def apply_theme(theme: themes.Theme) -> None:
     global _active_theme
     global ACCENT, ACCENT_SOFT, CYAN, CYAN_SOFT
     global GRAD_START, GRAD_MID, GRAD_END
-    global PRIMARY_GREEN, GREEN, HIGHLIGHT, ENERGY, INFO, SUBTLE
+    global PRIMARY_GREEN, GREEN, HIGHLIGHT, INFO
     global OK, WARN, DANGER
     global BACKGROUND, WHITE, SECONDARY, MUTED, FAINT, SURFACE, LIGHT_BG
-    global PINK, SUCCESS, ERROR, ACCENT_TEXT, CONTROL, PRIVACY, SPEED
 
     _active_theme = theme
 
@@ -124,9 +109,7 @@ def apply_theme(theme: themes.Theme) -> None:
     PRIMARY_GREEN = ACCENT_SOFT
     GREEN = theme.success
     HIGHLIGHT = ACCENT
-    ENERGY = ACCENT_SOFT
     INFO = theme.info
-    SUBTLE = theme.muted
 
     OK, WARN, DANGER = theme.success, theme.warning, theme.error
 
@@ -138,13 +121,7 @@ def apply_theme(theme: themes.Theme) -> None:
     SURFACE = theme.panel
     LIGHT_BG = theme.selection
 
-    PINK = ACCENT
-    ACCENT_TEXT = ACCENT
-    CONTROL = ACCENT
-    PRIVACY = PRIMARY_GREEN
-    SPEED = HIGHLIGHT
-
-    # Re-derives SUCCESS/ERROR and honours an active colourblind override.
+    # Honours an active colourblind override.
     set_colorblind_mode(_colorblind_mode)
 
 
@@ -165,8 +142,8 @@ def active_theme_id() -> str:
 # amber/sage/brick-red trio which leans on a red-green contrast that two of
 # those three conditions collapse.
 #
-# `set_colorblind_mode()` reassigns the OK/WARN/DANGER/SUCCESS/ERROR module
-# globals in place. Every call site in the codebase reads these through
+# `set_colorblind_mode()` reassigns the OK/WARN/DANGER module globals in
+# place. Every call site in the codebase reads these through
 # `design.OK` etc. (attribute access on the module, not a `from ... import`
 # copy), so the swap takes effect immediately for anything rendered after the
 # call — no cache to invalidate.
@@ -180,14 +157,14 @@ _colorblind_mode = False
 
 
 def set_colorblind_mode(enabled: bool) -> None:
-    """Switch OK/WARN/DANGER (and their SUCCESS/ERROR aliases) between the
-    active theme's severity trio and the colorblind-safe alternate above.
+    """Switch OK/WARN/DANGER between the active theme's severity trio and the
+    colorblind-safe alternate above.
 
     "Off" restores the trio from :func:`active_theme`, not from a snapshot
     taken at import — otherwise toggling colourblind mode off after a theme
     change would silently reinstate the *previous* theme's severity colours.
     """
-    global _colorblind_mode, OK, WARN, DANGER, SUCCESS, ERROR
+    global _colorblind_mode, OK, WARN, DANGER
     _colorblind_mode = bool(enabled)
     if _colorblind_mode:
         OK, WARN, DANGER = (
@@ -201,7 +178,6 @@ def set_colorblind_mode(enabled: bool) -> None:
             _active_theme.warning,
             _active_theme.error,
         )
-    SUCCESS, ERROR = OK, DANGER
 
 
 def is_colorblind_mode() -> bool:

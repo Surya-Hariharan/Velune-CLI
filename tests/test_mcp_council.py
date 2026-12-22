@@ -5,8 +5,6 @@ from __future__ import annotations
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-import pytest
-
 from velune.cli.commands import mcp as mcp_commands
 from velune.mcp.server import COUNCIL_UNAVAILABLE, VeluneMCPServer
 
@@ -102,9 +100,8 @@ def _serve(monkeypatch, command):
     return built, submitted, container
 
 
-@pytest.mark.parametrize("command", [mcp_commands.mcp_serve_subcmd, mcp_commands.mcp_serve])
-def test_mcp_serve_gives_the_server_a_council(monkeypatch, command):
-    built, submitted, _ = _serve(monkeypatch, command)
+def test_mcp_serve_gives_the_server_a_council(monkeypatch):
+    built, submitted, _ = _serve(monkeypatch, mcp_commands.mcp_serve_subcmd)
     built.assert_called_once()
     assert built.call_args.args == ("registry",)
     assert callable(built.call_args.kwargs["council"])

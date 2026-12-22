@@ -62,10 +62,6 @@ class PluginSkill:
     triggers: list[str] = field(default_factory=list)
     always: bool = False  # inject every turn regardless of triggers
     source_file: Path = field(default_factory=Path)
-    # Progressive-disclosure sub-directories (resolved absolute paths)
-    references_dir: Path = field(default_factory=Path)
-    examples_dir: Path = field(default_factory=Path)
-    scripts_dir: Path = field(default_factory=Path)
 
     def matches(self, user_text: str) -> bool:
         """Return True if this skill should be injected for *user_text*."""
