@@ -2086,11 +2086,6 @@ class VeluneREPL:
 
         await cmd_cognition(self, args)
 
-    async def _cmd_council(self, args: str) -> None:
-        from velune.cli.handlers.council import cmd_council
-
-        await cmd_council(self, args)
-
     async def _cmd_jobs(self, args: str) -> None:
         from velune.cli.handlers.council import cmd_jobs
 
@@ -2120,11 +2115,6 @@ class VeluneREPL:
         from velune.cli.handlers.review import cmd_review
 
         await cmd_review(self, args)
-
-    async def _cmd_security_review(self, args: str) -> None:
-        from velune.cli.handlers.review import cmd_security_review
-
-        await cmd_security_review(self, args)
 
     async def _cmd_websearch(self, args: str) -> None:
         from velune.cli.handlers.web import cmd_websearch

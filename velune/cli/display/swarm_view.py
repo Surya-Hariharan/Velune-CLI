@@ -1,4 +1,4 @@
-"""What ``/council`` prints while a swarm runs: the plan, each stage, each agent.
+"""What a council run prints while a swarm runs: the plan, each stage, each agent.
 
 Everything is printed once, in order. There is no live region: the console is
 the full-screen app's transcript, so a ``Live`` view would fight the composer.
@@ -110,7 +110,7 @@ class ReplSwarmUI:
 
 
 class JobSwarmUI:
-    """The ``SwarmUI`` for ``/council --bg``: reports the stage on the job record."""
+    """The ``SwarmUI`` for ``/review --bg``: reports the stage on the job record."""
 
     def __init__(self, update: Any) -> None:
         self._update = update  # called with current_phase=...

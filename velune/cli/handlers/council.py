@@ -1,6 +1,6 @@
-"""Council/jobs slash command handlers: /council /jobs /dashboard + edit pipeline.
+"""Council runs for /review, the /jobs and /dashboard handlers, and the edit pipeline.
 
-``/council`` hands the task to the agent swarm (``velune.swarm``):
+A council run hands the task to the agent swarm (``velune.swarm``):
 a skill and a permission profile are chosen, a team is created, and its
 stages run with the session's permission gate.
 """
@@ -8,7 +8,6 @@ stages run with the session's permission gate.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import time
 from pathlib import Path
@@ -21,155 +20,6 @@ if TYPE_CHECKING:
 
 _log = logging.getLogger("velune.cli.handlers.council")
 
-_USAGE = (
-    "Usage: /council [--bg] [--skill <name>] [--permission <name>] <task>  ·  /council show [run]"
-    "  ·  /council models"
-)
-_MODELS_USAGE = (
-    "Usage: /council models  ·  /council models set <role|lead> <provider/model>"
-    "  ·  /council models clear <role|--all>"
-)
-_OPTIONS = {"--skill": "skill", "--permission": "permission"}
-
-
-def parse_council_args(args: str) -> tuple[str, dict[str, str], str]:
-    """Split ``/council`` arguments into (task, options, error)."""
-    words = args.split()
-    options: dict[str, str] = {}
-    task: list[str] = []
-    index = 0
-    while index < len(words):
-        word = words[index]
-        if word in _OPTIONS:
-            if index + 1 >= len(words):
-                return "", {}, f"{word} needs a name"
-            options[_OPTIONS[word]] = words[index + 1]
-            index += 2
-            continue
-        task.append(word)
-        index += 1
-    return " ".join(task), options, ""
-
-
-async def cmd_council(repl: VeluneREPL, args: str) -> None:
-    words = args.split()
-    if "--bg" in words:
-        await _submit_background_job(repl, " ".join(w for w in words if w != "--bg"))
-        return
-    if words[:1] == ["show"]:
-        show_runs(repl, words[1] if len(words) > 1 else "")
-        return
-    if _is_models_command(words):
-        manage_role_models(repl, words[1:])
-        return
-    task, options, error = parse_council_args(args)
-    if error:
-        repl.console.print(f"[yellow]{error}.[/yellow] [dim]{escape(_USAGE)}[/dim]")
-        return
-    await execute_council_task(repl, task, **options)
-
-
-def _is_models_command(words: list[str]) -> bool:
-    """Only the subcommand's own forms, so a task that starts with "models" still runs."""
-    if words[:1] != ["models"]:
-        return False
-    longest = {"set": 4, "clear": 3}
-    return len(words) == 1 or len(words) <= longest.get(words[1], 0)
-
-
-def manage_role_models(repl: VeluneREPL, words: list[str]) -> None:
-    """``/council models``: list, set or clear the model used for each role."""
-
-    from velune.swarm.setup import find_model
-
-    config = repl.container.get_optional("runtime.config")
-    current = dict(getattr(getattr(config, "swarm", None), "models", None) or {})
-    action = words[0] if words else ""
-    if not action:
-        _show_role_models(repl, current)
-        return
-    if len(words) != (3 if action == "set" else 2):
-        repl.console.print(f"[yellow]{escape(_MODELS_USAGE)}[/yellow]")
-        return
-    role = words[1].lower()
-    note = ""
-    if action == "set":
-        roles = _council_roles(repl)
-        if role not in roles:
-            repl.console.print(
-                f"[yellow]No role named '{escape(role)}'.[/yellow] "
-                f"[dim]Roles: {', '.join(roles)}[/dim]"
-            )
-            return
-        model, _provider, problem = find_model(repl.container, words[2])
-        if model is None:
-            repl.console.print(f"[yellow]'{escape(words[2])}' {problem}.[/yellow]")
-            return
-        current[role] = words[2]
-        done = f"'{role}' now uses {words[2]}."
-        if problem:
-            note = f"It {problem}, so runs use the chat model until it is."
-    elif role == "--all":
-        current = {}
-        done = "Every role now uses the chat model."
-    elif role in current:
-        del current[role]
-        done = f"Cleared the model for '{role}'."
-    else:
-        repl.console.print(f"[yellow]No model is set for '{escape(role)}'.[/yellow]")
-        return
-    _save_role_models(repl, config, current)
-    repl.console.print(f"[green]{escape(done)}[/green]")
-    if note:
-        repl.console.print(f"[yellow]{escape(note)}[/yellow]")
-
-
-def _council_roles(repl: VeluneREPL) -> list[str]:
-    """``lead`` and every role of every skill that can be run now."""
-    from velune.swarm.setup import load_library
-
-    manager = getattr(repl, "_plugin_manager", None)
-    library = load_library(repl.container, manager.all_skills() if manager is not None else [])
-    roles = {role for skill in library.skills.values() for role in skill.team}
-    return ["lead", *sorted(roles - {"lead"})]
-
-
-def _show_role_models(repl: VeluneREPL, current: dict[str, str]) -> None:
-    from rich.table import Table
-
-    from velune.swarm.setup import find_model
-
-    if not current:
-        repl.console.print("[dim]Every role uses the chat model.[/dim]")
-    else:
-        table = Table(box=None, header_style="bold", padding=(0, 1))
-        for column in ("Role", "Model", "Status"):
-            table.add_column(column, overflow="fold")
-        for role, ref in sorted(current.items()):
-            problem = find_model(repl.container, ref)[2]
-            table.add_row(escape(role), escape(ref), problem or "ready")
-        repl.console.print(table)
-    repl.console.print(f"[dim]Roles: {', '.join(_council_roles(repl))}[/dim]")
-    repl.console.print(f"[dim]{escape(_MODELS_USAGE)}[/dim]")
-
-
-def _save_role_models(repl: VeluneREPL, config: Any, models: dict[str, str]) -> None:
-    from velune.cli.handlers.settings import save_setting_to_toml
-
-    if save_setting_to_toml(repl, "swarm", "models", models):
-        repl.console.print(
-            "[dim]Saved to velune.toml (saving rewrites the file, so comments in it are "
-            "removed).[/dim]"
-        )
-    else:
-        repl.console.print(
-            "[yellow]Could not save to velune.toml; this applies to this session only.[/yellow]"
-        )
-    swarm = getattr(config, "swarm", None)
-    if swarm is not None:
-        swarm.models = models
-
-
 _JOB_KINDS = ("task", "cognition", "shell")
 
 
@@ -178,7 +28,7 @@ async def cmd_jobs(repl: VeluneREPL, args: str) -> None:
 
     ``/jobs`` on its own lists everything; ``/jobs cognition`` (or ``task`` /
     ``shell``) narrows the listing to just that kind — useful once a session
-    has a mix of `/council --bg` reasoning jobs, indexing refreshes, and
+    has a mix of `/review --bg` reasoning jobs, indexing refreshes, and
     background shell commands all in flight at once.
     """
     from rich.table import Table as RichTable
@@ -225,7 +75,7 @@ async def cmd_jobs(repl: VeluneREPL, args: str) -> None:
             repl.console.print(f"[dim]No {kind_filter} jobs.[/dim]")
         else:
             repl.console.print(
-                "[dim]No background jobs yet. Use [bold]/council --bg <task>[/bold] to start one.[/dim]"
+                "[dim]No background jobs yet. Use [bold]/review --bg[/bold] to start one.[/dim]"
             )
         return
 
@@ -312,7 +162,6 @@ async def _submit_background_job(
     approval while the user is typing something else.
     """
     if not task.strip():
-        repl.console.print("[yellow]Usage: /council --bg <task>[/yellow]")
         return
     if repl._job_registry is None:
         repl.console.print("[red]Job registry unavailable — cannot run background jobs.[/red]")
@@ -507,7 +356,6 @@ async def execute_council_task(
     from velune.tools.filesystem.mutation import TurnJournal
 
     if not task.strip():
-        repl.console.print(f"[yellow]{escape(_USAGE)}[/yellow]")
         return
 
     # A Council run is the newest turn from the moment it starts: whatever happens, /rewind
@@ -584,7 +432,7 @@ async def execute_council_task(
             )
         )
         _print_left_behind(repl, outcome)
-        repl.console.print(f"[dim]Run saved: /council show {outcome.run_id}[/dim]")
+        repl.console.print(f"[dim]Run saved: {runs_root(workspace) / outcome.run_id}[/dim]")
         return
 
     repl.console.print()
@@ -596,7 +444,7 @@ async def execute_council_task(
             padding=(1, 2),
         )
     )
-    repl._conversation.append({"role": "user", "content": label or f"/council {task}"})
+    repl._conversation.append({"role": "user", "content": label or task})
     repl._conversation.append({"role": "assistant", "content": outcome.content})
     _print_left_behind(repl, outcome)
     if outcome.plan.output == "diff":
@@ -615,76 +463,6 @@ def _print_left_behind(repl: VeluneREPL, outcome: Any) -> None:
             "[dim][bold]/rewind[/bold] undoes this run's file changes "
             "(commands that ran are not undone).[/dim]"
         )
-
-
-def show_runs(repl: VeluneREPL, run_id: str) -> None:
-    """``/council show``: list recent runs, or one run's plan and each agent's result."""
-    from rich.table import Table
-
-    from velune.swarm.setup import runs_root
-
-    root = runs_root(Path(repl.container.get("runtime.workspace") or Path.cwd()))
-    folders = (
-        sorted((p for p in root.glob("*") if p.is_dir()), reverse=True) if root.exists() else []
-    )
-    if not run_id:
-        if not folders:
-            repl.console.print("[dim]No council runs yet.[/dim]")
-            return
-        table = Table(box=None, header_style="bold", padding=(0, 1))
-        for column in ("Run", "Skill", "Status", "Task"):
-            table.add_column(column, overflow="fold")
-        for folder in folders[:20]:
-            plan, events = _read_run(folder)
-            done = next((e for e in reversed(events) if e.get("event") == "done"), {})
-            table.add_row(
-                folder.name,
-                str(plan.get("skill", "?")),
-                str(done.get("status", "unfinished")),
-                str(plan.get("task", ""))[:70],
-            )
-        repl.console.print(table)
-        return
-    folder = root / run_id
-    if not folder.is_dir() or folder.parent != root:
-        repl.console.print(
-            f"[yellow]No run named '{run_id}'.[/yellow] [dim]See /council show[/dim]"
-        )
-        return
-    plan, events = _read_run(folder)
-    finished = {e.get("agent"): e for e in events if e.get("event") == "finish"}
-    repl.console.print(
-        f"[bold]{folder.name}[/bold] [dim]{plan.get('skill')} · {plan.get('permission')} · "
-        f"{plan.get('output')}[/dim]\n{plan.get('task', '')}"
-    )
-    for agent in plan.get("agents", []):
-        agent_id = agent.get("id", "")
-        event = finished.get(agent_id, {})
-        status = event.get("status", "did not run")
-        model = f" · {agent['model']}" if agent.get("model") else ""
-        repl.console.print(
-            f"\n[bold]{agent_id}[/bold] [dim]({agent.get('role')}){model} · {status}[/dim]"
-        )
-        result = folder / f"{agent_id}.md"
-        if result.exists():
-            repl.console.print(result.read_text(encoding="utf-8", errors="replace")[:4000])
-
-
-def _read_run(folder: Path) -> tuple[dict, list[dict]]:
-    try:
-        plan = json.loads((folder / "plan.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        plan = {}
-    events: list[dict] = []
-    try:
-        for line in (folder / "events.jsonl").read_text(encoding="utf-8").splitlines():
-            try:
-                events.append(json.loads(line))
-            except ValueError:
-                continue
-    except OSError:
-        pass
-    return plan, events
 
 
 async def apply_council_edits(repl: VeluneREPL, coder_proposal: str, task: str) -> None:

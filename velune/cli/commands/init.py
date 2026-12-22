@@ -157,7 +157,7 @@ workspace = "."
 default_provider = "{default_provider}"
 
 [swarm]
-# Limits for one /council run, shared by all its agents.
+# Limits for one council run, shared by all its agents.
 max_seconds = 600
 max_calls = 40
 

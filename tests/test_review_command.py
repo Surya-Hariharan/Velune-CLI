@@ -1,4 +1,4 @@
-"""/review and /security-review: diff collection, task building, edge cases."""
+"""/review: diff collection, task building, edge cases."""
 
 from __future__ import annotations
 
@@ -93,13 +93,12 @@ def test_huge_diff_is_truncated(repo, monkeypatch):
     assert "cut at" in review.build_task(bundle)
 
 
-def test_task_text_security_and_focus(repo):
+def test_task_text_and_focus(repo):
     (repo / "app.py").write_text("eval(input())\n", encoding="utf-8")
     bundle = review.collect_diff(repo)
-    task = review.build_task(bundle, security=True, focus="input handling")
-    assert "security review" in task and "injection" in task
+    task = review.build_task(bundle, focus="input handling")
+    assert "code review" in task
     assert "input handling" in task and "```diff" in task
-    assert "security" not in review.build_task(bundle).split("```diff")[0].lower()
 
 
 def test_parse_args():
@@ -129,9 +128,9 @@ def test_run_review_calls_council_with_review_skill(repo, monkeypatch):
 
     monkeypatch.setattr("velune.cli.handlers.council.execute_council_task", fake_execute)
     (repo / "app.py").write_text("bug\n", encoding="utf-8")
-    asyncio.run(review.cmd_security_review(_repl(repo), ""))
+    asyncio.run(review.cmd_review(_repl(repo), ""))
     assert calls["kwargs"]["skill"] == "review"
-    assert calls["kwargs"]["label"].startswith("/security-review")
+    assert calls["kwargs"]["label"].startswith("/review")
     assert "+bug" in calls["task"]
 
 

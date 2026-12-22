@@ -1,6 +1,6 @@
 """Build what a swarm run needs from the runtime container.
 
-Shared by every entry point: ``/council`` in the REPL, ``velune ask``,
+Shared by every entry point: ``/review`` in the REPL, ``velune ask``,
 ``velune run`` and the MCP council tool. The container is
 always passed in.
 """

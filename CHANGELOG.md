@@ -10,6 +10,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Removed
 
+- **The `/security-review` slash command** and its `/secreview` alias. `/review` still runs the
+  review team, which includes a security reviewer.
+- **The `/council` slash command** and its `/c` alias, including `/council show` and
+  `/council models`. Agent teams still run through `velune run`, `velune ask` and `/review`.
+  Set per-role models under `[swarm.models]` in `velune.toml`.
 - Code that nothing called, including the pull request read and list methods and the issue comment
   method of the GitHub and GitLab clients. No command or tool behaves differently.
 

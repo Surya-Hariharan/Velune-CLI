@@ -156,11 +156,11 @@ check your setup. The [usage guide](usage-guide.md) walks through a session.
 
 ## Architecture
 
-`/council` hands a task to a team of agents. One model call picks a *skill* (how a kind of task is done, and its default
+`velune run`, `velune ask` and `/review` hand a task to a team of agents. One model call picks a *skill* (how a kind of task is done, and its default
 team) and a *permission profile* (what the agents may do, from answering only to editing files), then gives each agent
 its own part. Agents in the same stage run at the same time, a later stage sees what the earlier ones found, and the
 last agent writes the result. Every change still passes the approval rules of your execution mode, and one `/rewind`
-undoes the whole run. `--skill` and `--permission` choose for you, `--bg` runs it read-only in the background, and
+undoes the whole run. `--skill` and `--permission` choose for you, `/review --bg` runs read-only in the background, and
 `/skills` lists skills and profiles; your own go in `~/.velune/skills/` and `~/.velune/permissions/`. A council costs
 more calls and time than a single model and does not guarantee a good answer. Read diffs before accepting them.
 
@@ -184,7 +184,7 @@ retrieval and execution subsystems warm up in the background), then routes each 
 | :--- | :--- |
 | `velune/cli` | Typer commands, full-screen REPL, slash commands, themes, onboarding |
 | `velune/providers`, `velune/models` | Provider adapters, discovery, credentials, model registry |
-| `velune/swarm` | `/council`: skills, permission profiles, planner, stage runner |
+| `velune/swarm` | Agent teams: skills, permission profiles, planner, stage runner |
 | `velune/orchestration` | The tool-calling loop |
 | `velune/cognition` | Prompts, intent classification and the injection firewall |
 | `velune/context` | Per-turn context assembly and token budget |
@@ -381,7 +381,7 @@ Velune keeps its own background work light, and has a few switches for slow mach
   watcher off entirely.
 - **Animations pace themselves.** The spinner and streamed-text refresh slow down when the terminal is slow to repaint
   (long transcripts). `VELUNE_REDUCED_MOTION=1` (or `[display] reduced_motion = true`) stops the spinner animating.
-- **Lighter council runs.** `[swarm]` sets the time, model-call and token limits of a `/council` run, and how many
+- **Lighter council runs.** `[swarm]` sets the time, model-call and token limits of a council run, and how many
   agents run at once (one at a time on a local model server).
   `[swarm.models]` gives a role its own model (`reviewer = "provider/model"`, or `lead` for whichever agent
   leads); a model that is unavailable is reported in the plan and the chat model is used.

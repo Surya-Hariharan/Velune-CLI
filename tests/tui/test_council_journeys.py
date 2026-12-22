@@ -1,4 +1,4 @@
-"""`/council` on the real CLI in a pseudo-terminal.
+"""A council run (`/review`) on the real CLI in a pseudo-terminal.
 
 The council used to paint independent Rich ``Live`` panels onto the real stdout
 underneath the full-screen app, overwriting the transcript and the composer row
@@ -12,6 +12,7 @@ have left behind (every council agent answers ``FAKE-REPLY-OK``).
 
 from __future__ import annotations
 
+import subprocess
 import time
 
 import pytest
@@ -19,7 +20,7 @@ import pytest
 from . import flows
 from .fake_backend import FakeBackend
 
-TASK = "/council where is tax computed in this repo"
+TASK = "/review"
 LIVE_PANEL_TITLE = "Agent Deliberating"
 
 
@@ -31,6 +32,11 @@ def council_repl(launch, tmp_path, backend: FakeBackend):
     (work / "pkg" / "billing.py").write_text(
         "from pkg.util import tax\n\n\ndef total(x):\n    return x + tax(x)\n", encoding="utf-8"
     )
+    # /review needs a repository with an uncommitted change.
+    for args in (["init", "-q"], ["add", "."], ["commit", "-qm", "start"]):
+        identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        subprocess.run(["git", *identity, *args], cwd=work, check=True)
+    (work / "pkg" / "util.py").write_text("def tax(x):\n    return x * 0.25\n", encoding="utf-8")
     s = launch()
     flows.skip_onboarding(s)
     flows.connect(s)
@@ -107,7 +113,7 @@ def test_repeated_council_runs_do_not_accumulate_output_or_requests(council_repl
     spent: list[int] = []
     for tag in ("TAG-1", "TAG-2"):
         before = len(backend.requests)
-        flows.run_command(s, f"{TASK} {tag}")
+        flows.run_command(s, f"{TASK} pkg -- {tag}")
         # The first run's result is still on screen during the second, so wait for this one's.
         _finished(s, answer=f"FAKE-REPLY-OK {tag}")
         spent.append(len(backend.requests) - before)

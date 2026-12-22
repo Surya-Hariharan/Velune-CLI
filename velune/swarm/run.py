@@ -147,7 +147,7 @@ async def run_swarm(
         and ToolPermission.INTEGRATION_READ in policy.allowed
     ):
         plan.notes.append(
-            "Velune integrations are not offered in this run: they need /council inside "
+            "Velune integrations are not offered in this run: they need a run inside "
             "`velune`, with resources.expose_to_model on."
         )
     store = RunStore.create(runs_root, plan)

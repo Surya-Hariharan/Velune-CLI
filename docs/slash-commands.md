@@ -1,7 +1,7 @@
 # Slash Commands
 
 *The full reference for everything you can type inside the Velune CLI REPL —
-53 commands across 12 categories.*
+51 commands across 12 categories.*
 
 For commands run in the terminal *before* the REPL starts (`velune run`,
 `velune doctor`, …), see the [command table in the reference](reference.md#commands)
@@ -50,23 +50,15 @@ it runs.
 
 | Command | Aliases | Usage | Description |
 | --- | --- | --- | --- |
-| `council` | `c` | `/council [--bg] [--skill <name>] [--permission <name>] <task>  ·  /council show [run]  ·  /council models [set <role> <provider/model> \| clear <role\|--all>]` | A team of agents, picked for the task, works on it in stages |
 | `skills` | `skill` | `/skills [show <name>]` | List the council's skills and permission profiles, or show one |
 | `jobs` | `job` | `/jobs [task\|cognition\|shell] [cancel <id>]` | List background jobs (optionally filtered by kind) or cancel one |
 | `dashboard` | `dash`, `status` | `/dashboard` | System dashboard: session, state, jobs, alerts, health |
 | `mode` | *(none)* | `/mode [fast\|max\|normal\|status]` | Show or switch the session mode: fast \| max \| normal \| status |
 | `retry` | *(none)* | `/retry [model]` | Regenerate the last response, optionally on a different model |
 
-> `/council` picks a skill — coding, planning, review or
-> research — and a permission profile for the task, creates a team of up to
-> five agents, shows the plan, and runs it in stages. `--skill` and
-> `--permission` choose them yourself; `/skills` lists both. One `/rewind`
-> undoes everything a run changed, and `/council show` reopens a past run.
-> Every agent uses the chat model unless its role has one of its own:
-> `/council models set reviewer <provider/model>` (or `lead`, for whichever
-> agent leads) saves it under `[swarm.models]` in `velune.toml`.
-> `/council --bg <task>` runs the task as a read-only background job; follow
-> it with `/jobs`.
+> `/review` runs a team of agents over your changes,
+> and `/skills` lists the skills and permission profiles teams use. One
+> `/rewind` undoes everything a run changed.
 > `/mode fast`, `/mode max` and `/mode normal` set the model, context budget
 > and retrieval depth for the session.
 
@@ -289,7 +281,6 @@ Git and forge (GitHub/GitLab) integration, plus the execution sandbox.
 | --- | --- | --- | --- |
 | `diff` | `d` | `/diff` | Show the uncommitted changes in the working tree |
 | `review` | `code-review` | `/review [--bg] [branch\|A..B\|path] [-- focus]` | Review your changes with the review council (read-only) |
-| `security-review` | `secreview` | `/security-review [--bg] [branch\|A..B\|path] [-- focus]` | Security-focused review of your changes (read-only) |
 | `rewind` | *(none)* | `/rewind` | Undo the file changes the agent made in its last turn (skips files changed since) |
 | `push` | `gp` | `/push [--force]` | Push current branch to remote origin |
 | `pr` | `pull-request`, `mr` | `/pr <title> [--base <branch>] [--draft]` | Create a pull request / merge request on GitHub or GitLab |
@@ -367,25 +358,24 @@ Session lifecycle, diagnostics, and disaster recovery.
 | `?` | `/help` | `hist` | `/history` |
 | `appearance` | `/theme` | `job` | `/jobs` |
 | `auth` | `/connect` | `login` | `/connect` |
-| `c` | `/council` | `logs` | `/trace` |
-| `cfg` | `/config` | `m` | `/model` |
-| `cls` | `/clear` | `mem` | `/memory` |
-| `cog` | `/index` | `mr` | `/pr` |
-| `cognition` | `/index` | `pl` | `/plugin` |
-| `crash-reports` | `/crashreports` | `plugins` | `/plugin` |
-| `ctx` | `/context` | `proj` | `/project` |
-| `d` | `/diff` | `pull-request` | `/pr` |
-| `dash` | `/dashboard` | `q` | `/exit` |
-| `diag` | `/doctor` | `quit` | `/exit` |
-| `download` | `/pull` | `res` | `/resource` |
-| `f` | `/fork` | `resources` | `/resource` |
-| `fresh` | `/new` | `s` | `/session` |
-| `get` | `/pull` | `sb` | `/sandbox` |
-| `gh-issue` | `/issue` | `skill` | `/skills` |
-| `gl-issue` | `/issue` | `status` | `/dashboard` |
-| `gp` | `/push` | `usage` | `/stats` |
-| `h` | `/help` | `workspace` | `/project` |
-| `hardware` | `/rig` |  |  |
+| `cfg` | `/config` | `logs` | `/trace` |
+| `cls` | `/clear` | `m` | `/model` |
+| `cog` | `/index` | `mem` | `/memory` |
+| `cognition` | `/index` | `mr` | `/pr` |
+| `crash-reports` | `/crashreports` | `pl` | `/plugin` |
+| `ctx` | `/context` | `plugins` | `/plugin` |
+| `d` | `/diff` | `proj` | `/project` |
+| `dash` | `/dashboard` | `pull-request` | `/pr` |
+| `diag` | `/doctor` | `q` | `/exit` |
+| `download` | `/pull` | `quit` | `/exit` |
+| `f` | `/fork` | `res` | `/resource` |
+| `fresh` | `/new` | `resources` | `/resource` |
+| `get` | `/pull` | `s` | `/session` |
+| `gh-issue` | `/issue` | `sb` | `/sandbox` |
+| `gl-issue` | `/issue` | `skill` | `/skills` |
+| `gp` | `/push` | `status` | `/dashboard` |
+| `h` | `/help` | `usage` | `/stats` |
+| `hardware` | `/rig` | `workspace` | `/project` |
 
 </details>
 

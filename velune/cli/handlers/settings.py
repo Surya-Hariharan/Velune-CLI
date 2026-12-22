@@ -277,7 +277,7 @@ async def cmd_doctor(repl: VeluneREPL, args: str) -> None:
     _render_verdict(verdict, repl.console)
     if verdict["core_healthy"]:
         repl.console.print(
-            "[dim]→ /model to see available models  ·  /council <task> to start working[/dim]"
+            "[dim]→ /model to see available models  ·  type a task to start working[/dim]"
         )
     if verdict["optional_attention"]:
         repl.console.print(

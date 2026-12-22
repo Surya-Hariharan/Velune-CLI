@@ -79,7 +79,7 @@ There is no enforced layering; this is the *intended* direction (higher layers d
 
 ```text
 cli/            ← REPL, commands, rendering — depends on almost everything below
-swarm/          ← /council: skills, permission profiles, planner, stage runner
+swarm/          ← agent teams: skills, permission profiles, planner, stage runner
 orchestration/  ← the tool-calling loop
 cognition/      ← prompts, intent classification, injection firewall
 context/        ← per-turn context assembly and token budget
@@ -475,7 +475,7 @@ through the host shell when invoked and are not currently gated by directory tru
   retrieval, LanceDB for memories and past turns) and two unrelated "graphs" (the repository
   import graph and the knowledge graph). Confirm which one the code path reads before assuming a shared cause.
 - **"A council run picked the wrong team or could not change a file"** — `swarm/router.py` records every
-  correction it made in `plan.notes`; the run folder (`/council show <id>`) holds the plan, events and each
+  correction it made in `plan.notes`; the run folder (under `runs/` in Velune's storage for the workspace) holds the plan, events and each
   agent's result. Tool access comes from the permission profile narrowed by the execution mode
   (`swarm/policy.py`).
 - **"Where does X get constructed?"** — look for the `_create_X` factory in the package's `subsystems.py`,

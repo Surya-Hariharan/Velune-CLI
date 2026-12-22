@@ -275,7 +275,7 @@ class MCPConfig(BaseModel):
 
 
 class SwarmConfig(BaseModel):
-    """Limits for a ``/council`` run (``[swarm]``): one budget shared by all its agents."""
+    """Limits for a council run (``[swarm]``): one budget shared by all its agents."""
 
     max_seconds: float = Field(default=600.0, gt=0)
     max_calls: int = Field(default=40, ge=1)

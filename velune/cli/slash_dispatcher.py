@@ -33,7 +33,6 @@ _BUILTIN_CATEGORIES: dict[str, str] = {
     "plan": "Execution",
     "auto": "Execution",
     # AI
-    "council": "AI",
     "skills": "AI",
     "jobs": "AI",
     "dashboard": "AI",
@@ -67,7 +66,6 @@ _BUILTIN_CATEGORIES: dict[str, str] = {
     "diff": "Git",
     "rewind": "Git",
     "review": "Git",
-    "security-review": "Git",
     "push": "Git",
     "pr": "Git",
     "issue": "Git",
@@ -222,10 +220,6 @@ _BUILTIN_SUBCOMMANDS: dict[str, tuple[Subcommand, ...]] = {
         _S("normal", "Balanced default"),
         _S("status", "Show the current mode"),
     ),
-    "council": (
-        _S("show", "Reopen a past council run"),
-        _S("models", "See or set which model each role uses"),
-    ),
     "websearch": (
         _S("on", "Turn web search on (DuckDuckGo unless you picked another)"),
         _S("off", "Turn web search off"),
@@ -240,12 +234,6 @@ _BUILTIN_SUBCOMMANDS: dict[str, tuple[Subcommand, ...]] = {
         _S("status", "Show whether vim mode is on"),
     ),
     "review": (
-        _S("--bg", "Run the review as a background job"),
-        _S("<branch>", "Changes on this branch since another (e.g. main)", args_hint="<branch>"),
-        _S("<A..B>", "A commit range, e.g. HEAD~3..HEAD", args_hint="<range>"),
-        _S("<path>", "Uncommitted changes in a file or folder", args_hint="<path>"),
-    ),
-    "security-review": (
         _S("--bg", "Run the review as a background job"),
         _S("<branch>", "Changes on this branch since another (e.g. main)", args_hint="<branch>"),
         _S("<A..B>", "A commit range, e.g. HEAD~3..HEAD", args_hint="<range>"),
@@ -626,35 +614,6 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
 
     registry.register(
         SlashCommand(
-            name="council",
-            aliases=["c"],
-            description="A team of agents, picked for the task, works on it in stages",
-            usage=(
-                "/council [--bg] [--skill <name>] [--permission <name>] <task>  ·  /council show [run]"
-                "  ·  /council models [set <role> <provider/model> | clear <role|--all>]"
-            ),
-            handler=repl._cmd_council,
-            examples=(
-                "/council analyze security vulnerabilities in this codebase",
-                "/council --skill coding --permission read-only add input validation",
-                "/council --bg explain how the payment flow works",
-                "/council show",
-                "/council models set reviewer ollama/qwen3:8b",
-            ),
-            search_terms=(
-                "full council",
-                "multi-agent",
-                "complex task",
-                "deep analysis",
-                "best quality",
-                "background",
-                "run",
-            ),
-            shortcut="/c",
-        )
-    )
-    registry.register(
-        SlashCommand(
             name="skills",
             aliases=["skill"],
             description="List the council's skills and permission profiles, or show one",
@@ -869,17 +828,6 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
                 "pr review",
                 "check my changes",
             ),
-        )
-    )
-    registry.register(
-        SlashCommand(
-            name="security-review",
-            aliases=["secreview"],
-            description="Security-focused review of your changes (read-only)",
-            usage="/security-review [--bg] [branch|A..B|path] [-- focus]",
-            handler=repl._cmd_security_review,
-            examples=("/security-review", "/security-review main"),
-            search_terms=("security", "vulnerability", "injection", "secrets", "owasp", "audit"),
         )
     )
     registry.register(

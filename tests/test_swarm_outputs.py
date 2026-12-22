@@ -6,7 +6,6 @@ import json
 from types import SimpleNamespace
 
 import pytest
-import toml
 
 from tests.integration_fakes import FakeApp, OtherApp, make_env
 from tests.swarm_fakes import (
@@ -24,7 +23,6 @@ from tests.swarm_fakes import (
 )
 from tests.test_swarm_run import CODING, LIBRARY, _agent, _answer, _route, _swarm
 from velune.cli.display.swarm_view import plan_table
-from velune.kernel.config import ConfigLoader
 from velune.permissions import ExecutionMode
 from velune.permissions.gate import Approval
 from velune.swarm.agent import (
@@ -429,75 +427,6 @@ async def test_files_are_proposed_when_no_writer_can_call_tools(tmp_path):
     )
     assert outcome.plan.output == "diff"
     assert any("can't call tools" in note for note in outcome.plan.notes)
-
-
-def _models_repl(tmp_path, monkeypatch):
-    from velune.cli.handlers import council
-    from velune.kernel.config import VeluneConfig
-    from velune.swarm import setup
-
-    monkeypatch.setattr(setup, "load_library", lambda *_a, **_k: LIBRARY)
-    repl = fake_repl(tmp_path, ScriptedProvider([]))
-    known = {("ollama", "judge"): descriptor("judge", "ollama")}
-    repl.container.services.update(
-        {
-            "runtime.config": VeluneConfig(),
-            "runtime.config_path": tmp_path / "velune.toml",
-            "runtime.model_registry": SimpleNamespace(list_all=lambda: list(known.values())),
-            "runtime.provider_registry": SimpleNamespace(get=lambda _id: object()),
-        }
-    )
-    return council, repl
-
-
-async def test_council_models_sets_lists_and_clears(tmp_path, monkeypatch):
-    council, repl = _models_repl(tmp_path, monkeypatch)
-    config = repl.container.services["runtime.config"]
-    saved = tmp_path / "velune.toml"
-
-    await council.cmd_council(repl, "models set Reviewer ollama/judge")
-    assert config.swarm.models == {"reviewer": "ollama/judge"}
-    assert toml.load(saved)["swarm"]["models"] == {"reviewer": "ollama/judge"}
-    assert ConfigLoader(saved).load().swarm.models == {"reviewer": "ollama/judge"}
-
-    await council.cmd_council(repl, "models")
-    assert "ready" in repl.output.getvalue()
-
-    await council.cmd_council(repl, "models clear reviewer")
-    assert config.swarm.models == {} and toml.load(saved)["swarm"].get("models", {}) == {}
-
-
-@pytest.mark.parametrize(
-    ("args", "message"),
-    [
-        ("models set nobody ollama/judge", "No role named 'nobody'"),
-        ("models set reviewer ollama/missing", "is not a known model"),
-        ("models set reviewer judge", "is not a known model"),
-        ("models set reviewer", "Usage: /council models"),
-        ("models clear tester", "No model is set for 'tester'"),
-    ],
-)
-async def test_council_models_refuses_bad_input(tmp_path, monkeypatch, args, message):
-    council, repl = _models_repl(tmp_path, monkeypatch)
-    await council.cmd_council(repl, args)
-    assert message in repl.output.getvalue()
-    assert not (tmp_path / "velune.toml").exists()
-
-
-@pytest.mark.parametrize(
-    "task", ["models are slow, find out why", "models set up the config please"]
-)
-async def test_a_task_that_starts_with_models_still_runs(tmp_path, monkeypatch, task):
-    from velune.cli.handlers import council
-
-    ran = []
-
-    async def fake_run(_repl, text_, **_kwargs):
-        ran.append(text_)
-
-    monkeypatch.setattr(council, "execute_council_task", fake_run)
-    await council.cmd_council(fake_repl(tmp_path, ScriptedProvider([])), task)
-    assert ran == [task]
 
 
 def test_configured_models_resolve_to_a_provider_or_a_reason():

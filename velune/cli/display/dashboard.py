@@ -175,7 +175,7 @@ def _jobs_table(jobs: JobRegistry | None) -> Table:
 
     all_jobs = jobs.all_jobs() if jobs is not None else None
     if not all_jobs:
-        note = "job registry unavailable" if jobs is None else "no jobs yet — use /council --bg"
+        note = "job registry unavailable" if jobs is None else "no jobs yet — use /review --bg"
         table.add_row("—", f"[{design.MUTED}]{note}[/]", "", "", "", "")
         return table
     for job in all_jobs:

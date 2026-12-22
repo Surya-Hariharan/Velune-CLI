@@ -66,8 +66,6 @@ SLASH_COMMANDS: list[tuple[str, str]] = [
     ("models", "List all available models"),
     ("pull", "Download an Ollama model interactively"),
     ("delete", "Delete a locally installed Ollama model"),
-    ("run", "Hand a task to the council (same as /council)"),
-    ("council", "A team of agents works on the task in stages"),
     ("skills", "List the council's skills and permission profiles"),
     ("jobs", "List background jobs or cancel one"),
     ("dashboard", "Live progress dashboard: jobs, alerts, provider health"),

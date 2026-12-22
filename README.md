@@ -86,7 +86,6 @@ Then type what you want, in plain words. These are worth knowing on day one:
 | `/connect` | Add a provider or find the models on your computer |
 | `/model` | Switch models |
 | `/plan`, `/manual`, `/auto` | Choose how much Velune may do without asking |
-| `/council <task>` | Give a harder task to a team of agents |
 | `/review` | Review your uncommitted changes |
 | `/help` | See everything else |
 
@@ -109,7 +108,7 @@ Every answer points to something in this repository, so you can check it yoursel
 - 🛡️ **You hold the leash.** Velune asks before every change by default, shows the diff, and can undo its last turn.
 - 📚 **It knows your project.** Velune indexes your code and remembers past sessions. It also follows the instructions in
   `VELUNE.md`, `AGENTS.md` or `CLAUDE.md`.
-- 🧠 **A team when you want one.** `/council` picks a skill (coding, planning, review or research) and up to five agents.
+- 🧠 **A team when you want one.** `velune run` picks a skill (coding, planning, review or research) and up to five agents.
   Ordinary chat uses one model.
 - 🔌 **It connects to your tools.** Use MCP servers, plugins and hooks, and opt-in connections to Docker, databases and
   HTTP APIs.

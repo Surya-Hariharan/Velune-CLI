@@ -307,12 +307,12 @@ def _council_repl(ws: Path, answer: Any, *, cancelled: bool = False):
     return fakes.fake_repl(ws, provider, cancelled=cancelled)
 
 
-async def _council(repl, task: str = "--skill research explain this") -> None:
-    await council_handlers.cmd_council(repl, task)
+async def _council(repl, task: str = "explain this") -> None:
+    await council_handlers.execute_council_task(repl, task, skill="research")
 
 
 async def test_a_council_answer_with_no_proposal_must_not_expose_an_older_turn(ws):
-    """``/council`` can end with an answer and no edit blocks, so apply_council_edits never runs."""
+    """A council run can end with an answer and no edit blocks, so apply_council_edits never runs."""
     repl = _council_repl(ws, "the answer")
     older = repl._last_turn_journal = _older_turn(ws)
     await _council(repl)

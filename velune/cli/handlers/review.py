@@ -1,4 +1,4 @@
-"""``/review`` and ``/security-review``: run the review council on a git diff.
+"""``/review``: run the review council on a git diff.
 
 ``/review``            uncommitted changes (staged + unstaged) against HEAD
 ``/review main``       what this branch changed since it left ``main``
@@ -6,8 +6,7 @@
 ``/review path/x.py``  uncommitted changes in one file or folder
 ``--bg``               run as a background job instead
 
-Both run the built-in ``review`` council skill (read-only). The security
-variant adds a security checklist to the task.
+It runs the built-in ``review`` council skill (read-only).
 """
 
 from __future__ import annotations
@@ -28,14 +27,6 @@ _log = logging.getLogger("velune.cli.handlers.review")
 
 MAX_DIFF_CHARS = 60_000
 _GIT_TIMEOUT_S = 20
-
-SECURITY_CHECKLIST = (
-    "Focus on security. Check in particular: injection (SQL, shell, path, template), "
-    "unsafe deserialization, authentication and authorization gaps, secrets or tokens in "
-    "code, config or logs, unsafe file and command handling, SSRF and unvalidated URLs, "
-    "missing input validation, insecure defaults, and dependency changes. Rate each finding "
-    "by severity and exploitability."
-)
 
 
 class ReviewError(Exception):
@@ -110,14 +101,11 @@ def collect_diff(workspace: Path, target: str = "") -> DiffBundle:
     return DiffBundle(description, stat, diff, untracked, truncated)
 
 
-def build_task(bundle: DiffBundle, *, security: bool = False, focus: str = "") -> str:
-    kind = "security review" if security else "code review"
+def build_task(bundle: DiffBundle, *, focus: str = "") -> str:
     parts = [
-        f"Do a {kind} of {bundle.description} in this repository. The diff is below; read "
+        f"Do a code review of {bundle.description} in this repository. The diff is below; read "
         "the surrounding code with your tools wherever the diff alone is not enough.",
     ]
-    if security:
-        parts.append(SECURITY_CHECKLIST)
     if focus:
         parts.append(f"The user asks you to pay attention to: {focus}")
     if bundle.stat:
@@ -147,7 +135,7 @@ def _parse(args: str) -> tuple[bool, str, str]:
     return background, " ".join(rest), focus.strip()
 
 
-async def run_review(repl: VeluneREPL, args: str, *, security: bool) -> None:
+async def cmd_review(repl: VeluneREPL, args: str) -> None:
     from velune.cli.handlers.council import _submit_background_job, execute_council_task
 
     background, target, focus = _parse(args)
@@ -160,8 +148,8 @@ async def run_review(repl: VeluneREPL, args: str, *, security: bool) -> None:
     except ReviewError as exc:
         repl.console.print(f"[yellow]{escape(str(exc))}[/yellow]")
         return
-    task = build_task(bundle, security=security, focus=focus)
-    label = f"/{'security-review' if security else 'review'} — {bundle.description}"
+    task = build_task(bundle, focus=focus)
+    label = f"/review — {bundle.description}"
     if bundle.truncated:
         repl.console.print(
             f"[dim]The diff is large; the first {MAX_DIFF_CHARS:,} characters are sent and the "
@@ -172,11 +160,3 @@ async def run_review(repl: VeluneREPL, args: str, *, security: bool) -> None:
         return
     repl.console.print(f"[dim]Reviewing {escape(bundle.description)}…[/dim]")
     await execute_council_task(repl, task, skill="review", label=label)
-
-
-async def cmd_review(repl: VeluneREPL, args: str) -> None:
-    await run_review(repl, args, security=False)
-
-
-async def cmd_security_review(repl: VeluneREPL, args: str) -> None:
-    await run_review(repl, args, security=True)

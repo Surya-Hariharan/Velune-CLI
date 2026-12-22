@@ -112,7 +112,7 @@
 # ── Agents ───────────────────────────────────────────────────────────────────
 
 #[swarm]
-# Limits for one /council run, shared by all of its agents.
+# Limits for one council run, shared by all of its agents.
 #max_seconds = 600
 #max_calls = 40
 #max_tokens = 200000
@@ -123,7 +123,7 @@
 #parallel_local = 1
 
 # A model per council role; other roles use the chat model. Keys are role names
-# (see /council models) or "lead" for whichever agent leads.
+# (listed by /skills) or "lead" for whichever agent leads.
 #[swarm.models]
 #reviewer = "anthropic/<model-id>"
 #lead = "ollama/<model-id>"

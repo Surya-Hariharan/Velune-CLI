@@ -149,7 +149,7 @@ async def test_a_model_without_tools_is_offered_none(tmp_path):
     assert any("can't call tools" in note for note in outcome.plan.notes)
 
 
-# ── /council in the REPL ─────────────────────────────────────────────────────
+# ── council runs in the REPL ─────────────────────────────────────────────────────
 
 
 @pytest.fixture
@@ -163,7 +163,7 @@ def no_live(monkeypatch):
 
 async def test_council_prints_the_plan_stages_and_result(tmp_path, no_live):
     repl = fakes.fake_repl(tmp_path, _always("the answer"))
-    await council_handlers.cmd_council(repl, "--skill research explain the budget")
+    await council_handlers.execute_council_task(repl, "explain the budget", skill="research")
     out = repl.output.getvalue()
     assert "research · answer-only · text" in out
     assert "Stage 1/2 · researcher" in out and "Stage 2/2 · writer" in out
@@ -173,23 +173,9 @@ async def test_council_prints_the_plan_stages_and_result(tmp_path, no_live):
 
 async def test_an_unknown_skill_is_explained(tmp_path):
     repl = fakes.fake_repl(tmp_path, _always("unused"))
-    await council_handlers.cmd_council(repl, "--skill nope do it")
+    await council_handlers.execute_council_task(repl, "do it", skill="nope")
     assert "no skill named 'nope'" in repl.output.getvalue()
     assert repl._conversation == []
-
-
-async def test_an_option_without_a_name_shows_the_usage(tmp_path):
-    repl = fakes.fake_repl(tmp_path, _always("unused"))
-    await council_handlers.cmd_council(repl, "do it --skill")
-    assert "--skill needs a name" in repl.output.getvalue()
-
-
-def test_council_arguments_are_split_into_task_and_options():
-    assert council_handlers.parse_council_args("--skill coding add x --permission read-only") == (
-        "add x",
-        {"skill": "coding", "permission": "read-only"},
-        "",
-    )
 
 
 async def test_a_failed_run_is_shown_and_not_stored(tmp_path):
@@ -197,7 +183,7 @@ async def test_a_failed_run_is_shown_and_not_stored(tmp_path):
 
     provider = fakes.ScriptedProvider(lambda request: ProviderAuthenticationError("401 bad key"))
     repl = fakes.fake_repl(tmp_path, provider)
-    await council_handlers.cmd_council(repl, "--skill research explain")
+    await council_handlers.execute_council_task(repl, "explain", skill="research")
     out = repl.output.getvalue()
     assert "Council Failed" in out and "401 bad key" in out
     assert "Council Result" not in out and repl._conversation == []
@@ -207,7 +193,7 @@ async def test_a_diff_result_goes_through_the_edit_review(tmp_path, monkeypatch)
     applied = AsyncMock()
     monkeypatch.setattr(council_handlers, "apply_council_edits", applied)
     repl = fakes.fake_repl(tmp_path, _always("the edits"))
-    await council_handlers.cmd_council(repl, "--skill coding add gc_content")
+    await council_handlers.execute_council_task(repl, "add gc_content", skill="coding")
     applied.assert_awaited_once()
     assert applied.await_args.args[1:] == ("the edits", "add gc_content")
 
@@ -216,7 +202,9 @@ async def test_a_read_only_coding_run_applies_nothing(tmp_path, monkeypatch):
     applied = AsyncMock()
     monkeypatch.setattr(council_handlers, "apply_council_edits", applied)
     repl = fakes.fake_repl(tmp_path, _always("proposed edits"))
-    await council_handlers.cmd_council(repl, "--skill coding --permission read-only add x")
+    await council_handlers.execute_council_task(
+        repl, "add x", skill="coding", permission="read-only"
+    )
     applied.assert_not_awaited()
     assert "changes are shown, not applied" in repl.output.getvalue()
 
@@ -224,7 +212,7 @@ async def test_a_read_only_coding_run_applies_nothing(tmp_path, monkeypatch):
 async def test_cancelling_a_run_keeps_its_journal_for_rewind(tmp_path):
     provider = fakes.ScriptedProvider(lambda request: asyncio.CancelledError())
     repl = fakes.fake_repl(tmp_path, provider, cancelled=True)
-    await asyncio.wait_for(council_handlers.cmd_council(repl, "--skill research x"), 5)
+    await asyncio.wait_for(council_handlers.execute_council_task(repl, "x", skill="research"), 5)
     assert "Council run interrupted." in repl.output.getvalue()
     assert repl._last_turn_journal is not None and repl._conversation == []
 
@@ -244,24 +232,6 @@ async def test_agents_ask_for_approval_one_at_a_time():
     council_handlers.serialize_asks(gate)
     assert await asyncio.gather(gate.ask("a", None), gate.ask("b", None)) == ["allow", "allow"]
     assert most == 1
-
-
-async def test_council_show_lists_runs_and_shows_one(tmp_path):
-    repl = fakes.fake_repl(tmp_path, _always("the answer"))
-    await council_handlers.cmd_council(repl, "show")
-    assert "No council runs yet." in repl.output.getvalue()
-
-    await council_handlers.cmd_council(repl, "--skill research explain the budget")
-    await council_handlers.cmd_council(repl, "show")
-    out = repl.output.getvalue()
-    assert "research" in out and "ok" in out
-    run_id = next(p.name for p in setup.runs_root(tmp_path).iterdir())
-
-    await council_handlers.cmd_council(repl, f"show {run_id}")
-    out = repl.output.getvalue()
-    assert "writer" in out and "the answer" in out
-    await council_handlers.cmd_council(repl, "show ../elsewhere")
-    assert "No run named '../elsewhere'" in repl.output.getvalue()
 
 
 async def test_a_background_job_runs_read_only(tmp_path, monkeypatch):
@@ -288,7 +258,7 @@ async def test_a_background_job_runs_read_only(tmp_path, monkeypatch):
 
     repl = fakes.fake_repl(tmp_path, _always("unused"))
     repl._job_registry = _Registry()
-    await council_handlers.cmd_council(repl, "explain it --bg")
+    await council_handlers._submit_background_job(repl, "explain it")
     for _ in range(100):
         if jobs["job1"].status.value == "completed":
             break

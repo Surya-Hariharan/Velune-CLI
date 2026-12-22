@@ -54,7 +54,7 @@ you do not need: a quick question needs neither an index nor a council.
 flowchart LR
     A["Set up once<br/>velune init, connect a model"] --> B["Index when useful<br/>/index quick, standard, deep"]
     B --> C["Choose autonomy<br/>/manual, /plan, /auto"]
-    C --> D["Give a task<br/>/council, or just chat"]
+    C --> D["Give a task<br/>just type it"]
     D --> E["Review<br/>/diff, /rewind"]
     E --> D
     E --> F["Memory carries over<br/>to the next session"]
@@ -65,7 +65,7 @@ A short example of the loop, in the REPL:
 ```text
 /index standard            # build the symbol index (one time, then kept fresh)
 /model use <id>            # pick a model you have connected
-/council add input validation to the signup handler
+add input validation to the signup handler
 /diff                      # see what changed on disk
 /rewind                    # undo the file changes from the agent's last turn
 ```
@@ -102,7 +102,7 @@ sized to what you are about to do, when you want a particular depth:
 and `CLAUDE.md` too, plus `~/.velune/VELUNE.md` for preferences that apply everywhere. Run `/init`
 to draft one inside the REPL, and type `# <note>` at the prompt to append a note to it.
 
-Without an index, chat and `/council` still work; they just start with less repository context
+Without an index, chat and `velune run` still work; they just start with less repository context
 (see [Choosing how a task runs](#4-choosing-how-a-task-runs)).
 
 Once you have indexed, most of the upkeep happens off the prompt path: a background engine
@@ -139,7 +139,7 @@ the list, marked unavailable with the reason. These commands handle those cases:
 
 **Rule of thumb.** Local models are fine for explaining code and small edits. Keep your
 largest or most expensive model for security reviews and cross-cutting refactors. A
-`/council` run makes several model calls, so do not use it for a one-line question.
+`velune run` team makes several model calls, so do not use it for a one-line question.
 
 Remember that a cloud model receives your prompt and the repository context Velune attaches
 to it. The [reference](reference.md#local-and-cloud-providers) explains which providers keep
@@ -205,7 +205,7 @@ and the limits.
 
 ## 4. Choosing how a task runs
 
-Ordinary chat uses one model with tools. `/council <task>` gives the task
+Ordinary chat uses one model with tools. `velune run "<task>"` in your terminal gives the task
 to a team of agents instead:
 
 1. A **skill** is chosen: `coding`, `planning`, `review` or `research`. The skill sets the
@@ -214,25 +214,24 @@ to a team of agents instead:
    may use, from `answer-only` to `build-project`.
 3. The team is shown to you (agents, stages, sub-tasks), then runs. Agents in the same stage
    work at the same time; agents that change files never do.
-4. One agent, the lead, delivers the result. Proposed edits go through your approval.
+4. One agent, the lead, delivers the result. Changes go through your approval.
 
 `/skills` lists the skills and profiles, and `/skills show <name>` prints one. Name them
 yourself when you know better:
 
 ```text
-/council --skill review check the permission gate for bypasses
-/council --skill coding --permission read-only add input validation to signup
-/council show              # recent runs; /council show <id> for one run
+velune run --skill review "check the permission gate for bypasses"
+velune run --skill coding --permission read-only "add input validation to signup"
 ```
 
-Your execution mode still applies: Plan mode changes nothing, whatever the profile says. A run
+`--dry-run` changes nothing, whatever the profile says, and `--force` allows changes without asking. A run
 stops at the time, model-call and token limits in the `[swarm]` section of `velune.toml`. You
 can add your own skills and profiles; see [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 `/mode fast`, `/mode max` and `/mode normal` are separate: they set the model and context
 size for the session.
 
-For anything that will take a while, `/council --bg <task>` submits it as a background job and
+Inside the REPL, `/review` uses a team too. `/review --bg` runs as a background job and
 returns your prompt immediately. A background job only reads and answers. `/jobs` and
 `/dashboard` track progress, and the status bar shows a live `bg:N` counter.
 
@@ -253,8 +252,7 @@ next change to that file is refused as a conflict and it re-reads the file first
 [Filesystem tools](filesystem-tools.md) for the full list of tools and the safety model.
 
 - `/review` runs the read-only review council on your uncommitted changes; `/review main`
-  reviews the branch since `main`, `/review HEAD~3..HEAD` a range, and `/security-review` adds a
-  security checklist. Add `--bg` to run it in the background.
+  reviews the branch since `main`, `/review HEAD~3..HEAD` a range. Add `--bg` to run it in the background.
 - `!git status` (or any `!<command>`) runs a command yourself, through the same permission
   checks, and shares its output with the model on your next message.
 
@@ -368,7 +366,7 @@ for where each configuration file lives.
   any other change: reads run, Manual asks before a change, Plan refuses it, and Auto still
   asks for destructive operations and for anything the task did not create. The agent enables
   only the integrations a task needs; set `resources.expose_to_model = false` in `velune.toml`
-  to keep them away from the model. In `/council` with the `integrations` profile every agent
+  to keep them away from the model. In a `/review` run with the `integrations` profile every agent
   can read through them and only the lead can change anything; `velune ask`, `velune run` and
   MCP runs do not get them. Guides: [Docker](docker.md), [databases](database.md),
   [HTTP and API testing](http.md); how connectors are authorized is in the

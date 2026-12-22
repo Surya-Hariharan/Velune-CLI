@@ -206,7 +206,7 @@ def fake_repl(
     cancelled: bool = False,
     mode: Any = None,
 ) -> Any:
-    """Just enough of ``VeluneREPL`` for ``/council``; ``repl.output`` holds what it printed."""
+    """Just enough of ``VeluneREPL`` for a council run; ``repl.output`` holds what it printed."""
     import contextlib
     from io import StringIO
     from types import SimpleNamespace

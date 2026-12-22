@@ -1,4 +1,4 @@
-"""Skills-based agent swarm behind ``/council``.
+"""Skills-based agent swarm behind ``velune run``, ``ask`` and ``/review``.
 
 A *skill* (``skills/<slug>/SKILL.md``) says how to do a kind of task: shared
 knowledge, a default team of roles, the order they run in, and the output it

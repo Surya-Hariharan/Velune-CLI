@@ -209,8 +209,8 @@ def render_outcome(outcome: Any) -> None:
         )
         if outcome.plan.output == "diff":
             console.print(
-                "[dim]The edits above are proposed, not applied. Open [bold]velune[/bold] and use "
-                "[bold]/council[/bold] to review and apply them.[/dim]"
+                "[dim]The edits above are proposed, not applied. To make the changes, run again "
+                "with [bold]--permission edit-workspace[/bold].[/dim]"
             )
         return
     body = Text(outcome.error or "The council could not produce an answer.", style="bold red")
