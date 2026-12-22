@@ -89,6 +89,7 @@ def _all_checks() -> list:
         _check_telemetry,
         _check_treesitter,
         _check_git,
+        _check_docker,
         _check_runtime_safety,
         _check_gpu,
         _check_vram,
@@ -1093,6 +1094,31 @@ def _check_git() -> dict:
         "status": "fail",
         "message": "Git is not installed or not in system PATH.",
     }
+
+
+def _check_docker() -> dict:
+    """Docker is optional, so its absence is a warning at most."""
+    from velune.kernel.config import DockerConfig
+    from velune.resources.docker.engine import DockerEngine, EngineError
+
+    def row(status: str, message: str) -> dict:
+        return {"name": "Docker", "status": status, "message": message}
+
+    engine = DockerEngine(DockerConfig(timeout=3.0))
+    remote = [c for c in engine.candidates() if not isinstance(c, EngineError) and c.remote]
+    if remote:
+        return row("ok", f"Remote daemon {remote[0].describe()}: connected to on first use.")
+    try:
+        version = engine.connect_sync()["version"]
+    except EngineError as exc:
+        if "not running" not in exc.message:
+            return row("warn", f"{exc.message} {exc.hint}".strip().replace("[", "\\["))
+        if shutil.which("docker") is None:
+            return row("warn", "Docker was not found. It is optional.")
+        return row("warn", "Docker is installed but not running. Start it to use it in Velune.")
+    finally:
+        engine.close()
+    return row("ok", f"Docker Engine {version} is running; Velune connects to it by itself.")
 
 
 def _check_runtime_safety() -> dict:

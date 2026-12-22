@@ -110,7 +110,7 @@ Every answer points to something in this repository, so you can check it yoursel
   `VELUNE.md`, `AGENTS.md` or `CLAUDE.md`.
 - 🧠 **A team when you want one.** `velune run` picks a skill (coding, planning, review or research) and up to five agents.
   Ordinary chat uses one model.
-- 🔌 **It connects to your tools.** Use MCP servers, plugins and hooks, and opt-in connections to Docker, databases and
+- 🔌 **It connects to your tools.** Use MCP servers, plugins and hooks, and connect to Docker, databases and
   HTTP APIs.
 
 ### You decide what it may do

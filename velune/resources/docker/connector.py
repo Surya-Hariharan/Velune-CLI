@@ -228,21 +228,45 @@ class DockerConnector(ResourceConnector):
             if not self._bound:
                 await self.engine.call(self._bind_store, "reading daemon state", idempotent=True)
                 self._bound = True
-        except EngineError as exc:
-            self._state = (
-                ResourceState.UNAVAILABLE if "not installed" in exc.message else ResourceState.ERROR
+            probe = (
+                await self._run(["compose", "version"], timeout=8.0)
+                if self._docker_path()
+                else None
             )
-            self._error = exc.message
+        except asyncio.CancelledError:
+            self.engine.abandon()
+            self._bound = False
+            self._state = ResourceState.DISCONNECTED
+            raise
+        except EngineError as exc:
+            absent = exc.code is ErrorCode.UNAVAILABLE
+            self._state = ResourceState.UNAVAILABLE if absent else ResourceState.ERROR
+            self._error = self._unavailable_reason(exc)
             return ResourceResult.failure(
                 exc.message, action="connect", code=exc.code, hint=exc.hint
             )
-        probe = (
-            await self._run(["compose", "version"], timeout=8.0) if self._docker_path() else None
-        )
         self._has_compose = bool(probe and probe.ok)
         self._state = ResourceState.CONNECTED
         self._error = None
         return ResourceResult.success(action="connect", data={**info, "compose": self._has_compose})
+
+    def _unavailable_reason(self, exc: EngineError) -> str:
+        """Why Docker cannot be used, short enough for a status row."""
+        if "SDK" in exc.message:
+            return "the Docker SDK for Python is missing"
+        if "not running" in exc.message:
+            return (
+                "installed but not running" if self._docker_path() else "not found or not running"
+            )
+        return exc.message
+
+    def may_auto_connect(self, *, trusted: bool) -> bool:
+        """Only a local daemon, in any folder.
+
+        An untrusted workspace's endpoint setting is already ignored by the engine. A remote
+        endpoint is left alone: ``ssh`` could ask for a password over the UI.
+        """
+        return not any(isinstance(c, EngineError) or c.remote for c in self.engine.candidates())
 
     def _bind_store(self, client: Any) -> None:
         """Bind ownership records to this daemon, snapshot what already exists, reconcile."""
@@ -318,8 +342,17 @@ class DockerConnector(ResourceConnector):
         try:
             info = await self.engine.connect()
         except EngineError as exc:
-            if self._docker_path() is None and "SDK" not in exc.message:
+            if self._docker_path() is None:
                 return []
+            if "SDK" in exc.message:
+                return [
+                    DiscoveryHint(
+                        resource_id=self.resource_id,
+                        display_name="Docker (installed, Python SDK missing)",
+                        detail=exc.hint,
+                        source="cli",
+                    )
+                ]
             return [
                 DiscoveryHint(
                     resource_id=self.resource_id,

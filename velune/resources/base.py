@@ -318,6 +318,13 @@ class ResourceConnector(ABC):
         when the backing software/service is absent or unreachable.
         """
 
+    def may_auto_connect(self, *, trusted: bool) -> bool:
+        """May ``auto_connect`` open this resource at startup, without anyone asking?
+
+        Only in a trusted workspace: the setting can come from the repository itself.
+        """
+        return trusted
+
     @abstractmethod
     def capabilities(self) -> list[ResourceCapability]:
         """Declare every action this connector exposes and its permission tier."""

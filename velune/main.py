@@ -273,6 +273,10 @@ def main() -> None:
             print(f"`{removed[0]}` was removed. Use: {removed[1]}", file=sys.stderr)
             raise SystemExit(2)
 
+    from velune.core.tool_paths import find_installed_tools
+
+    find_installed_tools()
+
     try:
         from velune.cli.app import create_app
 

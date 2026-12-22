@@ -154,6 +154,15 @@ def _isolated_docker_ledger_key(monkeypatch):
     monkeypatch.setattr("velune.resources.docker.ownership.default_ledger_key", lambda: b"\x07" * 32)
 
 
+@pytest.fixture(autouse=True)
+def _no_real_docker(monkeypatch):
+    """Velune connects to a running Docker by itself: tests must never reach a real one."""
+    if os.environ.get("VELUNE_DOCKER_LIVE"):
+        return
+    absent = "npipe:////./pipe/velune-tests" if os.name == "nt" else "unix:///velune-tests.sock"
+    monkeypatch.setenv("DOCKER_HOST", absent)
+
+
 @pytest.fixture
 def sql_env(tmp_path, monkeypatch):
     """An in-memory database server plus a fake keystore for the SQL integration tests."""

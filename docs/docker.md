@@ -11,9 +11,17 @@ what it manages is proven, never guessed from a name**.
 ## Install and connect
 
 ```text
-pip install "velune-cli[docker]"      # the Docker SDK (pywin32 is pulled in on Windows) and PyYAML
-/resource connect docker              # or let the agent enable it
+/resource                             # shows whether Docker is connected
+/resource connect docker              # connect now, for example after starting Docker
 ```
+
+Nothing needs installing or configuring: the Docker SDK comes with Velune, and Velune connects in the background at
+startup when a local Docker is running. If Docker is stopped or absent, Velune starts normally and `/resource` and
+`velune doctor` say which. A Docker started later is connected on first use. Connecting grants no permission.
+
+- To turn it off, set `auto_connect = false` (or `enabled = false` to hide Docker) under `[resources.docker]`.
+- A **remote** daemon (`ssh://`, `tcp://`) is never contacted at startup, only when an operation uses it.
+- If `docker` is not on `PATH`, Velune also looks in the standard install folders. The same is done for `git`.
 
 The daemon must be **reachable**: the `docker` CLI being installed is not enough. A stopped daemon reports
 *"The Docker daemon is not running or not reachable"* with a hint, and discovery shows the integration as
@@ -149,7 +157,7 @@ the file with PyYAML's `safe_load` (never `load`; size, depth, node and document
 top-level `volumes`, `networks`, `configs`, `secrets` and `include`, so it sees what a line scan cannot: flow-style YAML
 (`{privileged: true}`, `volumes: ["/:/host"]`), quoted keys, anchors and merge keys, JSON-formatted files, and bind sources
 that are variables (`${HOME}:/h`). A file that does not parse, is too deep or has too many documents is *unverified*. Without
-PyYAML (the `docker` extra installs it) a file using syntax the line scan cannot read is also reported unverified instead of
+PyYAML (installed with Velune) a file using syntax the line scan cannot read is also reported unverified instead of
 being waved through. The line pass is kept as a second opinion, so an environment variable spelled like a Compose key is
 flagged too — a false positive costs one confirmation.
 
@@ -158,6 +166,7 @@ flagged too — a false positive costs one confirmation.
 ```toml
 [resources.docker]
 enabled = true
+auto_connect = true       # connect to a running local Docker at startup
 host = ""                 # explicit endpoint; empty = auto-detect (trusted workspaces only)
 tls_ca = ""               # PATHS to certificates for a tcp:// endpoint
 tls_cert = ""

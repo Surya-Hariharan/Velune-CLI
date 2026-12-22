@@ -176,6 +176,7 @@ class VeluneREPL:
             allowed_hosts=list(getattr(mcp_config, "allowed_hosts", None) or []) or None,
         )
         self._mcp_watch_task: asyncio.Task | None = None
+        self._auto_connect_task: asyncio.Task | None = None
         from velune.plugins.manager import PluginManager
 
         self._plugin_manager = PluginManager(
@@ -256,6 +257,26 @@ class VeluneREPL:
         except Exception as exc:
             _log.debug("MCP auto-connect error (non-fatal): %s", exc)
 
+        try:
+            # In the background: a daemon that is slow to answer must not delay the prompt.
+            self._auto_connect_task = track(
+                asyncio.create_task(
+                    self._resource_manager.auto_connect(trusted=trusted),
+                    name="velune.resource_auto_connect",
+                )
+            )
+        except Exception as exc:
+            _log.debug("Resource auto-connect error (non-fatal): %s", exc)
+
+    async def _disconnect_resources(self) -> None:
+        """Close every resource session, including one still being opened."""
+        task = self._auto_connect_task
+        self._auto_connect_task = None
+        if task is not None and not task.done():
+            task.cancel()
+            await asyncio.wait([task], timeout=5.0)
+        await self._within(10.0, "Resource disconnect", self._resource_manager.disconnect_all())
+
     async def _release_workspace_extensions(self) -> None:
         """Disconnect everything the current workspace connected (before a switch)."""
         if self._mcp_watch_task is not None and not self._mcp_watch_task.done():
@@ -263,7 +284,7 @@ class VeluneREPL:
             await asyncio.wait([self._mcp_watch_task], timeout=5.0)
         self._mcp_watch_task = None
         await self._within(10.0, "MCP disconnect", self._mcp_registry.disconnect_all())
-        await self._within(10.0, "Resource disconnect", self._resource_manager.disconnect_all())
+        await self._disconnect_resources()
 
     async def _rescope_to_workspace(self) -> None:
         """Rebuild what belongs to one project, for the workspace now open.
@@ -1168,7 +1189,7 @@ class VeluneREPL:
             await asyncio.wait([self._mcp_watch_task], timeout=5.0)
 
         await self._within(10.0, "MCP disconnect", self._mcp_registry.disconnect_all())
-        await self._within(10.0, "Resource disconnect", self._resource_manager.disconnect_all())
+        await self._disconnect_resources()
 
         self.console.print("[dim]Stopping background tasks...[/dim]")
 

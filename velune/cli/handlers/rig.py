@@ -20,7 +20,6 @@ EXTRAS = {
     "parsing": "tree_sitter",
     "nvml": "pynvml",
     "gguf": "gguf",
-    "docker": "docker",
     "postgres": "psycopg",
     "mysql": "pymysql",
 }

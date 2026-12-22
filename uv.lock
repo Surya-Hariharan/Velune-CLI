@@ -3270,6 +3270,7 @@ source = { editable = "." }
 dependencies = [
     { name = "aiosqlite" },
     { name = "cryptography" },
+    { name = "docker" },
     { name = "httpx", extra = ["socks"] },
     { name = "keyring" },
     { name = "mcp" },
@@ -3282,6 +3283,7 @@ dependencies = [
     { name = "psutil" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
+    { name = "pyyaml" },
     { name = "rich" },
     { name = "structlog" },
     { name = "tiktoken" },
@@ -3292,7 +3294,6 @@ dependencies = [
 
 [package.optional-dependencies]
 all = [
-    { name = "docker" },
     { name = "gguf" },
     { name = "lancedb" },
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
@@ -3327,10 +3328,6 @@ dev = [
     { name = "pywinpty", marker = "sys_platform == 'win32'" },
     { name = "ruff" },
     { name = "twine" },
-]
-docker = [
-    { name = "docker" },
-    { name = "pyyaml" },
 ]
 gguf = [
     { name = "gguf" },
@@ -3371,8 +3368,7 @@ requires-dist = [
     { name = "bandit", extras = ["toml"], marker = "extra == 'dev'", specifier = ">=1.7.0" },
     { name = "build", marker = "extra == 'dev'", specifier = ">=1.0.0" },
     { name = "cryptography", specifier = ">=43.0.1" },
-    { name = "docker", marker = "extra == 'all'", specifier = ">=7.0.0" },
-    { name = "docker", marker = "extra == 'docker'", specifier = ">=7.0.0" },
+    { name = "docker", specifier = ">=7.1.0" },
     { name = "gguf", marker = "extra == 'all'", specifier = ">=0.6.0" },
     { name = "gguf", marker = "extra == 'gguf'", specifier = ">=0.6.0" },
     { name = "httpx", extras = ["socks"], specifier = ">=0.28.0,<1" },
@@ -3421,9 +3417,11 @@ requires-dist = [
     { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.23.0" },
     { name = "pytest-timeout", marker = "extra == 'dev'", specifier = ">=2.3.1" },
     { name = "pywinpty", marker = "sys_platform == 'win32' and extra == 'dev'", specifier = ">=3.0.0" },
+    { name = "pyyaml", marker = "python_full_version < '3.13'", specifier = ">=6.0.1" },
+    { name = "pyyaml", marker = "python_full_version == '3.13.*'", specifier = ">=6.0.2" },
+    { name = "pyyaml", marker = "python_full_version >= '3.14'", specifier = ">=6.0.3" },
     { name = "pyyaml", marker = "extra == 'all'", specifier = ">=6.0.1" },
     { name = "pyyaml", marker = "extra == 'api'", specifier = ">=6.0.1" },
-    { name = "pyyaml", marker = "extra == 'docker'", specifier = ">=6.0.1" },
     { name = "qdrant-client", marker = "extra == 'all'", specifier = ">=1.10.0" },
     { name = "qdrant-client", marker = "extra == 'rag'", specifier = ">=1.10.0" },
     { name = "rich", specifier = ">=13.9.0" },

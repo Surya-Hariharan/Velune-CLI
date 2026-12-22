@@ -143,9 +143,11 @@
 # and link-local addresses are always blocked.
 #allowed_hosts = []
 
+# auto_connect: connect at startup. On for a running local Docker; for the databases it
+# also needs a trusted project.
 #[resources.docker]
 #enabled = true
-#auto_connect = false
+#auto_connect = true
 #
 #[resources.postgres]
 #enabled = true

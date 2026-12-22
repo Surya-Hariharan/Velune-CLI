@@ -294,7 +294,8 @@ class ResourceEntry(BaseModel):
 
     #: When False the connector is hidden from discovery, status, and execution.
     enabled: bool = True
-    #: When True the REPL connects the resource at startup (if it's available).
+    #: When True the REPL connects the resource at startup (if it's available and the
+    #: workspace is trusted).
     auto_connect: bool = False
 
 
@@ -306,6 +307,9 @@ class DockerConfig(ResourceEntry):
     """
 
     enabled: bool = True
+    #: Connect in the background at startup when a *local* daemon is running. A remote
+    #: endpoint is never contacted at startup, only when an operation uses it.
+    auto_connect: bool = True
     #: Explicit daemon endpoint. ``unix://``, ``npipe://``, ``ssh://`` or ``tcp://``
     #: (the last only with the three ``tls_*`` paths). Empty means auto-detect
     #: (``DOCKER_HOST``, the active docker context, then the platform default).

@@ -208,7 +208,7 @@ It is not a CI gate, because shared runners are too variable. Speed-ups there mu
 
 > Dependency versions are pinned in the committed `uv.lock` (check with `uv lock --check`; refresh with
 > `uv lock --upgrade-package <name>`). `[project.optional-dependencies]` defines `rag`, `parsing`,
-> `telemetry`, `git`, `gguf`, `docker`, `postgres`, `mysql`, `api`, `all` (everything except the two
+> `telemetry`, `gguf`, `postgres`, `mysql`, `api`, `git` and `docker` (both empty), `all` (everything except the two
 > database drivers) and `dev`.
 
 ---

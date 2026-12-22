@@ -55,7 +55,7 @@ async def test_a_down_daemon_is_unavailable_with_a_hint_not_a_crash(tmp_path, da
     conn = make(tmp_path, daemon)
     result = await conn.connect()
     assert not result.ok and result.code is ErrorCode.UNAVAILABLE and "Start Docker" in result.hint
-    assert conn.status().state is ResourceState.ERROR
+    assert conn.status().state is ResourceState.UNAVAILABLE
     assert (await conn.probe_availability())[0] is False
     assert [h.source for h in await conn.discover()] in ([], ["cli"])
 

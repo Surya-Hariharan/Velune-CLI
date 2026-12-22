@@ -266,6 +266,28 @@ class ResourceManager:
                 targets.append(rid)
         return targets
 
+    async def auto_connect(self, *, trusted: bool) -> list[str]:
+        """Connect every ``auto_connect`` resource that may be; return the ids that did.
+
+        Runs in the background at startup, so a resource that is absent, stopped or slow is
+        only visible in its status. Connecting grants nothing: every operation still goes
+        through the permission gate.
+        """
+
+        async def attempt(rid: str) -> bool:
+            connector = self.get(rid)
+            try:
+                if connector is None or not connector.may_auto_connect(trusted=trusted):
+                    return False
+            except Exception as exc:
+                logger.debug("auto_connect(%s) skipped: %s", rid, exc)
+                return False
+            return (await self.ensure_connected(rid)).ok
+
+        targets = self.auto_connect_targets()
+        done = await asyncio.gather(*(attempt(rid) for rid in targets))
+        return [rid for rid, ok in zip(targets, done, strict=True) if ok]
+
     # ── Lifecycle ────────────────────────────────────────────────────────────
 
     async def connect(self, resource_id: str) -> ResourceResult:

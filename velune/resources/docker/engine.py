@@ -327,6 +327,7 @@ class DockerEngine:
         self.api_version = ""
         self.last_error: EngineError | None = None
         self.connects = 0
+        self._epoch = 0  # bumped by abandon(): a connect that started earlier is unwanted
 
     @property
     def connected(self) -> bool:
@@ -353,6 +354,7 @@ class DockerEngine:
         with self._lock:
             if self.client is not None:
                 return self._summary()
+            epoch = self._epoch
             failures: list[EngineError] = []
             for candidate in self.candidates():
                 if isinstance(candidate, EngineError):
@@ -384,6 +386,9 @@ class DockerEngine:
                     )
                     self.last_error = err
                     raise err
+                if epoch != self._epoch:
+                    _close_quietly(client)
+                    raise EngineError(ErrorCode.UNAVAILABLE, "The Docker connection was cancelled.")
                 self.client, self.endpoint = client, candidate
                 self.server_version = str(version.get("Version") or "")
                 self.api_version = api
@@ -411,6 +416,19 @@ class DockerEngine:
         with self._lock:
             client, self.client = self.client, None
         _close_quietly(client)
+
+    def abandon(self) -> None:
+        """Give up on a connect whose caller was cancelled, without waiting for it.
+
+        The attempt runs on a worker thread that cannot be interrupted; it closes its own
+        client when it finds that nobody wants it any more.
+        """
+        self._epoch += 1
+        if self._lock.acquire(blocking=False):
+            try:
+                self.invalidate()
+            finally:
+                self._lock.release()
 
     def close(self) -> None:
         self.invalidate()

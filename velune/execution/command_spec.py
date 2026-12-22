@@ -212,6 +212,11 @@ class CommandSpec:
             allowed = allowed_executables
 
         if self.executable not in allowed:
+            if self.executable.lower().removesuffix(".exe") in ("docker", "docker-compose"):
+                raise SandboxError(
+                    "Docker is not run as a command. Use the Docker integration instead: call "
+                    'integrations_enable with integration "docker", then its tools.'
+                )
             raise SandboxError(
                 f"Executable '{self.executable}' is not in the allowed list. "
                 f"Permitted: {sorted(allowed)}"

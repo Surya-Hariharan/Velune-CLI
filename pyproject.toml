@@ -101,6 +101,15 @@ dependencies = [
     "tiktoken>=0.8.0; python_version < '3.14'",
     "tiktoken>=0.12.0; python_version >= '3.14'",
     "cryptography>=43.0.1",
+
+    # Docker integration: connects by itself when a local Docker is running. Its own
+    # dependencies (requests, urllib3, pywin32) already come with tiktoken and mcp.
+    # docker <7.1.0 cannot talk to a daemon with requests >=2.32.
+    "docker>=7.1.0",
+    # Compose safety scan (yaml.safe_load only). Floors are the first release with wheels.
+    "pyyaml>=6.0.1; python_version < '3.13'",
+    "pyyaml>=6.0.2; python_version == '3.13'",
+    "pyyaml>=6.0.3; python_version >= '3.14'",
 ]
 
 [project.optional-dependencies]
@@ -156,10 +165,8 @@ telemetry = [
 git = []
 # GGUF metadata reading only — safe, no diskcache dependency.
 gguf = ["gguf>=0.6.0"]
-# Docker sandbox isolation — install to enable execution.docker_sandbox = true.
-# (PyYAML lets the Compose risk scan parse the file structurally; without it a file using
-# flow-style YAML, anchors or quoted keys is reported as unverified instead.)
-docker = ["docker>=7.0.0", "pyyaml>=6.0.1"]
+# The Docker SDK and PyYAML are core dependencies now; empty and retained for compatibility.
+docker = []
 # Database integrations. Drivers are imported lazily; a missing one degrades to a
 # "driver not installed" result. Not part of ``all``: they ship platform wheels.
 postgres = ["psycopg[binary]>=3.1"]

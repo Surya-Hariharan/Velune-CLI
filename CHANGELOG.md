@@ -16,6 +16,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Added
 
 - File and tool use with Hugging Face and NVIDIA NIM models that support it.
+- **Velune connects to a running local Docker by itself.** The Docker SDK is now installed with Velune,
+  so `velune-cli[docker]` and `/resource connect docker` are no longer needed. A remote daemon is only
+  contacted when used. Turn it off with `auto_connect = false` under `[resources.docker]`.
+- Git and Docker are found in their standard install folders when they are not on `PATH`.
+- `velune doctor` reports whether Docker is running, stopped or missing.
 
 ### Changed
 
@@ -32,6 +37,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   warnings and other stray output could also draw over the screen. All of it now goes, with secrets
   masked, to `~/.velune/logs/terminal.log`, and a failed task is reported in one line. Ctrl+L redraws
   the screen.
+- `auto_connect = true` under `[resources.*]` had no effect. It now connects at startup, for databases
+  only in a trusted project.
+- `/resource` tells a stopped Docker from a missing one, instead of showing an error for both.
 - Git commands run by Velune can no longer take keystrokes meant for the prompt.
 - **Switching projects now switches everything that belongs to a project.** Only memory and indexes
   moved. The previous project's hooks, MCP servers, plugins, custom commands, settings and "always
