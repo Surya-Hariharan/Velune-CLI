@@ -11,11 +11,6 @@ used by :class:`~velune.repository.symbol_registry.SymbolRegistry` and
 The lazy tree-sitter import pattern is preserved here: tree-sitter DLLs are
 not loaded until the first actual ``parse()`` call, avoiding Windows Defender
 real-time-scan startup costs.
-
-.. deprecated alias:
-   ``ASTParser`` is kept as a backwards-compatible alias for
-   ``RepositorySnapshotParser`` so existing callers continue to work while
-   they are updated to use the canonical name.
 """
 
 import ast
@@ -149,6 +144,44 @@ def _ensure_tree_sitter() -> bool:
         _TS_IMPORT_ERROR = str(exc)
         HAS_TREE_SITTER = False
     return HAS_TREE_SITTER
+
+
+# What each grammar calls a definition. Outside Go, whose grammar already tells
+# the two apart, a function found inside a class is recorded as a method.
+_TS_DEFINITIONS: dict[RepositoryLanguage, dict[str, RepositorySymbolKind]] = {
+    RepositoryLanguage.PYTHON: {
+        "class_definition": RepositorySymbolKind.CLASS,
+        "function_definition": RepositorySymbolKind.FUNCTION,
+    },
+    RepositoryLanguage.JAVASCRIPT: {
+        "class_declaration": RepositorySymbolKind.CLASS,
+        "function_declaration": RepositorySymbolKind.FUNCTION,
+        "method_definition": RepositorySymbolKind.FUNCTION,
+    },
+    RepositoryLanguage.GO: {
+        "type_declaration": RepositorySymbolKind.CLASS,
+        "function_declaration": RepositorySymbolKind.FUNCTION,
+        "method_declaration": RepositorySymbolKind.METHOD,
+    },
+    RepositoryLanguage.RUST: {
+        "struct_item": RepositorySymbolKind.CLASS,
+        "impl_item": RepositorySymbolKind.CLASS,
+        "function_item": RepositorySymbolKind.FUNCTION,
+    },
+}
+_TS_DEFINITIONS[RepositoryLanguage.TYPESCRIPT] = _TS_DEFINITIONS[RepositoryLanguage.JAVASCRIPT]
+
+# The import statements of each grammar, and where the target is in their text.
+_TS_IMPORTS: dict[RepositoryLanguage, tuple[tuple[str, ...], str]] = {
+    RepositoryLanguage.PYTHON: (
+        ("import_statement", "import_from_statement"),
+        r"(?:import|from)\s+([\w.]+)",
+    ),
+    RepositoryLanguage.JAVASCRIPT: (("import_statement",), r"from\s+['\"]([^'\"]+)['\"]"),
+    RepositoryLanguage.GO: (("import_spec",), r"['\"]([^'\"]+)['\"]"),
+    RepositoryLanguage.RUST: (("use_declaration",), r"use\s+([^;]+);"),
+}
+_TS_IMPORTS[RepositoryLanguage.TYPESCRIPT] = _TS_IMPORTS[RepositoryLanguage.JAVASCRIPT]
 
 
 class RepositorySnapshotParser:
@@ -416,189 +449,65 @@ class RepositorySnapshotParser:
         symbols: list[RepositorySymbol] = []
         edges: list[RepositoryEdge] = []
         file_path_str = str(file_path)
+        definitions = _TS_DEFINITIONS[lang]
+        import_types, import_pattern = _TS_IMPORTS[lang]
+
+        def add_symbol(node: Any, name: str, kind: RepositorySymbolKind, **extra: Any) -> None:
+            symbols.append(
+                RepositorySymbol(
+                    name=name,
+                    kind=kind,
+                    file_path=file_path_str,
+                    line_start=node.start_point[0] + 1,
+                    line_end=node.end_point[0] + 1,
+                    **extra,
+                )
+            )
+
+        def definition_name(node: Any) -> str | None:
+            if node.type == "type_declaration":  # Go keeps the name on a child node
+                match = re.search(r"type\s+(\w+)\s+(?:struct|interface)", text_of(node))
+                return match.group(1) if match else None
+            name_node = node.child_by_field_name("name")
+            return text_of(name_node) if name_node else None
+
+        def python_metadata(node: Any, name: str) -> dict[str, Any]:
+            if node.type == "class_definition":
+                superclasses = node.child_by_field_name("superclasses")
+                text = text_of(superclasses).strip("()") if superclasses else ""
+                bases = [b.strip() for b in text.split(",") if b.strip()]
+                return {"bases": bases} if bases else {}
+            metadata: dict[str, Any] = {}
+            if decorators := _leading_decorator_texts(lines, node.start_point[0]):
+                metadata["decorators"] = decorators
+            params = node.child_by_field_name("parameters") if name == "__init__" else None
+            if params:
+                found = re.findall(r":\s*([\w.]+)", text_of(params))
+                if param_types := [t for t in found if t != "self"]:
+                    metadata["param_types"] = param_types
+            return metadata
 
         def walk(node: Any, parent_class: str | None = None) -> None:
-            node_type = node.type
-            name = ""
-            kind = RepositorySymbolKind.UNKNOWN
             current_class = parent_class
-            metadata: dict[str, Any] = {}
-
-            # Python types
-            if lang == RepositoryLanguage.PYTHON:
-                if node_type == "class_definition":
-                    name_node = node.child_by_field_name("name")
-                    if name_node:
-                        name = text_of(name_node)
-                        kind = RepositorySymbolKind.CLASS
-                        current_class = name
-                        superclasses_node = node.child_by_field_name("superclasses")
-                        if superclasses_node is not None:
-                            bases_text = text_of(superclasses_node)
-                            bases = [
-                                b.strip() for b in bases_text.strip("()").split(",") if b.strip()
-                            ]
-                            if bases:
-                                metadata["bases"] = bases
-                elif node_type == "function_definition":
-                    name_node = node.child_by_field_name("name")
-                    if name_node:
-                        name = text_of(name_node)
-                        kind = (
-                            RepositorySymbolKind.METHOD
-                            if parent_class
-                            else RepositorySymbolKind.FUNCTION
-                        )
-                        decorators = _leading_decorator_texts(lines, node.start_point[0])
-                        if decorators:
-                            metadata["decorators"] = decorators
-                        if name == "__init__":
-                            params_node = node.child_by_field_name("parameters")
-                            if params_node is not None:
-                                params_text = text_of(params_node)
-                                param_types = re.findall(r":\s*([\w.]+)", params_text)
-                                param_types = [t for t in param_types if t != "self"]
-                                if param_types:
-                                    metadata["param_types"] = param_types
-                elif node_type in ("import_statement", "import_from_statement"):
-                    text = text_of(node)
-                    for match in re.finditer(r"(?:import|from)\s+([\w.]+)", text):
-                        target = match.group(1)
-                        symbols.append(
-                            RepositorySymbol(
-                                name=target,
-                                kind=RepositorySymbolKind.IMPORT,
-                                file_path=file_path_str,
-                                line_start=node.start_point[0] + 1,
-                                line_end=node.end_point[0] + 1,
-                            )
-                        )
-                        edges.append(
-                            RepositoryEdge(source=file_path_str, target=target, edge_type="imports")
-                        )
-
-            # JS/TS types
-            elif lang in (RepositoryLanguage.JAVASCRIPT, RepositoryLanguage.TYPESCRIPT):
-                if node_type == "class_declaration":
-                    name_node = node.child_by_field_name("name")
-                    if name_node:
-                        name = text_of(name_node)
-                        kind = RepositorySymbolKind.CLASS
-                        current_class = name
-                elif node_type in ("function_declaration", "method_definition"):
-                    name_node = node.child_by_field_name("name")
-                    if name_node:
-                        name = text_of(name_node)
-                        kind = (
-                            RepositorySymbolKind.METHOD
-                            if parent_class
-                            else RepositorySymbolKind.FUNCTION
-                        )
-                elif node_type == "import_statement":
-                    text = text_of(node)
-                    match = re.search(r"from\s+['\"]([^'\"]+)['\"]", text)
-                    if match:
-                        target = match.group(1)
-                        symbols.append(
-                            RepositorySymbol(
-                                name=target,
-                                kind=RepositorySymbolKind.IMPORT,
-                                file_path=file_path_str,
-                                line_start=node.start_point[0] + 1,
-                                line_end=node.end_point[0] + 1,
-                            )
-                        )
-                        edges.append(
-                            RepositoryEdge(source=file_path_str, target=target, edge_type="imports")
-                        )
-
-            # Go types
-            elif lang == RepositoryLanguage.GO:
-                if node_type == "type_declaration":
-                    text = text_of(node)
-                    match = re.search(r"type\s+(\w+)\s+(?:struct|interface)", text)
-                    if match:
-                        name = match.group(1)
-                        kind = RepositorySymbolKind.CLASS
-                        current_class = name
-                elif node_type == "function_declaration":
-                    name_node = node.child_by_field_name("name")
-                    if name_node:
-                        name = text_of(name_node)
-                        kind = RepositorySymbolKind.FUNCTION
-                elif node_type == "method_declaration":
-                    name_node = node.child_by_field_name("name")
-                    if name_node:
-                        name = text_of(name_node)
-                        kind = RepositorySymbolKind.METHOD
-                elif node_type == "import_spec":
-                    text = text_of(node)
-                    match = re.search(r"['\"]([^'\"]+)['\"]", text)
-                    if match:
-                        target = match.group(1)
-                        symbols.append(
-                            RepositorySymbol(
-                                name=target,
-                                kind=RepositorySymbolKind.IMPORT,
-                                file_path=file_path_str,
-                                line_start=node.start_point[0] + 1,
-                                line_end=node.end_point[0] + 1,
-                            )
-                        )
-                        edges.append(
-                            RepositoryEdge(source=file_path_str, target=target, edge_type="imports")
-                        )
-
-            # Rust types
-            elif lang == RepositoryLanguage.RUST:
-                if node_type in ("struct_item", "impl_item"):
-                    name_node = node.child_by_field_name("name")
-                    if name_node:
-                        name = text_of(name_node)
-                        kind = RepositorySymbolKind.CLASS
-                        current_class = name
-                elif node_type == "function_item":
-                    name_node = node.child_by_field_name("name")
-                    if name_node:
-                        name = text_of(name_node)
-                        kind = (
-                            RepositorySymbolKind.METHOD
-                            if parent_class
-                            else RepositorySymbolKind.FUNCTION
-                        )
-                elif node_type == "use_declaration":
-                    text = text_of(node)
-                    match = re.search(r"use\s+([^;]+);", text)
-                    if match:
-                        target = match.group(1).strip()
-                        symbols.append(
-                            RepositorySymbol(
-                                name=target,
-                                kind=RepositorySymbolKind.IMPORT,
-                                file_path=file_path_str,
-                                line_start=node.start_point[0] + 1,
-                                line_end=node.end_point[0] + 1,
-                            )
-                        )
-                        edges.append(
-                            RepositoryEdge(source=file_path_str, target=target, edge_type="imports")
-                        )
-
-            # Append structured symbol if matched
-            if name and kind != RepositorySymbolKind.UNKNOWN:
-                symbols.append(
-                    RepositorySymbol(
-                        name=name,
-                        kind=kind,
-                        file_path=file_path_str,
-                        line_start=node.start_point[0] + 1,
-                        line_end=node.end_point[0] + 1,
-                        parent=parent_class,
-                        metadata=metadata,
+            kind = definitions.get(node.type)
+            name = definition_name(node) if kind else None
+            if kind and name is not None:
+                if kind == RepositorySymbolKind.CLASS:
+                    current_class = name
+                elif parent_class and lang != RepositoryLanguage.GO:
+                    kind = RepositorySymbolKind.METHOD
+                if name:
+                    is_python = lang == RepositoryLanguage.PYTHON
+                    metadata = python_metadata(node, name) if is_python else {}
+                    add_symbol(node, name, kind, parent=parent_class, metadata=metadata)
+            elif node.type in import_types:
+                for match in re.finditer(import_pattern, text_of(node)):
+                    target = match.group(1).strip()
+                    add_symbol(node, target, RepositorySymbolKind.IMPORT)
+                    edges.append(
+                        RepositoryEdge(source=file_path_str, target=target, edge_type="imports")
                     )
-                )
 
-            # Recurse children
             for child in node.children:
                 walk(child, current_class)
 
