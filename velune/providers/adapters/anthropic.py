@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from collections.abc import AsyncIterator
 from typing import Any
@@ -10,7 +11,7 @@ from typing import Any
 import httpx
 from pydantic import SecretStr
 
-from velune.core.errors.provider import ProviderAuthenticationError
+from velune.core.errors.provider import ProviderAuthenticationError, StreamInterruptedError
 from velune.core.types.inference import InferenceRequest, InferenceResponse, StreamChunk, ToolCall
 from velune.core.types.model import CapabilityLevel, ModelCapabilityProfile, ModelDescriptor
 from velune.core.types.provider import ProviderCapabilities, ProviderHealth
@@ -20,6 +21,59 @@ from velune.providers.base import ModelProvider
 from velune.providers.keystore import get_key
 
 _ANTHROPIC_VERSION = "2023-06-01"
+
+# Only Claude 3.x and 4.0-4.6 take temperature/top_p; later models answer 400.
+_SAMPLING_MODEL = re.compile(
+    r"^claude-(3|(opus|sonnet|haiku)-4(-[0-6])?(-\d{8}|-latest)?$)", re.IGNORECASE
+)
+_REFUSAL_TEXT = "The model declined this request."
+
+
+def translate_messages(
+    messages: list[dict], cached: list[int] | None = None
+) -> tuple[str, list[dict]]:
+    """OpenAI-normal-form history → ``(system, messages)`` for the Messages API.
+
+    Results of one tool turn are merged into a single user message, as the API
+    requires. *cached* lists indices (system messages not counted) whose last
+    block gets a cache breakpoint.
+    """
+    system: list[str] = []
+    out: list[dict] = []
+    index = -1
+    for message in messages:
+        if message.get("role") == "system":
+            system.append(str(message.get("content") or ""))
+            continue
+        index += 1
+        wire = AnthropicProvider._translate_message(message)
+        if cached and index in cached:
+            content = wire["content"]
+            if isinstance(content, str):
+                content = [{"type": "text", "text": content}]
+            content = [*content[:-1], {**content[-1], "cache_control": {"type": "ephemeral"}}]
+            wire = {"role": wire["role"], "content": content}
+        if message.get("role") == "tool" and out and _holds_tool_results(out[-1]):
+            out[-1] = {"role": "user", "content": [*out[-1]["content"], *wire["content"]]}
+        else:
+            out.append(wire)
+    return "\n\n".join(s for s in system if s), out
+
+
+def _holds_tool_results(message: dict) -> bool:
+    content = message.get("content")
+    return (
+        message.get("role") == "user"
+        and isinstance(content, list)
+        and content[0].get("type") == "tool_result"
+    )
+
+
+def _replay_state(blocks: list[dict]) -> dict | None:
+    """Thinking blocks must be sent back unchanged with the tool results."""
+    if any(b.get("type") in ("thinking", "redacted_thinking") for b in blocks):
+        return {"provider": "anthropic", "content": blocks}
+    return None
 
 
 def anthropic_profile(model_id: str) -> ModelCapabilityProfile:
@@ -67,12 +121,14 @@ def anthropic_profile(model_id: str) -> ModelCapabilityProfile:
     )
 
 
-def _anthropic_curated(model_id: str, name: str, cost: float, speed: str) -> ModelDescriptor:
+def _anthropic_curated(
+    model_id: str, name: str, cost: float, speed: str, window: int = 1_000_000
+) -> ModelDescriptor:
     return ModelDescriptor(
         model_id=model_id,
         display_name=name,
         provider_id="anthropic",
-        context_length=200000,
+        context_length=window,
         capabilities=anthropic_profile(model_id),
         speed_tier=speed,
         cost_per_1k_tokens=cost,
@@ -83,9 +139,10 @@ def _anthropic_curated(model_id: str, name: str, cost: float, speed: str) -> Mod
 
 
 ANTHROPIC_MODELS: list[ModelDescriptor] = [
-    _anthropic_curated("claude-opus-4-5", "Claude Opus 4.5", 0.015, "medium"),
-    _anthropic_curated("claude-sonnet-4-5", "Claude Sonnet 4.5", 0.003, "medium"),
-    _anthropic_curated("claude-haiku-4-5", "Claude Haiku 4.5", 0.00025, "fast"),
+    _anthropic_curated("claude-opus-5-6", "Claude Opus 5.6", 0.004, "medium"),
+    _anthropic_curated("claude-sonnet-5-6", "Claude Sonnet 5.6", 0.002, "medium"),
+    _anthropic_curated("claude-haiku-5-5", "Claude Haiku 5.5", 0.0001, "fast"),
+    _anthropic_curated("claude-haiku-4-5", "Claude Haiku 4.5", 0.001, "fast", 200_000),
 ]
 
 
@@ -169,7 +226,7 @@ class AnthropicProvider(ModelProvider):
             supports_streaming=True,
             supports_function_calling=True,
             supports_embeddings=False,
-            max_context_window=200000,
+            max_context_window=1_000_000,
         )
 
     @property
@@ -237,6 +294,8 @@ class AnthropicProvider(ModelProvider):
                         )
                     )
             content = "".join(text_parts)
+            if data.get("stop_reason") == "refusal" and not content:
+                content = _REFUSAL_TEXT
 
             # Record latency in health monitor if available
             self._record_latency_to_monitor(latency)
@@ -256,6 +315,7 @@ class AnthropicProvider(ModelProvider):
                 cache_read_tokens=usage.get("cache_read_input_tokens", 0),
                 metadata={"raw_usage": usage},
                 tool_calls=tool_calls or None,
+                provider_state=_replay_state(data.get("content") or []) if tool_calls else None,
             )
         except httpx.HTTPError as e:
             self._raise_provider_error(e, "completion")
@@ -271,11 +331,14 @@ class AnthropicProvider(ModelProvider):
 
         accumulator = AnthropicStreamToolAccumulator()
         usage: dict[str, Any] = {}
+        blocks: dict[int, dict] = {}
         try:
             payload = self._build_payload(request)
             payload["stream"] = True
 
             async with self.client.stream("POST", "/v1/messages", json=payload) as response:
+                if response.status_code >= 400:
+                    await response.aread()  # so the typed error can say why
                 response.raise_for_status()
                 async for line in response.aiter_lines():
                     if line.startswith("data: "):
@@ -283,14 +346,28 @@ class AnthropicProvider(ModelProvider):
                         try:
                             data = json.loads(data_str)
                             d_type = data.get("type")
+                            if d_type == "error":
+                                detail = (data.get("error") or {}).get("type", "unknown error")
+                                raise StreamInterruptedError(f"Anthropic stream failed: {detail}")
                             if d_type == "message_start":
                                 usage.update((data.get("message") or {}).get("usage") or {})
+                                # Thinking or a large tool call can stay silent for long.
+                                yield StreamChunk(content="")
                             elif d_type == "content_block_start":
                                 accumulator.on_block_start(
                                     data.get("index", 0), data.get("content_block", {})
                                 )
+                                blocks[data.get("index", 0)] = dict(data.get("content_block", {}))
                             elif d_type == "content_block_delta":
                                 delta = data.get("delta", {})
+                                block = blocks.setdefault(data.get("index", 0), {})
+                                for key, kind in (
+                                    ("text", "text_delta"),
+                                    ("thinking", "thinking_delta"),
+                                    ("signature", "signature_delta"),
+                                ):
+                                    if delta.get("type") == kind:
+                                        block[key] = block.get(key, "") + delta.get(key, "")
                                 if delta.get("type") == "input_json_delta":
                                     accumulator.on_input_json_delta(
                                         data.get("index", 0), delta.get("partial_json", "")
@@ -308,6 +385,9 @@ class AnthropicProvider(ModelProvider):
                                 usage.update(
                                     {k: v for k, v in (data.get("usage") or {}).items() if v}
                                 )
+                                if data.get("delta", {}).get("stop_reason") == "refusal":
+                                    if not any(b.get("text") for b in blocks.values()):
+                                        yield StreamChunk(content=_REFUSAL_TEXT)
                                 yield StreamChunk(
                                     content="",
                                     finish_reason=data.get("delta", {}).get("stop_reason"),
@@ -318,10 +398,17 @@ class AnthropicProvider(ModelProvider):
 
             tool_calls = accumulator.finalize()
             if tool_calls:
+                inputs = {call.id: call.arguments for call in tool_calls}
+                content = [
+                    {**b, "input": inputs.get(b.get("id"), {})}
+                    if b.get("type") == "tool_use"
+                    else b
+                    for _, b in sorted(blocks.items())
+                ]
                 yield StreamChunk(
                     content="",
                     finish_reason="tool_calls",
-                    metadata={"tool_calls": tool_calls},
+                    metadata={"tool_calls": tool_calls, "provider_state": _replay_state(content)},
                 )
         except httpx.HTTPError as e:
             self._raise_provider_error(e, "stream")
@@ -338,38 +425,25 @@ class AnthropicProvider(ModelProvider):
 
         cache_payload = request.metadata.get(ANTHROPIC_CACHE_PAYLOAD_KEY)
         if cache_payload:
-            payload: dict = {
-                "model": request.model_id,
-                "max_tokens": request.max_tokens or 4096,
-                "temperature": request.temperature,
-                "messages": cache_payload["messages"],
-            }
-            if "system" in cache_payload:
-                payload["system"] = cache_payload["system"]
+            system = cache_payload.get("system")
+            messages = cache_payload["messages"]
         else:
-            system_prompt = ""
-            anth_messages = []
-            for msg in request.messages:
-                if msg.get("role") == "system":
-                    system_prompt = msg.get("content", "")
-                else:
-                    anth_messages.append(self._translate_message(msg))
-            payload = {
-                "model": request.model_id,
-                "messages": anth_messages,
-                "max_tokens": request.max_tokens or 4096,
-                "temperature": request.temperature,
-            }
-            if system_prompt:
-                payload["system"] = system_prompt
+            system, messages = translate_messages(request.messages)
 
-        # top_p defaults to 1.0 (nucleus sampling off), which is what the API
-        # does when it is omitted. Sending it anyway made every request specify
-        # both temperature and top_p, which newer Claude models reject with a
-        # 400 — so a listed, selectable model failed every call. Only an
-        # explicitly narrowed top_p is sent.
-        if request.top_p is not None and request.top_p < 1.0:
-            payload["top_p"] = request.top_p
+        payload: dict = {
+            "model": request.model_id,
+            "max_tokens": request.max_tokens or 4096,
+            "messages": messages,
+        }
+        if system:
+            payload["system"] = system
+
+        if _SAMPLING_MODEL.match(request.model_id):
+            payload["temperature"] = request.temperature
+            # Claude 4.x rejects temperature and top_p together at their
+            # defaults, so top_p is sent only when explicitly narrowed.
+            if request.top_p is not None and request.top_p < 1.0:
+                payload["top_p"] = request.top_p
 
         if request.stop_sequences:
             payload["stop_sequences"] = request.stop_sequences
@@ -405,6 +479,9 @@ class AnthropicProvider(ModelProvider):
         blocks. Plain string messages pass through unchanged.
         """
         role = msg.get("role")
+        state = msg.get("provider_state") or {}
+        if role == "assistant" and state.get("provider") == "anthropic":
+            return {"role": "assistant", "content": state["content"]}
         if role == "assistant" and msg.get("tool_calls"):
             blocks: list[dict] = []
             if msg.get("content"):
@@ -458,20 +535,12 @@ class AnthropicProvider(ModelProvider):
             pass  # Health monitor not available, skip
 
     async def health_check(self) -> ProviderHealth:
-        """Simple validation verification."""
+        """Reachability and key check via the model listing (costs nothing)."""
         try:
             await self.initialize()
             assert self.client is not None
-            # Fetch a simple request with 1 token output
-            payload = {
-                "model": "claude-haiku-4-5",
-                "messages": [{"role": "user", "content": "ping"}],
-                "max_tokens": 1,
-            }
-            resp = await self.client.post("/v1/messages", json=payload)
-            if resp.status_code == 200:
-                return ProviderHealth.HEALTHY
-            return ProviderHealth.DEGRADED
+            resp = await self.client.get("/v1/models", params={"limit": 1})
+            return ProviderHealth.HEALTHY if resp.status_code == 200 else ProviderHealth.DEGRADED
         except Exception:
             return ProviderHealth.UNAVAILABLE
 

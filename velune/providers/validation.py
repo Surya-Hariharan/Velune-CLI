@@ -411,7 +411,10 @@ _LIST_SPECS: dict[str, _ListSpec] = {
         special=_google_special,
     ),
     "groq": _ListSpec("Groq", "https://api.groq.com/openai/v1/models"),
-    "openrouter": _ListSpec("OpenRouter", "https://openrouter.ai/api/v1/models"),
+    # OpenRouter's model list is public and accepts any key; /key does not.
+    "openrouter": _ListSpec(
+        "OpenRouter", "https://openrouter.ai/api/v1/key", parse=lambda _data: []
+    ),
     "together": _ListSpec("Together.AI", "https://api.together.xyz/v1/models"),
     "fireworks": _ListSpec("Fireworks.AI", "https://api.fireworks.ai/inference/v1/models"),
     "deepseek": _ListSpec("DeepSeek", "https://api.deepseek.com/v1/models"),

@@ -245,9 +245,10 @@ Add a provider with `velune setup`, `velune provider add <id>` or `/connect <id>
 | Cohere | Cloud | Command models | `/connect cohere` |
 | Meta (Llama API) | Cloud | First-party Llama models | `/connect meta` |
 | NVIDIA NIM | Cloud | build.nvidia.com chat models; `nvapi-…` key | `/connect nvidia` |
-| Hugging Face | Cloud | Inference API | `/connect huggingface` |
+| Hugging Face | Cloud | Inference Providers; the token needs permission to call them | `/connect huggingface` |
 
 Pricing and free-tier terms belong to each provider. Model lists for OpenAI, Anthropic, Google, Groq and NVIDIA NIM are
+Together AI, Fireworks, xAI, DeepSeek, Cohere and Hugging Face are
 read from the provider when available; if a listing fails, Velune keeps the last known list and reports why.
 
 </details>

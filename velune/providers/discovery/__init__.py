@@ -26,6 +26,9 @@ _LAZY: dict[str, str] = {
     "GroqDiscovery": "groq",
     "OpenRouterDiscovery": "openrouter",
     "MetaDiscovery": "meta",
+    "MistralDiscovery": "mistral",
+    "DeepSeekDiscovery": "deepseek",
+    "CohereDiscovery": "cohere",
     "GPUDetector": "gpu",
 }
 
@@ -33,6 +36,8 @@ import typing
 
 if typing.TYPE_CHECKING:
     from velune.providers.discovery.anthropic import AnthropicDiscovery as AnthropicDiscovery
+    from velune.providers.discovery.cohere import CohereDiscovery as CohereDiscovery
+    from velune.providers.discovery.deepseek import DeepSeekDiscovery as DeepSeekDiscovery
     from velune.providers.discovery.gguf import GGUFDiscovery as GGUFDiscovery
     from velune.providers.discovery.google import GoogleDiscovery as GoogleDiscovery
     from velune.providers.discovery.gpu import GPUDetector as GPUDetector
@@ -40,6 +45,7 @@ if typing.TYPE_CHECKING:
     from velune.providers.discovery.huggingface import HuggingFaceDiscovery as HuggingFaceDiscovery
     from velune.providers.discovery.lmstudio import LMStudioDiscovery as LMStudioDiscovery
     from velune.providers.discovery.meta import MetaDiscovery as MetaDiscovery
+    from velune.providers.discovery.mistral import MistralDiscovery as MistralDiscovery
     from velune.providers.discovery.nvidia_nim import NVIDIANIMDiscovery as NVIDIANIMDiscovery
     from velune.providers.discovery.ollama import OllamaDiscovery as OllamaDiscovery
     from velune.providers.discovery.openai import OpenAIDiscovery as OpenAIDiscovery
@@ -65,6 +71,9 @@ __all__ = [
     "GroqDiscovery",
     "OpenRouterDiscovery",
     "MetaDiscovery",
+    "MistralDiscovery",
+    "DeepSeekDiscovery",
+    "CohereDiscovery",
     "GPUDetector",
 ]
 

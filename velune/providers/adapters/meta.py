@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from velune.core.types.model import CapabilityLevel, ModelCapabilityProfile, ModelDescriptor
 from velune.providers.adapters.openai import OpenAIProvider
-from velune.providers.keystore import get_key, has_key
+from velune.providers.keystore import has_key
 
 META_MODELS: list[ModelDescriptor] = [
     ModelDescriptor(
@@ -81,7 +81,7 @@ class MetaProvider(OpenAIProvider):
         api_key: str | None = None,
         base_url: str = "https://api.llama.com/compat/v1",
     ) -> None:
-        super().__init__(api_key=api_key or get_key("meta"), base_url=base_url)
+        super().__init__(api_key=api_key, base_url=base_url)
 
     @property
     def provider_id(self) -> str:

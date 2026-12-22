@@ -28,7 +28,6 @@ from velune.core.types.inference import InferenceRequest
 from velune.orchestration.tool_loop import ToolLoopRunner
 from velune.providers.adapters._toolcalls import attach_openai_tools
 from velune.providers.adapters.anthropic import AnthropicProvider
-from velune.providers.adapters.cohere import _to_cohere_tools
 from velune.providers.adapters.google import _to_gemini_tools
 from velune.resources.manager import ResourceManager
 from velune.resources.tools import IntegrationToolSource
@@ -231,17 +230,6 @@ def test_gemini_translation_of_odd_inputs():
     assert "parameters" not in out[0]["functionDeclarations"][0]
 
 
-def test_cohere_translation_keeps_types_and_required_flags(all_direct_definitions):
-    definitions = all_direct_definitions
-    translated = {t["name"]: t for t in _to_cohere_tools(definitions) or []}
-    logs = translated["docker__logs"]["parameter_definitions"]
-    assert logs["container"]["required"] is True and logs["container"]["type"] == "str"
-    assert logs["tail"]["required"] is False and logs["tail"]["type"] == "int"
-    query = translated["supabase__query"]["parameter_definitions"]
-    assert query["service_role"]["type"] == "bool" and query["limit"]["type"] == "int"
-    assert len(translated) == len(definitions)
-
-
 # ── Token overhead (deterministic ceilings, with margin over measured values) ─
 
 
@@ -286,7 +274,9 @@ def test_one_integration_costs_what_it_should(tmp_path):
 def test_a_larger_budget_exposes_more_a_smaller_one_less(tmp_path):
     small, s_src = build(tmp_path, max_tools=4)
     large, l_src = build(tmp_path, max_tools=64)
-    assert len(s_src.scope.exposed) == 3 and len(l_src.scope.exposed) == 63  # the budget minus the dispatcher
+    assert (
+        len(s_src.scope.exposed) == 3 and len(l_src.scope.exposed) == 63
+    )  # the budget minus the dispatcher
     assert l_src.scope.dispatched  # the rest stay reachable through integration_call
     assert size(small.build_tool_definitions()) < size(large.build_tool_definitions())
 

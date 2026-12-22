@@ -69,6 +69,8 @@ class ModelDiscoveryScanner:
     def _build_discoverers() -> list:
         """Import and instantiate every discovery backend (first-use only)."""
         from velune.providers.discovery.anthropic import AnthropicDiscovery
+        from velune.providers.discovery.cohere import CohereDiscovery
+        from velune.providers.discovery.deepseek import DeepSeekDiscovery
         from velune.providers.discovery.fireworks import FireworksDiscovery
         from velune.providers.discovery.gguf import GGUFDiscovery
         from velune.providers.discovery.google import GoogleDiscovery
@@ -76,6 +78,7 @@ class ModelDiscoveryScanner:
         from velune.providers.discovery.huggingface import HuggingFaceDiscovery
         from velune.providers.discovery.lmstudio import LMStudioDiscovery
         from velune.providers.discovery.meta import MetaDiscovery
+        from velune.providers.discovery.mistral import MistralDiscovery
         from velune.providers.discovery.nvidia_nim import NVIDIANIMDiscovery
         from velune.providers.discovery.ollama import OllamaDiscovery
         from velune.providers.discovery.openai import OpenAIDiscovery
@@ -102,6 +105,9 @@ class ModelDiscoveryScanner:
             TogetherDiscovery(),
             FireworksDiscovery(),
             MetaDiscovery(),
+            MistralDiscovery(),
+            DeepSeekDiscovery(),
+            CohereDiscovery(),
         ]
 
     @property

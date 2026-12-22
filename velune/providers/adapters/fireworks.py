@@ -9,29 +9,10 @@ from velune.providers.keystore import get_key
 
 FIREWORKS_MODELS: list[ModelDescriptor] = [
     ModelDescriptor(
-        model_id="accounts/fireworks/models/llama-v3p3-70b-instruct",
-        display_name="Llama 3.3 70B Instruct",
+        model_id="accounts/fireworks/models/kimi-k2-instruct-0905",
+        display_name="Kimi K2 Instruct",
         provider_id="fireworks",
         context_length=131072,
-        capabilities={
-            "coding": CapabilityLevel.ADVANCED,
-            "reasoning": CapabilityLevel.ADVANCED,
-            "planning": CapabilityLevel.ADVANCED,
-            "summarization": CapabilityLevel.EXPERT,
-            "instruction_following": CapabilityLevel.EXPERT,
-            "tool_use": CapabilityLevel.ADVANCED,
-            "long_context": CapabilityLevel.ADVANCED,
-        },
-        speed_tier="fast",
-        is_local=False,
-        cost_per_1k_tokens=0.0009,
-        tags=["cloud", "fireworks", "llama"],
-    ),
-    ModelDescriptor(
-        model_id="accounts/fireworks/models/deepseek-r1",
-        display_name="DeepSeek R1",
-        provider_id="fireworks",
-        context_length=163840,
         capabilities={
             "coding": CapabilityLevel.EXPERT,
             "reasoning": CapabilityLevel.EXPERT,
@@ -41,18 +22,16 @@ FIREWORKS_MODELS: list[ModelDescriptor] = [
             "tool_use": CapabilityLevel.ADVANCED,
             "long_context": CapabilityLevel.ADVANCED,
         },
-        speed_tier="slow",
         is_local=False,
-        cost_per_1k_tokens=0.003,
-        tags=["cloud", "fireworks", "deepseek", "reasoning"],
+        tags=["cloud", "fireworks"],
     ),
     ModelDescriptor(
-        model_id="accounts/fireworks/models/qwen2p5-coder-32b-instruct",
-        display_name="Qwen 2.5 Coder 32B Instruct",
+        model_id="accounts/fireworks/models/llama-v3p3-70b-instruct",
+        display_name="Llama 3.3 70B Instruct",
         provider_id="fireworks",
         context_length=131072,
         capabilities={
-            "coding": CapabilityLevel.EXPERT,
+            "coding": CapabilityLevel.ADVANCED,
             "reasoning": CapabilityLevel.ADVANCED,
             "planning": CapabilityLevel.ADVANCED,
             "summarization": CapabilityLevel.ADVANCED,
@@ -60,29 +39,9 @@ FIREWORKS_MODELS: list[ModelDescriptor] = [
             "tool_use": CapabilityLevel.ADVANCED,
             "long_context": CapabilityLevel.ADVANCED,
         },
-        speed_tier="medium",
         is_local=False,
         cost_per_1k_tokens=0.0009,
-        tags=["cloud", "fireworks", "qwen", "coding"],
-    ),
-    ModelDescriptor(
-        model_id="accounts/fireworks/models/mixtral-8x22b-instruct",
-        display_name="Mixtral 8x22B Instruct",
-        provider_id="fireworks",
-        context_length=65536,
-        capabilities={
-            "coding": CapabilityLevel.ADVANCED,
-            "reasoning": CapabilityLevel.ADVANCED,
-            "planning": CapabilityLevel.ADVANCED,
-            "summarization": CapabilityLevel.EXPERT,
-            "instruction_following": CapabilityLevel.ADVANCED,
-            "tool_use": CapabilityLevel.ADVANCED,
-            "long_context": CapabilityLevel.ADVANCED,
-        },
-        speed_tier="medium",
-        is_local=False,
-        cost_per_1k_tokens=0.0009,
-        tags=["cloud", "fireworks", "mixtral", "moe"],
+        tags=["cloud", "fireworks"],
     ),
 ]
 
@@ -112,4 +71,4 @@ class FireworksProvider(OpenAIProvider):
         return "fireworks"
 
     async def list_models(self) -> list[ModelDescriptor]:
-        return list(FIREWORKS_MODELS)
+        return await self._reconciled(FIREWORKS_MODELS)

@@ -26,7 +26,7 @@ async def test_openai_health_check_success():
 async def test_anthropic_health_check_failure():
     with patch("velune.providers.adapters.anthropic.get_key", return_value="fake-key"):
         provider = AnthropicProvider()
-        with patch("httpx.AsyncClient.post", side_effect=Exception("Network Error")):
+        with patch("httpx.AsyncClient.get", side_effect=Exception("Network Error")):
             health = await provider.health_check()
             assert health == ProviderHealth.UNAVAILABLE
 

@@ -99,70 +99,24 @@ class AnthropicPromptCacheProvider(ContextCacheProvider):
         if not cacheable_indices:
             return request
 
+        from velune.providers.adapters.anthropic import translate_messages
+
         # Deep-copy metadata so we never mutate the original request.
         new_metadata = copy.deepcopy(request.metadata)
 
-        # Separate system from user/assistant messages.
-        system_content: str = ""
-        non_system: list[dict[str, Any]] = []
-        for msg in request.messages:
-            if msg.get("role") == "system":
-                system_content = msg.get("content", "")
-            else:
-                non_system.append(dict(msg))
+        # The adapter's own translation, so tool calls, tool results and
+        # thinking blocks survive; breakpoints are added on top.
+        system, messages = translate_messages(request.messages, cacheable_indices)
+        cache_payload: dict[str, Any] = {"messages": messages}
+        if system:
+            cache_payload["system"] = (
+                [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
+                if -1 in cacheable_indices
+                else system
+            )
+        if _DEBUG:
+            logger.debug("[cache/anthropic] breakpoints at %s", cacheable_indices)
 
-        cache_payload: dict[str, Any] = {}
-
-        # --- System message ---
-        if -1 in cacheable_indices and system_content:
-            cache_payload["system"] = [
-                {
-                    "type": "text",
-                    "text": system_content,
-                    "cache_control": {"type": "ephemeral"},
-                }
-            ]
-            if _DEBUG:
-                logger.debug(
-                    "[cache/anthropic] system block marked ephemeral (%d chars)",
-                    len(system_content),
-                )
-        elif system_content:
-            cache_payload["system"] = system_content
-
-        # --- User/assistant messages ---
-        transformed_messages: list[dict[str, Any]] = []
-        for idx, msg in enumerate(non_system):
-            if idx in cacheable_indices:
-                content_str = msg.get("content", "")
-                transformed_messages.append(
-                    {
-                        "role": msg["role"],
-                        "content": [
-                            {
-                                "type": "text",
-                                "text": content_str,
-                                "cache_control": {"type": "ephemeral"},
-                            }
-                        ],
-                    }
-                )
-                if _DEBUG:
-                    logger.debug(
-                        "[cache/anthropic] message[%d] role=%r marked ephemeral (%d chars)",
-                        idx,
-                        msg["role"],
-                        len(content_str),
-                    )
-            else:
-                transformed_messages.append(
-                    {
-                        "role": msg["role"],
-                        "content": msg.get("content", ""),
-                    }
-                )
-
-        cache_payload["messages"] = transformed_messages
         new_metadata[ANTHROPIC_CACHE_PAYLOAD_KEY] = cache_payload
 
         return request.model_copy(update={"metadata": new_metadata})

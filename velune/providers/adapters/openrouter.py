@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import httpx
 
-from velune.core.errors.provider import ProviderAuthenticationError
+from velune.core.errors.provider import InvalidRequestError, ProviderAuthenticationError
 from velune.core.types.model import CapabilityLevel, ModelCapabilityProfile, ModelDescriptor
 from velune.providers.adapters.openai import OpenAIProvider
-from velune.providers.keystore import get_key
 
 _REFERER_HEADERS = {
     "HTTP-Referer": "Velune CLI",
@@ -18,16 +17,33 @@ _REFERER_HEADERS = {
 class OpenRouterProvider(OpenAIProvider):
     """OpenRouter provider — routes to many upstream models via the OpenAI API shape."""
 
+    # Upstream reasoning models need their reasoning back with tool results.
+    REPLAY_FIELD = "reasoning_details"
+
     def __init__(
         self,
         api_key: str | None = None,
         base_url: str = "https://openrouter.ai/api/v1",
     ) -> None:
-        super().__init__(api_key=api_key or get_key("openrouter"), base_url=base_url)
+        super().__init__(api_key=api_key, base_url=base_url)
 
     @property
     def provider_id(self) -> str:
         return "openrouter"
+
+    def _raise_provider_error(self, exc: httpx.HTTPError, action: str) -> None:
+        # "No endpoint supports tools" arrives as a 404. It rejects the request,
+        # not the model, so the chat must be able to fall back to plain text.
+        if (
+            isinstance(exc, httpx.HTTPStatusError)
+            and exc.response.status_code == 404
+            and exc.response.is_stream_consumed
+            and "tool use" in exc.response.text.lower()
+        ):
+            raise InvalidRequestError(
+                f"openrouter has no endpoint for this model that supports tools ({action})."
+            ) from exc
+        super()._raise_provider_error(exc, action)
 
     async def initialize(self) -> None:
         """Override to inject the OpenRouter-required headers."""

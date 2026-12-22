@@ -61,6 +61,7 @@ class StreamChunk(BaseModel):
     finish_reason: str | None = None
     # "tool_calls": finished calls. "usage": the provider's token counts, under the names
     # InferenceResponse gives them (prompt_tokens, completion_tokens, cache_*_tokens).
+    # "provider_state": see InferenceResponse.provider_state.
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -83,6 +84,10 @@ class InferenceResponse(BaseModel):
     # the provider/adapters do not support tool calling (backward-compatible).
     # When set, ``finish_reason`` is normalized to "tool_calls".
     tool_calls: list[ToolCall] | None = None
+    # Opaque data one provider needs back on the next request of a tool turn
+    # (thinking blocks, thought signatures, reasoning items). Keyed by
+    # "provider"; every other adapter ignores it.
+    provider_state: dict[str, Any] | None = None
 
 
 @dataclass

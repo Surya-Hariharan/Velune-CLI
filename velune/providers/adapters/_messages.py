@@ -16,7 +16,7 @@ from typing import Any
 # Keys Velune adds to messages for its own bookkeeping; never part of the
 # OpenAI chat schema. The error state is already conveyed to the model by the
 # tool result's content ("Error: ...").
-_INTERNAL_KEYS = frozenset({"is_error"})
+_INTERNAL_KEYS = frozenset({"is_error", "provider_state"})
 
 
 def openai_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:

@@ -229,15 +229,17 @@ Filesystem tools need native function calling.
 
 | Provider | Tool calling | Notes |
 | :--- | :--- | :--- |
-| OpenAI, Groq, OpenRouter, xAI, Meta, Together, Fireworks | yes | OpenAI wire format, streamed tool calls |
+| OpenAI, Groq, OpenRouter, xAI, Meta, Together, Fireworks | yes | OpenAI wire format, streamed tool calls; OpenAI's GPT-6 and later use the Responses API when tools are offered |
 | Anthropic | yes | translated to `tool_use` / `tool_result` |
 | Google Gemini | yes | translated to `functionDeclarations`; filesystem schemas avoid keywords outside Gemini's schema subset |
-| Cohere | yes | translated to `parameter_definitions` |
-| Mistral, DeepSeek | yes | OpenAI wire format |
+| Mistral, DeepSeek, Cohere | yes | OpenAI wire format; Cohere through its compatibility API |
+| Hugging Face, NVIDIA NIM | yes | OpenAI wire format; depends on the model supporting tools |
 | Ollama | yes | depends on the model supporting tools |
 | OpenAI-compatible servers (vLLM, …) | yes | depends on the server and model |
 | LM Studio | yes | tools and streamed tool calls are sent and parsed; verified against a mocked server, not a live instance; the loaded model must support tool use |
-| NVIDIA NIM, Hugging Face, llama.cpp | no | these adapters do not send tools; the session falls back to plain chat |
+| llama.cpp | no | this adapter does not send tools; the session falls back to plain chat |
+
+The cloud rows are tested against simulated provider responses, not live accounts.
 
 A provider that rejects the tool payload on a turn's first request is remembered
 for the session, and that model continues as plain chat.

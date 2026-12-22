@@ -16,7 +16,12 @@ from velune.core.types.model import CapabilityLevel, ModelCapabilityProfile, Mod
 from velune.core.types.provider import ProviderCapabilities, ProviderHealth
 from velune.providers.adapters._http_errors import raise_typed_http_error
 from velune.providers.adapters._messages import openai_messages
-from velune.providers.adapters._toolcalls import openai_usage
+from velune.providers.adapters._toolcalls import (
+    OpenAIStreamToolAccumulator,
+    attach_openai_tools,
+    openai_usage,
+    parse_openai_tool_calls,
+)
 from velune.providers.base import ModelProvider
 from velune.providers.keystore import get_key
 
@@ -105,6 +110,8 @@ def nim_capabilities(model_id: str) -> ModelCapabilityProfile:
 class NVIDIAProvider(ModelProvider):
     """NVIDIA NIM provider — cloud-hosted inference via integrate.api.nvidia.com."""
 
+    SUPPORTS_STREAMING_TOOL_CALLS = True
+
     def __init__(
         self,
         api_key: str | SecretStr | None = None,
@@ -117,9 +124,9 @@ class NVIDIAProvider(ModelProvider):
         self.client: httpx.AsyncClient | None = None
         self._capabilities = ProviderCapabilities(
             supports_streaming=True,
-            # Tool support differs per hosted model and is not advertised by the
-            # API; attaching tools to a model without it returns HTTP 400.
-            supports_function_calling=False,
+            # Support differs per hosted model and is not advertised. A model
+            # that rejects tools answers 400, and the chat falls back.
+            supports_function_calling=True,
             supports_embeddings=False,
             max_context_window=128000,
         )
@@ -194,9 +201,11 @@ class NVIDIAProvider(ModelProvider):
             "model": request.model_id,
             "messages": openai_messages(request.messages),
             "temperature": request.temperature,
-            "max_tokens": request.max_tokens,
             "top_p": request.top_p,
         }
+        if request.max_tokens is not None:
+            payload["max_tokens"] = request.max_tokens
+        attach_openai_tools(payload, request)
         if stream:
             payload["stream"] = True
         if request.stop_sequences:
@@ -225,10 +234,12 @@ class NVIDIAProvider(ModelProvider):
         message = choice.get("message") or {}
         latency = (time.perf_counter() - start) * 1000.0
         usage = data.get("usage") or {}
+        tool_calls = parse_openai_tool_calls(message)
         return InferenceResponse(
             content=message.get("content") or "",
             model_id=request.model_id,
-            finish_reason=choice.get("finish_reason") or "stop",
+            tool_calls=tool_calls,
+            finish_reason="tool_calls" if tool_calls else (choice.get("finish_reason") or "stop"),
             tokens_used=usage.get("total_tokens", 0),
             prompt_tokens=usage.get("prompt_tokens", 0),
             completion_tokens=usage.get("completion_tokens", 0),
@@ -238,6 +249,7 @@ class NVIDIAProvider(ModelProvider):
     async def stream(self, request: InferenceRequest) -> AsyncIterator[StreamChunk]:
         await self.initialize()
         assert self.client is not None
+        accumulator = OpenAIStreamToolAccumulator()
         try:
             async with self.client.stream(
                 "POST", "/chat/completions", json=self._payload(request, stream=True)
@@ -266,10 +278,16 @@ class NVIDIAProvider(ModelProvider):
                         continue
                     choice = choices[0] or {}
                     delta = choice.get("delta") or {}
+                    accumulator.add(delta.get("tool_calls"))
                     content = delta.get("content") or ""
                     finish = choice.get("finish_reason")
-                    if content or finish or usage:
-                        yield StreamChunk(content=content, finish_reason=finish, metadata=usage)
+                    # Also for tool-call and reasoning frames: the model is at work.
+                    yield StreamChunk(content=content, finish_reason=finish, metadata=usage)
+            tool_calls = accumulator.finalize()
+            if tool_calls:
+                yield StreamChunk(
+                    content="", finish_reason="tool_calls", metadata={"tool_calls": tool_calls}
+                )
         except httpx.HTTPError as e:
             raise_typed_http_error("NVIDIA NIM", e, "streaming completion")
 

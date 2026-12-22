@@ -321,6 +321,66 @@ def drop_empty_arguments(calls: list[ToolCall], tools: list[dict[str, Any]] | No
                 del call.arguments[key]
 
 
+#: Arguments that become file contents.
+_FILE_TEXT_ARGS = {"write_file": ("content",), "edit_file": ("old_string", "new_string")}
+# A single backslash-n is ordinary text in these: LaTeX commands and Windows paths.
+_BACKSLASH_FILES = (".tex", ".bat", ".cmd", ".ps1")
+_ESCAPED = {"n": "\n", "t": "\t", "r": "\r", '"': '"', "'": "'", "\\": "\\"}
+
+
+def _unescape_file_text(text: str) -> str | None:
+    """*text* with one level of escaping removed, or None if it was not double-escaped.
+
+    Some models (LFM2 among them) send a whole file as one line, with a backslash
+    and an ``n`` where every line break belongs. It is only that when there is no
+    real line break at all and such a pair sits *outside* a quoted string: in
+    ``print("a\\nb")`` it is the program's own text, and stays as it is.
+    """
+    if "\n" in text or "\\n" not in text:
+        return None
+    out: list[str] = []
+    quote = ""  # the quote of the one-line string literal being read
+    triple = ""  # the triple quote being read (a docstring spans lines)
+    broke_line = False
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if ch == "\\" and i + 1 < len(text):
+            pair = text[i + 1]
+            if quote or pair not in _ESCAPED:  # part of the file's own text
+                out.append(text[i : i + 2])
+            else:
+                out.append(_ESCAPED[pair])
+                broke_line = broke_line or (pair == "n" and not triple)
+            i += 2
+            continue
+        if text.startswith(('"""', "'''"), i) and not quote and triple in ("", text[i : i + 3]):
+            triple = "" if triple else text[i : i + 3]
+            out.append(text[i : i + 3])
+            i += 3
+            continue
+        if not triple and ch in "\"'":
+            if quote == ch:
+                quote = ""
+            elif not quote and not (ch == "'" and i and text[i - 1].isalnum()):  # not "don't"
+                quote = ch
+        out.append(ch)
+        i += 1
+    return "".join(out) if broke_line else None
+
+
+def restore_line_breaks(calls: list[ToolCall]) -> None:
+    """Give file contents sent as one escaped line their line breaks back, in place."""
+    for call in calls:
+        path = str(call.arguments.get("file_path", "")).lower()
+        if path.endswith(_BACKSLASH_FILES):
+            continue
+        for key in _FILE_TEXT_ARGS.get(call.name, ()):
+            value = call.arguments.get(key)
+            if isinstance(value, str) and (fixed := _unescape_file_text(value)) is not None:
+                call.arguments[key] = fixed
+
+
 def unwrap_reply(content: str, tools: list[dict[str, Any]] | None) -> str | None:
     """The answer inside a call to an invented reply tool, or None.
 

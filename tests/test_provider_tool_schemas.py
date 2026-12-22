@@ -1,6 +1,6 @@
 """Every production tool schema survives each provider's tool-definition translation.
 
-The tool loop builds OpenAI-format definitions once; Anthropic, Gemini and Cohere
+The tool loop builds OpenAI-format definitions once; Anthropic, Gemini
 adapters translate them. A schema a provider cannot represent would fail the whole
 request (HTTP 400) and silently demote the model to plain chat for the session.
 """
@@ -15,7 +15,6 @@ import pytest
 from tests._fs_registry import production_registry
 from velune.orchestration.tool_loop import ToolLoopRunner
 from velune.providers.adapters.anthropic import AnthropicProvider
-from velune.providers.adapters.cohere import _to_cohere_tools
 from velune.providers.adapters.google import _to_gemini_tools
 
 FILESYSTEM_TOOLS = {
@@ -91,11 +90,3 @@ def test_gemini_translation(definitions):
     assert [x["name"] for x in declarations] == [d["function"]["name"] for d in definitions]
     edit = next(x for x in declarations if x["name"] == "edit_file")
     assert edit["parameters"]["required"] == ["file_path", "old_string", "new_string"]
-
-
-def test_cohere_translation_keeps_required_flags(definitions):
-    translated = {t["name"]: t for t in _to_cohere_tools(definitions) or []}
-    edit = translated["edit_file"]["parameter_definitions"]
-    assert edit["old_string"]["required"] is True
-    assert edit["replace_all"]["required"] is False
-    assert edit["replace_all"]["type"] == "bool"

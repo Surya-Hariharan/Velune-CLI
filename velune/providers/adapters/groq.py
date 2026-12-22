@@ -180,7 +180,7 @@ class GroqProvider(OpenAIProvider):
         api_key: str | None = None,
         base_url: str = "https://api.groq.com/openai/v1",
     ) -> None:
-        super().__init__(api_key=api_key or get_key("groq"), base_url=base_url)
+        super().__init__(api_key=api_key, base_url=base_url)
 
     @property
     def provider_id(self) -> str:

@@ -412,10 +412,17 @@ class ToolLoopRunner:
             )
 
             if not response.tool_calls:
+                content = response.content
+                if tools and response.finish_reason in _CUT_OFF_REASONS:
+                    # A call cut off part-way is never run, so say why nothing happened.
+                    note = ("\n\n" if content.strip() else "") + _CUT_OFF_NOTE
+                    content += note
+                    if self._can_stream():
+                        self._emit("content_delta", {"text": note})
                 self._emit("final", {"turn": turn})
-                messages.append({"role": "assistant", "content": response.content})
+                messages.append({"role": "assistant", "content": content})
                 return ToolLoopResult(
-                    content=response.content,
+                    content=content,
                     turns=turn,
                     invocations=invocations,
                     tokens_used=tokens_used,
@@ -538,6 +545,7 @@ class ToolLoopRunner:
         tool_calls: list[ToolCall] = []
         finish_reason: str | None = None
         usage: dict[str, int] = {}
+        state: dict[str, Any] | None = None
         async for chunk in self._provider.stream(req):
             if chunk.content:
                 parts.append(chunk.content)
@@ -549,6 +557,7 @@ class ToolLoopRunner:
             if chunk.finish_reason:
                 finish_reason = chunk.finish_reason
             usage = (chunk.metadata or {}).get("usage") or usage
+            state = (chunk.metadata or {}).get("provider_state") or state
 
         content = "".join(parts)
         return InferenceResponse(
@@ -560,6 +569,7 @@ class ToolLoopRunner:
             latency_ms=(time.perf_counter() - start) * 1000.0,
             **usage,
             tool_calls=tool_calls or None,
+            provider_state=state,
         )
 
     def _can_stream(self) -> bool:
@@ -732,6 +742,13 @@ class ToolLoopRunner:
 # Identical failing calls the model may re-request before the loop stops.
 _MAX_REPEATED_FAILURES = 3
 
+# How providers say a reply stopped at its length limit.
+_CUT_OFF_REASONS = frozenset({"length", "max_tokens", "MAX_TOKENS", "max_output_tokens"})
+_CUT_OFF_NOTE = (
+    "[Velune] The reply was cut off at the model's length limit, so no further change "
+    "was made. Ask for the work in smaller parts, or use a model with a larger window."
+)
+
 
 def _target_key(raw: str, workspace: Path | None) -> str:
     """The resolved location the file or folder *raw* names, however the model spelled it.
@@ -798,7 +815,7 @@ def _call_key(call: ToolCall) -> tuple[str, str]:
 
 def _assistant_tool_message(response: InferenceResponse) -> dict[str, Any]:
     """Build the assistant message (OpenAI normal form) echoing tool calls."""
-    return {
+    message: dict[str, Any] = {
         "role": "assistant",
         "content": response.content or "",
         "tool_calls": [
@@ -810,6 +827,9 @@ def _assistant_tool_message(response: InferenceResponse) -> dict[str, Any]:
             for c in (response.tool_calls or [])
         ],
     }
+    if response.provider_state:
+        message["provider_state"] = response.provider_state
+    return message
 
 
 def _stringify(result: Any) -> str:

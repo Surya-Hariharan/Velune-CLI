@@ -55,8 +55,7 @@ def test_groq_payload_never_contains_is_error():
     "module, cls",
     [
         ("velune.providers.adapters.openai_compat", None),
-        ("velune.providers.adapters.deepseek", None),
-        ("velune.providers.adapters.mistral", None),
+        ("velune.providers.adapters.openai", None),  # and every subclass of it
         ("velune.providers.adapters.nvidia", None),
         ("velune.providers.adapters.lmstudio", None),
         ("velune.providers.adapters.ollama", None),

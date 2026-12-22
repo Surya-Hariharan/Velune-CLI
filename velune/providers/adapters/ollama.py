@@ -6,16 +6,24 @@ import json
 import logging
 import time
 from collections.abc import AsyncIterator
-from typing import Any
+from typing import Any, NoReturn
 
 import httpx
 
-from velune.core.errors.provider import InferenceError, ProviderConnectionError
+from velune.core.errors.provider import (
+    InferenceError,
+    ProviderConnectionError,
+    StreamInterruptedError,
+)
 from velune.core.types.inference import InferenceRequest, InferenceResponse, StreamChunk
 from velune.core.types.model import CapabilityLevel, ModelDescriptor
 from velune.core.types.provider import ProviderCapabilities, ProviderHealth
 from velune.providers.adapters._http_errors import _error_detail, raise_typed_http_error
-from velune.providers.adapters._local_output import ReplyCleaner, drop_empty_arguments
+from velune.providers.adapters._local_output import (
+    ReplyCleaner,
+    drop_empty_arguments,
+    restore_line_breaks,
+)
 from velune.providers.adapters._messages import openai_messages
 from velune.providers.adapters._toolcalls import parse_ollama_tool_calls
 from velune.providers.base import ModelProvider
@@ -33,6 +41,18 @@ def ollama_messages(messages: list[dict]) -> list[dict]:
     can't find closing '}' symbol"), so every turn after a tool ran failed.
     """
     out = openai_messages(messages)
+    # Ollama matches a result to its call by the tool's name, not by an id.
+    names = {
+        c.get("id"): c.get("function", {}).get("name")
+        for m in out
+        for c in m.get("tool_calls") or []
+    }
+    out = [
+        {**m, "tool_name": names[m.get("tool_call_id")]}
+        if m.get("role") == "tool" and names.get(m.get("tool_call_id"))
+        else m
+        for m in out
+    ]
     if not any(m.get("tool_calls") for m in out):
         return out
     converted = []
@@ -210,13 +230,27 @@ class OllamaProvider(ModelProvider):
         }
         # Ollama (>=0.3) accepts OpenAI-format tool definitions natively, but
         # only for models whose template supports them.
-        if request.tools and with_tools:
-            if request.model_id in self._no_tool_models:
+        if request.tools:
+            if with_tools and request.model_id not in self._no_tool_models:
+                payload["tools"] = request.tools
+                if num_ctx and request.max_tokens:  # no limit stays no limit
+                    options["num_predict"] = self._reply_room(payload, num_ctx, request.max_tokens)
+            else:
                 payload["messages"] = [*payload["messages"]]
                 payload["messages"].insert(-1, {"role": "system", "content": _NO_TOOLS_NOTE})
-            else:
-                payload["tools"] = request.tools
         return payload
+
+    @staticmethod
+    def _reply_room(payload: dict, num_ctx: int, asked: int) -> int:
+        """How long a reply with tools may get: what the window has left.
+
+        A whole file travels inside one tool call, together with the model's
+        thinking. The chat budget's quarter of a small window cut it off, and
+        a call that is cut off writes nothing.
+        """
+        sent = json.dumps([payload["messages"], payload["tools"]], ensure_ascii=False)
+        # About 3 characters a token: on the high side, so the prompt is never pushed out.
+        return max(asked, num_ctx - len(sent) // 3)
 
     def _learn_no_tools(self, payload: dict, exc: httpx.HTTPStatusError) -> bool:
         """True if Ollama rejected *payload* only because the model has no tool support.
@@ -232,6 +266,19 @@ class OllamaProvider(ModelProvider):
         self._no_tool_models.add(payload["model"])
         logger.info("%s does not support tool calling; continuing without tools.", payload["model"])
         return True
+
+    @staticmethod
+    def _raise_chat_error(exc: httpx.HTTPStatusError, model_id: str) -> NoReturn:
+        """A 5xx is Ollama failing to run the model, never the model refusing tools.
+
+        As a plain ``InferenceError`` it made the chat drop tools for the rest of
+        the session, so one "not enough memory" ended all file editing.
+        """
+        if exc.response.status_code >= 500:
+            raise ProviderConnectionError(
+                f"Ollama could not run {model_id}: {_error_detail(exc) or exc}"
+            ) from exc
+        raise_typed_http_error("Ollama", exc, f"chat with {model_id}")
 
     @staticmethod
     def _call_was_dropped(payload: dict, done: dict) -> bool:
@@ -282,7 +329,7 @@ class OllamaProvider(ModelProvider):
             except httpx.HTTPStatusError as e:
                 if attempt == 0 and self._learn_no_tools(payload, e):
                     continue
-                raise_typed_http_error("Ollama", e, f"chat with {request.model_id}")
+                self._raise_chat_error(e, request.model_id)
             except httpx.HTTPError as e:
                 raise InferenceError(f"Ollama inference failed: {e}") from e
         latency = (time.perf_counter() - start) * 1000.0
@@ -302,6 +349,7 @@ class OllamaProvider(ModelProvider):
             self._prefilled_think_models.add(request.model_id)
         tool_calls = tool_calls or cleaner.calls or None
         drop_empty_arguments(tool_calls or [], request.tools)
+        restore_line_breaks(tool_calls or [])
         return InferenceResponse(
             content=content,
             model_id=request.model_id,
@@ -345,6 +393,10 @@ class OllamaProvider(ModelProvider):
                             data = json.loads(line)
                         except json.JSONDecodeError:
                             continue
+                        if data.get("error"):  # the model crashed part-way through
+                            raise StreamInterruptedError(
+                                f"Ollama stopped while answering: {str(data['error'])[:300]}"
+                            )
                         if "message" not in data:
                             continue
                         calls = parse_ollama_tool_calls(data["message"])
@@ -380,12 +432,13 @@ class OllamaProvider(ModelProvider):
                 # resend without tools cannot repeat output.
                 if attempt == 0 and self._learn_no_tools(payload, e):
                     continue
-                raise_typed_http_error("Ollama", e, f"chat with {request.model_id}")
+                self._raise_chat_error(e, request.model_id)
             except httpx.HTTPError as e:
                 raise InferenceError(f"Ollama streaming failed: {e}") from e
 
         if pending_tool_calls:
             drop_empty_arguments(pending_tool_calls, request.tools)
+            restore_line_breaks(pending_tool_calls)
             yield StreamChunk(
                 content="",
                 finish_reason="tool_calls",

@@ -10,7 +10,7 @@ from typing import Any
 
 import httpx
 
-from velune.core.errors.provider import ProviderAuthenticationError
+from velune.core.errors.provider import ProviderAuthenticationError, StreamInterruptedError
 from velune.core.types.inference import InferenceRequest, InferenceResponse, StreamChunk, ToolCall
 from velune.core.types.model import CapabilityLevel, ModelDescriptor
 from velune.core.types.provider import ProviderCapabilities, ProviderHealth
@@ -20,6 +20,10 @@ from velune.providers.base import ModelProvider
 from velune.providers.keystore import get_key
 
 _BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
+
+# Accepted by the API for a tool call made without a signature (a turn that
+# came from another provider, or from before signatures existed).
+_NO_SIGNATURE = "skip_thought_signature_validator"
 
 _NON_CHAT_MARKERS = (
     "embedding", "aqa", "imagen", "tts", "image", "live", "audio", "robotics", "computer-use",
@@ -33,7 +37,7 @@ def is_gemini_chat_model(model_id: str) -> bool:
 
 
 def _gemini(
-    model_id: str, name: str, window: int, level: CapabilityLevel, cost: float, speed: str
+    model_id: str, name: str, window: int, level: CapabilityLevel, cost: float | None, speed: str
 ) -> ModelDescriptor:
     return ModelDescriptor(
         model_id=model_id,
@@ -57,12 +61,26 @@ def _gemini(
 
 
 _MODELS = [
+    _gemini("gemini-3.8-flash", "Gemini 3.8 Flash", 1048576, CapabilityLevel.EXPERT, None, "fast"),
+    _gemini(
+        "gemini-3.1-pro-preview",
+        "Gemini 3.1 Pro (preview)",
+        1048576,
+        CapabilityLevel.EXPERT,
+        None,
+        "medium",
+    ),
+    _gemini(
+        "gemini-3.5-flash-lite",
+        "Gemini 3.5 Flash-Lite",
+        1048576,
+        CapabilityLevel.ADVANCED,
+        None,
+        "fast",
+    ),
     _gemini("gemini-2.5-pro", "Gemini 2.5 Pro", 1048576, CapabilityLevel.EXPERT, 0.00125, "medium"),
     _gemini(
         "gemini-2.5-flash", "Gemini 2.5 Flash", 1048576, CapabilityLevel.ADVANCED, 0.0003, "fast"
-    ),
-    _gemini(
-        "gemini-2.0-flash", "Gemini 2.0 Flash", 1048576, CapabilityLevel.ADVANCED, 0.000075, "fast"
     ),
 ]
 
@@ -105,8 +123,9 @@ async def discover_gemini_models(api_key: str | None) -> list[ModelDescriptor]:
 def _build_contents(messages: list[dict]) -> tuple[list[dict], str]:
     """Split messages into Gemini *contents* + system instruction text.
 
-    Assistant ``tool_calls`` become ``functionCall`` parts; ``tool``-role
-    messages become ``functionResponse`` parts. Gemini's functionResponse
+    Assistant ``tool_calls`` become ``functionCall`` parts (or, for a turn
+    Gemini produced, its own parts unchanged so thought signatures survive);
+    the results of one turn are grouped into one ``functionResponse`` content. Gemini's functionResponse
     needs the function *name*, not an id, so a running id→name map (built
     from each assistant turn's tool_calls) resolves the correlating name for
     the ``tool_call_id`` on each subsequent tool message.
@@ -114,12 +133,24 @@ def _build_contents(messages: list[dict]) -> tuple[list[dict], str]:
     system_parts: list[str] = []
     contents: list[dict] = []
     id_to_name: dict[str, str] = {}
+    model_ids: set[str] = set()  # call ids Gemini itself assigned
     for msg in messages:
         role = msg.get("role", "user")
         text = msg.get("content") or ""
         if role == "system":
             system_parts.append(text)
         elif role == "assistant":
+            state = msg.get("provider_state") or {}
+            if state.get("provider") == "google":
+                for tc in msg.get("tool_calls") or []:
+                    id_to_name[tc.get("id", "")] = tc.get("function", {}).get("name", "")
+                model_ids.update(
+                    p["functionCall"]["id"]
+                    for p in state["parts"]
+                    if p.get("functionCall", {}).get("id")
+                )
+                contents.append({"role": "model", "parts": state["parts"]})
+                continue
             parts: list[dict] = []
             if text:
                 parts.append({"text": text})
@@ -135,16 +166,24 @@ def _build_contents(messages: list[dict]) -> tuple[list[dict], str]:
                         args = {}
                 name = fn.get("name", "")
                 id_to_name[tc.get("id", "")] = name
-                parts.append({"functionCall": {"name": name, "args": args}})
+                part = {"functionCall": {"name": name, "args": args}}
+                if not any("functionCall" in p for p in parts):
+                    part["thoughtSignature"] = _NO_SIGNATURE
+                parts.append(part)
             contents.append({"role": "model", "parts": parts or [{"text": ""}]})
         elif role == "tool":
-            name = id_to_name.get(msg.get("tool_call_id", ""), "")
-            contents.append(
-                {
-                    "role": "user",
-                    "parts": [{"functionResponse": {"name": name, "response": {"content": text}}}],
-                }
-            )
+            call_id = msg.get("tool_call_id", "")
+            result: dict[str, Any] = {
+                "name": id_to_name.get(call_id, ""),
+                "response": {"content": text},
+            }
+            if call_id in model_ids:
+                result["id"] = call_id
+            part = {"functionResponse": result}
+            if contents and "functionResponse" in contents[-1]["parts"][0]:
+                contents[-1]["parts"].append(part)
+            else:
+                contents.append({"role": "user", "parts": [part]})
         else:
             contents.append({"role": "user", "parts": [{"text": text}]})
     return contents, "\n".join(system_parts)
@@ -189,10 +228,10 @@ def _to_gemini_tool_config(tool_choice: str | dict[str, Any] | None) -> dict[str
 
 
 def _parse_gemini_tool_calls(parts: list[dict[str, Any]]) -> list[ToolCall] | None:
-    """Extract ``functionCall`` parts into normalized ToolCalls (Gemini has no call IDs)."""
+    """Extract ``functionCall`` parts into normalized ToolCalls (older models send no id)."""
     calls = [
         ToolCall(
-            id=f"call_{uuid.uuid4().hex[:12]}",
+            id=p["functionCall"].get("id") or f"call_{uuid.uuid4().hex[:12]}",
             name=p["functionCall"].get("name", ""),
             arguments=p["functionCall"].get("args") or {},
         )
@@ -200,6 +239,10 @@ def _parse_gemini_tool_calls(parts: list[dict[str, Any]]) -> list[ToolCall] | No
         if "functionCall" in p
     ]
     return calls or None
+
+
+def _visible_text(parts: list[dict[str, Any]]) -> str:
+    return "".join(p.get("text", "") for p in parts if not p.get("thought"))
 
 
 def _gemini_usage(usage: dict[str, Any]) -> dict[str, int]:
@@ -218,6 +261,8 @@ class GoogleProvider(ModelProvider):
     # fragmented like OpenAI's delta.tool_calls), so accumulation across the
     # stream and a final metadata["tool_calls"] chunk is straightforward.
     SUPPORTS_STREAMING_TOOL_CALLS = True
+    # The stream can stay silent while a model thinks.
+    FIRST_CHUNK_TIMEOUT_S = 180.0
 
     def __init__(self, api_key: str | None = None) -> None:
         self._api_key = api_key or get_key("google")
@@ -289,7 +334,7 @@ class GoogleProvider(ModelProvider):
 
             candidate = data.get("candidates", [{}])[0]
             parts = candidate.get("content", {}).get("parts", [])
-            text = "".join(p.get("text", "") for p in parts if "text" in p)
+            text = _visible_text(parts)
             usage = data.get("usageMetadata", {})
             tool_calls = _parse_gemini_tool_calls(parts)
             return InferenceResponse(
@@ -305,6 +350,7 @@ class GoogleProvider(ModelProvider):
                 completion_tokens=_gemini_usage(usage)["completion_tokens"],
                 latency_ms=latency,
                 tool_calls=tool_calls,
+                provider_state={"provider": "google", "parts": parts} if tool_calls else None,
             )
         except httpx.HTTPError as e:
             raise_typed_http_error("google", e, "completion")
@@ -318,16 +364,24 @@ class GoogleProvider(ModelProvider):
             url = f"/models/{request.model_id}:streamGenerateContent"
             params = {"alt": "sse"}
             collected_calls: list[ToolCall] = []
+            collected_parts: list[dict] = []
             async with self.client.stream("POST", url, json=payload, params=params) as resp:
+                if resp.status_code >= 400:
+                    await resp.aread()  # so the typed error can say why
                 resp.raise_for_status()
                 async for line in resp.aiter_lines():
                     if not line.startswith("data: "):
                         continue
                     try:
                         data = json.loads(line[6:])
+                        if data.get("error"):
+                            raise StreamInterruptedError(
+                                f"google stream failed: {data['error'].get('status', 'error')}"
+                            )
                         candidate = data.get("candidates", [{}])[0]
                         parts = candidate.get("content", {}).get("parts", [])
-                        text = "".join(p.get("text", "") for p in parts if "text" in p)
+                        text = _visible_text(parts)
+                        collected_parts.extend(parts)
                         new_calls = _parse_gemini_tool_calls(parts)
                         if new_calls:
                             collected_calls.extend(new_calls)
@@ -345,7 +399,10 @@ class GoogleProvider(ModelProvider):
                 yield StreamChunk(
                     content="",
                     finish_reason="tool_calls",
-                    metadata={"tool_calls": collected_calls},
+                    metadata={
+                        "tool_calls": collected_calls,
+                        "provider_state": {"provider": "google", "parts": collected_parts},
+                    },
                 )
         except httpx.HTTPError as e:
             raise_typed_http_error("google", e, "stream")
