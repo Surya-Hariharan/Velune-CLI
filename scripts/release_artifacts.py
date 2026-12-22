@@ -53,7 +53,7 @@ def _files(dist: Path) -> list[Path]:
 def _check_wheel(path: Path, version: str) -> list[str]:
     problems: list[str] = []
     parts = path.name[: -len(".whl")].split("-")
-    if len(parts) != 5 or parts[4] != "any" or parts[2:5] != ["py3", "none", "any"]:
+    if len(parts) != 5 or parts[2:] != ["py3", "none", "any"]:
         problems.append(f"{path.name}: expected a pure-Python 'py3-none-any' wheel")
     try:
         with zipfile.ZipFile(path) as archive:
@@ -75,7 +75,7 @@ def _check_wheel(path: Path, version: str) -> list[str]:
     return problems
 
 
-def _check_sdist(path: Path, version: str) -> list[str]:
+def _check_sdist(path: Path) -> list[str]:
     try:
         with tarfile.open(path, "r:gz") as archive:
             names = archive.getnames()
@@ -125,7 +125,7 @@ def verify_dist(dist: Path, version: str) -> list[str]:
         elif path in wheels:
             problems += _check_wheel(path, version)
         else:
-            problems += _check_sdist(path, version)
+            problems += _check_sdist(path)
     return problems
 
 

@@ -1,8 +1,8 @@
 """Real replies recorded from Ollama models, replayed through the cleaner.
 
-Recorded by ``scripts/capture_ollama_replies.py``. A small model may still give a
-poor answer; what is checked is that its format never reaches the screen and that
-a call it wrote as text is found.
+Recorded from a running Ollama server. A small model may still give a poor answer;
+what is checked is that its format never reaches the screen and that a call it wrote
+as text is found.
 """
 
 from __future__ import annotations
