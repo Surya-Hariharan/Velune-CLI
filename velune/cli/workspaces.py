@@ -205,6 +205,31 @@ class WorkspaceRegistry:
             return None
 
 
+def _load_workspace_config(container: Any, workspace: Path, notes: list[str]) -> None:
+    """Replace the settings with *workspace*'s own, as launching there would.
+
+    A file given with ``--config`` was chosen for the whole session and stays.
+    """
+    from velune.kernel.config import ConfigLoader, ConfigService
+
+    try:
+        if container.has("runtime.config_path") and container.get("runtime.config_path"):
+            return
+        # The nearest velune.toml above the workspace, else the user's, else defaults.
+        # ConfigLoader's own search starts from the launch folder, which would hand the
+        # new project the old one's file.
+        folders = [workspace, *workspace.parents, Path.home() / ".velune"]
+        path = next(
+            (f / "velune.toml" for f in folders if (f / "velune.toml").is_file()),
+            workspace / "velune.toml",
+        )
+        container.register_instance("runtime.config", ConfigLoader(path).load())
+        container.register_instance("runtime.config_service", ConfigService(workspace=workspace))
+    except Exception as exc:
+        _log.warning("Workspace switch: could not load settings: %s", exc)
+        notes.append("warning: kept the previous project's settings")
+
+
 async def switch_workspace(container: Any, new_workspace: Path) -> list[str]:
     """Rebind all workspace-scoped services to *new_workspace* in place.
 
@@ -257,6 +282,7 @@ async def switch_workspace(container: Any, new_workspace: Path) -> list[str]:
 
     # 2. Rebind the workspace root itself.
     container.register_instance("runtime.workspace", new_workspace)
+    _load_workspace_config(container, new_workspace, notes)
 
     # 3. Rebuild workspace-scoped modules with the same factories used at
     #    bootstrap, in their declared dependency order.

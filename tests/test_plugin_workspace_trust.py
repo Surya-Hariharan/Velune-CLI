@@ -844,7 +844,12 @@ def _repl_for_run(workspace: Path, events: list[str], monkeypatch) -> MagicMock:
     repl._mcp_watch_task = None
     repl._model_watch = None
     repl._plugin_manager = PluginManager(workspace=workspace)
-    repl._ensure_workspace_trust = lambda: VeluneREPL._ensure_workspace_trust(repl)
+    for name in (
+        "_ensure_workspace_trust",
+        "_apply_workspace_trust",
+        "_load_workspace_extensions",
+    ):
+        setattr(repl, name, getattr(VeluneREPL, name).__get__(repl))
     return repl
 
 

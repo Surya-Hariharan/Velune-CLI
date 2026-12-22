@@ -51,6 +51,8 @@ def fake_repl(tmp_path: Path, source) -> SimpleNamespace:
         _session_id="live",
         _session_store=SessionStore(root=tmp_path / "sessions"),
         _last_turn_journal=None,
+        _release_workspace_extensions=noop,
+        _rescope_to_workspace=noop,
     )
 
 

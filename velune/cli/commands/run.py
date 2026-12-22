@@ -148,7 +148,7 @@ async def _run_with_runtime(
         message = "Preflight check failed. Ensure workspace is initialized and models are scanned."
         if quiet:
             print(json.dumps({"error": message}))
-        return
+        raise typer.Exit(code=1)
 
     mode = run_mode(dry_run, force)
     if not quiet:
@@ -176,13 +176,15 @@ async def _run_with_runtime(
             print(json.dumps({"error": str(exc)}))
         else:
             console.print(f"[bold red]{escape(str(exc))}[/bold red]")
-        return
+        raise typer.Exit(code=1) from None
 
     if quiet:
         print(json.dumps(outcome_json(task, outcome)))
-        return
-    render_outcome(outcome)
-    _print_run_next_steps(success=outcome.ok, run_id=outcome.run_id)
+    else:
+        render_outcome(outcome)
+        _print_run_next_steps(success=outcome.ok, run_id=outcome.run_id)
+    if not outcome.ok:
+        raise typer.Exit(code=1)
 
 
 def render_outcome(outcome: Any) -> None:

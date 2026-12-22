@@ -87,7 +87,7 @@ def parse_mentions(
         seen_paths.add(resolved)
 
         try:
-            raw_content = resolved.read_text(errors="replace")
+            raw_content = resolved.read_text(encoding="utf-8-sig", errors="replace")
         except OSError:
             unresolved.append(token)
             continue

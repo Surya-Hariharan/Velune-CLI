@@ -25,13 +25,16 @@ async def cmd_config(repl: VeluneREPL, args: str) -> None:
     from velune.cli.theme_state import configured_theme_id
 
     runtime = repl.runtime
+    # The container follows /project switches; ``runtime`` keeps the launch values.
+    container = getattr(repl, "container", None)
+    workspace = container.get("runtime.workspace") if container else runtime.workspace
     model = getattr(repl, "active_model", None)
     mode = getattr(getattr(repl, "_mode_manager", None), "current", None)
     table = Table(box=None, pad_edge=False, padding=design.PADDING_DEFAULT, show_header=False)
     table.add_column(style=design.MUTED)
     table.add_column(overflow="fold")
     for label, value in [
-        ("Workspace", runtime.workspace or Path.cwd()),
+        ("Workspace", workspace or Path.cwd()),
         ("Provider", getattr(model, "provider_id", None) or "None selected"),
         ("Model", getattr(model, "model_id", None) or "None selected"),
         ("Mode", getattr(mode, "value", "manual")),

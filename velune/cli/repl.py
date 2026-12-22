@@ -110,38 +110,13 @@ class VeluneREPL:
         self._cached_branch: str | None = None
         self._branch_last_checked: float = 0.0
         from velune.context.utilization import ContextUtilizationTracker
-        from velune.hooks import HookDispatcher
 
         self._context_tracker = ContextUtilizationTracker()
-        workspace_path = self.container.get("runtime.workspace")
-        self._hook_dispatcher = HookDispatcher(
-            workspace=Path(workspace_path) if workspace_path else None,
-            session_id=None,
-        )
-        from velune.mcp.registry import MCPServerRegistry
-
-        mcp_config = getattr(self.container.get_optional("runtime.config"), "mcp", None)
-        self._mcp_registry = MCPServerRegistry(
-            workspace=Path(workspace_path) if workspace_path else None,
-            allowed_hosts=list(getattr(mcp_config, "allowed_hosts", None) or []) or None,
-        )
-        self._mcp_watch_task: asyncio.Task | None = None
-        from velune.plugins.manager import PluginManager
-
-        self._plugin_manager = PluginManager(
-            workspace=Path(workspace_path) if workspace_path else None,
-        )
-        self._resource_manager = self._build_resource_manager(workspace_path)
         try:
             self._job_registry = self.container.get("runtime.job_registry")
         except Exception:
             self._job_registry = None
-        # The `process` integration (status, logs, readiness, stop for background
-        # commands the agent started) needs the session's job registry.
-        try:
-            self._resource_manager.attach_job_registry(self._job_registry)
-        except Exception as exc:
-            _log.debug("Could not attach the job registry to the resource manager: %s", exc)
+        self._build_workspace_extensions()
         # Built lazily by the tool-chat handler: which integrations the model has enabled.
         self._integration_tools = None
         try:
@@ -173,9 +148,129 @@ class VeluneREPL:
         # render only re-tokenizes when the conversation actually changed.
         self._ctx_signature: tuple[int, int] | None = None
 
+    def _build_workspace_extensions(self) -> None:
+        """Construct the hook, MCP, plugin and resource managers for the open workspace."""
+        from velune.hooks import HookDispatcher
+
+        workspace_path = self.container.get("runtime.workspace")
+        self._hook_dispatcher = HookDispatcher(
+            workspace=Path(workspace_path) if workspace_path else None,
+            session_id=None,
+        )
+        from velune.mcp.registry import MCPServerRegistry
+
+        mcp_config = getattr(self.container.get_optional("runtime.config"), "mcp", None)
+        self._mcp_registry = MCPServerRegistry(
+            workspace=Path(workspace_path) if workspace_path else None,
+            allowed_hosts=list(getattr(mcp_config, "allowed_hosts", None) or []) or None,
+        )
+        self._mcp_watch_task: asyncio.Task | None = None
+        from velune.plugins.manager import PluginManager
+
+        self._plugin_manager = PluginManager(
+            workspace=Path(workspace_path) if workspace_path else None,
+        )
+        self._resource_manager = self._build_resource_manager(workspace_path)
+        # The `process` integration (status, logs, readiness, stop for background
+        # commands the agent started) needs the session's job registry.
+        try:
+            self._resource_manager.attach_job_registry(self._job_registry)
+        except Exception as exc:
+            _log.debug("Could not attach the job registry to the resource manager: %s", exc)
+
     # ------------------------------------------------------------------
     # Workspace trust
     # ------------------------------------------------------------------
+
+    async def _apply_workspace_trust(self) -> bool:
+        """Ask for (or read) the trust decision and hand it to the hook dispatcher.
+
+        Must run before the first hook dispatch: project-level hooks execute arbitrary
+        shell commands, so the gate has to close ahead of anything that could run them.
+        """
+        workspace = self._mcp_registry.workspace
+        if workspace and Path(workspace).resolve() == Path.home().resolve():
+            # ``~/.velune`` holds the user's own hooks and commands, not a project's, so
+            # the home folder (where ``/project close`` lands) is never asked about.
+            from velune.core import trust
+
+            trusted = trust.is_trusted(workspace)
+        else:
+            trusted = await self._ensure_workspace_trust()
+        self._hook_dispatcher.set_trusted(trusted)
+        return trusted
+
+    async def _load_workspace_extensions(self, trusted: bool) -> None:
+        """Load the workspace's commands, hooks, plugins and MCP servers."""
+        if trusted:
+            # The registry was built before this decision; add the workspace's own
+            # slash commands now that the user has trusted it.
+            from velune.cli.slash_dispatcher import _load_file_commands
+
+            _load_file_commands(self, self._registry, trusted=True)
+
+        model_id = self.active_model.model_id if self.active_model else ""
+        _hook_start = await self._hook_dispatcher.dispatch_session_start(
+            session_id=self._episodic_session_id or self._hook_dispatcher.session_id,
+            model_id=model_id,
+        )
+        if _hook_start.system_message:
+            _log.debug("Session start hook message: %s", _hook_start.system_message)
+
+        # Plugins must load BEFORE connect_all: plugin manifests register their own
+        # MCP servers into the registry, and the hot-reload watcher computes its
+        # "added" delta from config files only — so a plugin server registered after
+        # the connect pass would never connect for the life of the session.
+        # They also load AFTER the trust decision above and receive it: a workspace
+        # plugin's hooks and MCP servers run local commands, so an untrusted workspace's
+        # plugins are never loaded, registered or connected.
+        from velune.cli.handlers.plugins import load_and_register_plugins
+
+        await load_and_register_plugins(self, workspace_trusted=trusted)
+
+        try:
+            self._mcp_registry.load_config(trusted=trusted)
+            self._mcp_registry.load_env()
+            if self._mcp_registry._entries:
+                server_count = len(self._mcp_registry._entries)
+                results = await self._mcp_registry.connect_all()
+                ok = sum(1 for v in results.values() if v)
+                if ok:
+                    _log.debug("MCP: %s/%s server(s) connected", ok, server_count)
+            profile = self.container.get_optional("runtime.profile")
+            watch_interval = 30.0 * profile.background_poll_scale if profile else 30.0
+            self._mcp_watch_task = asyncio.create_task(
+                self._mcp_registry.watch(interval_secs=watch_interval), name="velune.mcp_watch"
+            )
+        except Exception as exc:
+            _log.debug("MCP auto-connect error (non-fatal): %s", exc)
+
+    async def _release_workspace_extensions(self) -> None:
+        """Disconnect everything the current workspace connected (before a switch)."""
+        if self._mcp_watch_task is not None and not self._mcp_watch_task.done():
+            self._mcp_watch_task.cancel()
+            await asyncio.wait([self._mcp_watch_task], timeout=5.0)
+        self._mcp_watch_task = None
+        await self._within(10.0, "MCP disconnect", self._mcp_registry.disconnect_all())
+        await self._within(10.0, "Resource disconnect", self._resource_manager.disconnect_all())
+
+    async def _rescope_to_workspace(self) -> None:
+        """Rebuild what belongs to one project, for the workspace now open.
+
+        Grants, the /rewind journal and the repository summary are dropped so nothing
+        approved or read in the previous project carries into this one.
+        """
+        self._tool_session_grants.clear()
+        self._last_turn_journal = None
+        self._sent_summary = None
+        self._cached_branch = None
+        self._build_workspace_extensions()
+        self._registry = self._build_registry()
+        trusted = await self._apply_workspace_trust()
+        await self._load_workspace_extensions(trusted)
+        from velune.cli.handlers.plugins import _refresh_command_ui
+
+        _refresh_command_ui(self)
 
     async def _ensure_workspace_trust(self) -> bool:
         from velune.core import trust
@@ -863,11 +958,7 @@ class VeluneREPL:
             if not await _resume_snapshot(self, resume_session):
                 self.console.print(f"[red]Session '{resume_session}' not found.[/red]")
 
-        # Workspace trust must be resolved BEFORE any hook dispatch: project-level
-        # hooks execute arbitrary shell commands, so the gate has to close ahead of
-        # the first thing that could run them, not after it.
-        trusted = await self._ensure_workspace_trust()
-        self._hook_dispatcher.set_trusted(trusted)
+        trusted = await self._apply_workspace_trust()
         if trusted and not resume_session and self.active_model and not self._conversation:
             from velune.cli.handlers.session_mgmt import _resume_snapshot
             from velune.models.identity import model_ref
@@ -877,48 +968,7 @@ class VeluneREPL:
             if sid:
                 await _resume_snapshot(self, sid)
                 self._context_tracker.update(self._conversation)
-        if trusted:
-            # The registry was built before this decision; add the workspace's own
-            # slash commands now that the user has trusted it.
-            from velune.cli.slash_dispatcher import _load_file_commands
-
-            _load_file_commands(self, self._registry, trusted=True)
-
-        model_id = self.active_model.model_id if self.active_model else ""
-        _hook_start = await self._hook_dispatcher.dispatch_session_start(
-            session_id=self._episodic_session_id or self._hook_dispatcher.session_id,
-            model_id=model_id,
-        )
-        if _hook_start.system_message:
-            _log.debug("Session start hook message: %s", _hook_start.system_message)
-
-        # Plugins must load BEFORE connect_all: plugin manifests register their own
-        # MCP servers into the registry, and the hot-reload watcher computes its
-        # "added" delta from config files only — so a plugin server registered after
-        # the connect pass would never connect for the life of the session.
-        # They also load AFTER the trust decision above and receive it: a workspace
-        # plugin's hooks and MCP servers run local commands, so an untrusted workspace's
-        # plugins are never loaded, registered or connected.
-        from velune.cli.handlers.plugins import load_and_register_plugins
-
-        await load_and_register_plugins(self, workspace_trusted=trusted)
-
-        try:
-            self._mcp_registry.load_config(trusted=trusted)
-            self._mcp_registry.load_env()
-            if self._mcp_registry._entries:
-                server_count = len(self._mcp_registry._entries)
-                results = await self._mcp_registry.connect_all()
-                ok = sum(1 for v in results.values() if v)
-                if ok:
-                    _log.debug("MCP: %s/%s server(s) connected", ok, server_count)
-            profile = self.container.get_optional("runtime.profile")
-            watch_interval = 30.0 * profile.background_poll_scale if profile else 30.0
-            self._mcp_watch_task = asyncio.create_task(
-                self._mcp_registry.watch(interval_secs=watch_interval), name="velune.mcp_watch"
-            )
-        except Exception as exc:
-            _log.debug("MCP auto-connect error (non-fatal): %s", exc)
+        await self._load_workspace_extensions(trusted)
 
         from velune.cli.handlers.cognition import auto_detect_on_entry
 

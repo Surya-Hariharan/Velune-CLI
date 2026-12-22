@@ -8,6 +8,53 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Security
+
+- **An OpenAI key can no longer reach other vendors.** With no key of their own, the Groq, xAI,
+  OpenRouter and Meta adapters picked up the OpenAI key and would have sent it to that vendor.
+
+### Added
+
+- File and tool use with Hugging Face and NVIDIA NIM models that support it.
+
+### Changed
+
+- Hugging Face now uses Inference Providers and lists the models it can serve, not the ones in the
+  local cache.
+- Model lists for Together AI, Fireworks, xAI, DeepSeek, Cohere and Hugging Face are read from the
+  provider. The built-in fallback lists are updated, and retired models are gone from them.
+- A health check of Anthropic no longer makes a billed request.
+
+### Fixed
+
+- **Switching projects now switches everything that belongs to a project.** Only memory and indexes
+  moved. The previous project's hooks, MCP servers, plugins, custom commands, settings and "always
+  allow" approvals stayed active in the next one, and the new project's own never loaded.
+- **`/project` accepts quoted paths,** as Windows' "Copy as path" gives them, and takes a relative path
+  from the open project.
+- **Custom commands in a trusted project printed over the input box.**
+- **`@file` mentions read files as UTF-8.** On Windows, non-ASCII text could reach the model garbled.
+- **`velune run` now exits with code 1 when it fails.** A missing setup, a routing error or a failed
+  or stopped run exited 0, so scripts read it as success.
+- DeepSeek, Mistral and Cohere models never appeared in the model list after connecting a key.
+- A model that thought for more than 30 seconds could be timed out and its request sent again.
+- **Tool use failed on the second request** with Anthropic (the prompt cache dropped the tool calls),
+  Gemini 3 and later (thought signatures were dropped) and DeepSeek (reasoning was dropped).
+- Every request to current Claude models failed because `temperature` was sent.
+- GPT-6 models could not use tools, and were sent parameters they reject.
+- Cohere lost nested tool parameters. It now uses Cohere's OpenAI-compatible API.
+- Mistral, DeepSeek and Cohere reported rate limits and rejected requests as temporary failures, and
+  retried them.
+- An error sent in the middle of a streamed reply was ignored, leaving a cut-off answer.
+- `/connect openrouter` accepted any key.
+- **Some Ollama models wrote a whole file as one line**, with `\n` where each line break belonged,
+  which also made their edits fail to match.
+- A reply with tools from a local model was cut off at a quarter of its window (682 tokens in a
+  4,096 window), so a file could not be written. It may now use the room the window has left.
+- A reply cut off at the length limit ended the turn without saying that nothing was changed.
+- A local model that failed to load or crashed was treated as having no tool support, or gave an
+  empty reply, and could not edit files for the rest of the session.
+
 ### Removed
 
 - **The `/security-review` slash command** and its `/secreview` alias. `/review` still runs the

@@ -17,11 +17,27 @@ if TYPE_CHECKING:
 _log = logging.getLogger("velune.cli.handlers.workspace")
 
 
+def _unquote(text: str) -> str:
+    """Drop one pair of surrounding quotes, as Windows' "Copy as path" adds them."""
+    text = text.strip()
+    if len(text) > 1 and text[0] == text[-1] and text[0] in "\"'":
+        return text[1:-1]
+    return text
+
+
+def _resolve_project_path(repl: VeluneREPL, raw: str) -> Path:
+    """*raw* as a path, a relative one taken from the open project's folder."""
+    path = Path(raw).expanduser()
+    if path.is_absolute():
+        return path
+    return Path(repl.container.get("runtime.workspace")) / path
+
+
 async def cmd_project(repl: VeluneREPL, args: str) -> None:
     """Manage project workspaces: open, close, status, add, list, switch."""
     parts = args.strip().split(None, 1)
     sub = parts[0].lower() if parts else ""
-    sub_args = parts[1] if len(parts) > 1 else ""
+    sub_args = _unquote(parts[1]) if len(parts) > 1 else ""
 
     if sub == "open":
         await _project_open(repl, sub_args.strip())
@@ -36,7 +52,7 @@ async def cmd_project(repl: VeluneREPL, args: str) -> None:
         return
 
     if sub == "add":
-        target = Path(sub_args.strip() or ".").expanduser()
+        target = _resolve_project_path(repl, sub_args.strip() or ".")
         if not target.is_dir():
             repl.console.print(f"[red]Not a directory: {target}[/red]")
             return
@@ -52,7 +68,7 @@ async def cmd_project(repl: VeluneREPL, args: str) -> None:
         return
 
     if sub and sub not in ("switch",):
-        await _project_switch_target(repl, args.strip())
+        await _project_switch_target(repl, _unquote(args.strip()))
         return
 
     if sub == "switch" and sub_args:
@@ -64,7 +80,7 @@ async def cmd_project(repl: VeluneREPL, args: str) -> None:
 
 async def _project_open(repl: VeluneREPL, raw_path: str) -> None:
     """Register and activate *raw_path* as the workspace (no cognition)."""
-    target = Path(raw_path or ".").expanduser()
+    target = _resolve_project_path(repl, raw_path or ".")
     if not target.is_dir():
         repl.console.print(f"[red]Path does not exist or is not a directory:[/red] {target}")
         return
@@ -348,7 +364,7 @@ async def _project_switch_target(repl: VeluneREPL, target: str) -> None:
     if info is not None:
         await switch_workspace(repl, Path(info.path))
         return
-    path = Path(target).expanduser()
+    path = _resolve_project_path(repl, target)
     if path.is_dir():
         await switch_workspace(repl, path)
         return
@@ -377,17 +393,22 @@ async def switch_workspace(repl: VeluneREPL, new_path: Path) -> None:
         _log.warning("Could not archive session before switch: %s", exc)
     await repl._end_episodic_session()
 
+    await repl._release_workspace_extensions()
     notes = await _sw(repl.container, new_path)
 
     repl._conversation = []
     repl.session_tokens = 0
     repl.session_cost = 0.0
     repl._stats = SessionStats()
+    from velune.context.utilization import ContextUtilizationTracker
+
+    repl._context_tracker = ContextUtilizationTracker()
     from velune.cli.handlers.tool_chat import reset_integration_tools
 
     reset_integration_tools(repl)
     repl._project_profile = repl._load_project_profile()
     repl._workspace_registry.touch(new_path)
+    await repl._rescope_to_workspace()
     await repl._start_episodic_session()
 
     kind = None

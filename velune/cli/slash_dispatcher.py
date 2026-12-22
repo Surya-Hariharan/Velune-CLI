@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from velune.cli.slash_commands import SlashCommand, SlashCommandRegistry, Subcommand
 
@@ -1093,6 +1093,20 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
     return registry
 
 
+class _ReplConsole:
+    """The console the REPL is using *now*.
+
+    Commands are loaded while the registry is built, before the full-screen interface
+    replaces the console, and one that kept the first printed over the input box.
+    """
+
+    def __init__(self, repl: VeluneREPL) -> None:
+        self._repl = repl
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._repl.console, name)
+
+
 def _load_file_commands(
     repl: VeluneREPL, registry: SlashCommandRegistry, trusted: bool | None = None
 ) -> None:
@@ -1119,7 +1133,7 @@ def _load_file_commands(
     loader = FileCommandLoader(workspace=workspace_path, trusted=bool(trusted))
     existing = {cmd.name for cmd in registry.all_unique()}
     try:
-        new_cmds = loader.load(repl.console, existing_names=existing)
+        new_cmds = loader.load(_ReplConsole(repl), existing_names=existing)
         for cmd in new_cmds:
             registry.register(cmd)
         if new_cmds:
