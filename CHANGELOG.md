@@ -8,10 +8,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-22
+
 ### Security
 
 - **An OpenAI key can no longer reach other vendors.** With no key of their own, the Groq, xAI,
   OpenRouter and Meta adapters picked up the OpenAI key and would have sent it to that vendor.
+- **Passwords and API keys in chats are masked before they are stored in history.** They were kept as typed. History
+  from earlier versions is masked in the background on the first start.
+- Turns held with a local model are no longer recalled while a cloud model is active.
+- Background summarising, which could have sent part of a local chat to a cloud provider, is removed.
+- Deleting a session's history now also deletes its search vectors. They were kept and could be recalled.
+- **Pressing Esc on a high-risk or outside-the-project request now refuses it.** It was treated as "allow once",
+  so the action ran although the screen said "Esc cancel". The highlighted "No" and Ctrl+C always refused.
+- `web_search` unwraps redirect links only from DuckDuckGo itself. It also accepted lookalike hosts such as
+  `evilduckduckgo.com`.
+- **Auto mode now asks before commands that change things outside the project.** `find -delete`,
+  `npm unpublish`, `cargo yank` and, if you added them to `allowed_executables`, tools such as `terraform`,
+  `kubectl` and `aws` were treated like an ordinary edit and ran without asking. Read-only uses such as
+  `terraform plan` and `kubectl get` are unchanged.
 
 ### Added
 
@@ -21,6 +36,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   contacted when used. Turn it off with `auto_connect = false` under `[resources.docker]`.
 - Git and Docker are found in their standard install folders when they are not on `PATH`.
 - `velune doctor` reports whether Docker is running, stopped or missing.
+- **Velune engine (experimental, Windows x64, no download yet).** `/connect velune-engine` runs mixture-of-experts models
+  larger than the GPU by streaming them from RAM and SSD. It is based on the Magnitude inference engine (Apache-2.0,
+  Magnitude AI Inc.); its source is not part of this repository, so there
+  is nothing to build from a checkout. Velune starts it on
+  loopback with a random token and stops it on exit. Only `inkling-2-mini` has been tested end to end.
+- `velune models resources` previews machine-specific RAM and VRAM budgets. Use `--save` to apply
+  them to the private engine. The optional `[nvml]` extra enables NVIDIA activity monitoring,
+  round pacing and energy measurements where supported. Expert balancing can shift eligible
+  cache misses to the CPU and withdraw that preference when decoding slows down.
+  Pacing can reduce throughput. GPU savings against Ollama remain unverified.
+- **Tell Velune what to remember.** `/memory add` saves something for this project, `--user` for every project, and
+  `--pin` sends it with every message. `/memory` opens a browser to edit, pin, move or delete what is saved, and
+  `velune memory` does the same in the terminal.
+- **The model can save short facts about the project by itself**, in every mode. Each save is shown with the
+  command that removes it. `/memory auto off` turns this off.
+- `/memory forget` deletes one memory, a session's history, or history older than a number of days.
+- **`/rig` shows this computer's hardware**: processor, every graphics card with its memory and driver, RAM, disks,
+  operating system and runtime, plus what size of local model it suits.
+- Ten new themes: Graphite, Abyss, Verdigris, Orchid, Solstice, Glacier, Ember, Mulberry, Lichen and Nocturne.
 
 ### Changed
 
@@ -29,6 +63,31 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Model lists for Together AI, Fireworks, xAI, DeepSeek, Cohere and Hugging Face are read from the
   provider. The built-in fallback lists are updated, and retired models are gone from them.
 - A health check of Anthropic no longer makes a billed request.
+- **Token counts now include what was sent to the model.** Streamed replies counted only the text that came back, so
+  the line under each reply, `/stats`, `velune usage` and the cost estimates were far too low. Expect higher
+  numbers. Velune now uses the provider's own counts where the stream carries them and marks estimates with `≈`.
+- **`/stats` is redesigned** and covers the current conversation: tokens in and out, estimated cost, context used by
+  the last request, failed requests, model speed, and tool calls by result. It starts over with `/new`; the
+  uptime and tool count did not. A model without a known price is named as such instead of counting as free.
+- **`/memory clear` and `velune memory inspect|clear` are replaced** by `/memory forget` and
+  `velune memory list|forget`. `/memory clear` had no effect on what the model saw.
+- Past sessions are recalled by their significant words. The search used the whole prompt as one phrase and
+  almost never found anything.
+- The five original themes have slightly lighter secondary, muted and error colours, so text is easier to read.
+- Default installs keep keyword search without installing NumPy or rank-bm25. Keyword
+  queries score documents containing the requested terms. The optional `[rag]` extra
+  still installs NumPy for vector storage.
+- **Indexing a repository is three to four times faster.** On Velune's own code (868 files), a first index
+  went from 31 to 8 seconds (34 to 11 with the `[parsing]` extra), the background refresh after an edit from
+  about 4 to 1 second, and reading the repository summary for a prompt from about 400 to 10 milliseconds when
+  nothing has changed. The prompt-injection scan of indexed files makes exactly the same decisions as before.
+- **Long tool results keep every field.** A long result used to be cut at a fixed length, so a noisy `stdout` could
+  hide `stderr`. Structured results now keep all their fields and only the long ones are shortened.
+
+- **Prompts keep their stable text first.** Instructions, the repository summary and the conversation now come before
+  anything that changes each turn, and changes to the summary are sent as a short list after the conversation. This lets
+  local servers and provider caches reuse more of the last prompt. In a six-turn test on a local model, later turns had
+  11% fewer tokens to read again, but the total wait did not improve.
 
 ### Fixed
 
@@ -68,123 +127,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - A reply cut off at the length limit ended the turn without saying that nothing was changed.
 - A local model that failed to load or crashed was treated as having no tool support, or gave an
   empty reply, and could not edit files for the rest of the session.
-
-### Removed
-
-- **The `/security-review` slash command** and its `/secreview` alias. `/review` still runs the
-  review team, which includes a security reviewer.
-- **The `/council` slash command** and its `/c` alias, including `/council show` and
-  `/council models`. Agent teams still run through `velune run`, `velune ask` and `/review`.
-  Set per-role models under `[swarm.models]` in `velune.toml`.
-- Code that nothing called, including the pull request read and list methods and the issue comment
-  method of the GitHub and GitLab clients. No command or tool behaves differently.
-- `velune mcp serve` no longer lists `sampling` among its abilities. That request goes from a server to its
-  client, so no client could use it.
-- The developer scripts `bench_indexing.py`, `bench_moe.py` and `capture_ollama_replies.py`.
-
-## [0.10.0] - Unreleased
-
-### Added
-
-- **Velune engine (experimental, Windows x64, no download yet).** `/connect velune-engine` runs mixture-of-experts models
-  larger than the GPU by streaming them from RAM and SSD. It is based on the Magnitude inference engine (Apache-2.0,
-  Magnitude AI Inc.); its source is not part of this repository, so there
-  is nothing to build from a checkout. Velune starts it on
-  loopback with a random token and stops it on exit. Only `inkling-2-mini` has been tested end to end.
-- `velune models resources` previews machine-specific RAM and VRAM budgets. Use `--save` to apply
-  them to the private engine. The optional `[nvml]` extra enables NVIDIA activity monitoring,
-  round pacing and energy measurements where supported. Expert balancing can shift eligible
-  cache misses to the CPU and withdraw that preference when decoding slows down.
-  Pacing can reduce throughput. GPU savings against Ollama remain unverified.
-- **Tell Velune what to remember.** `/memory add` saves something for this project, `--user` for every project, and
-  `--pin` sends it with every message. `/memory` opens a browser to edit, pin, move or delete what is saved, and
-  `velune memory` does the same in the terminal.
-- **The model can save short facts about the project by itself**, in every mode. Each save is shown with the
-  command that removes it. `/memory auto off` turns this off.
-- `/memory forget` deletes one memory, a session's history, or history older than a number of days.
-- **`/rig` shows this computer's hardware**: processor, every graphics card with its memory and driver, RAM, disks,
-  operating system and runtime, plus what size of local model it suits.
-- Ten new themes: Graphite, Abyss, Verdigris, Orchid, Solstice, Glacier, Ember, Mulberry, Lichen and Nocturne.
-
-### Security
-
-- **Passwords and API keys in chats are masked before they are stored in history.** They were kept as typed. History
-  from earlier versions is masked in the background on the first start.
-- Turns held with a local model are no longer recalled while a cloud model is active.
-- Background summarising, which could have sent part of a local chat to a cloud provider, is removed.
-- Deleting a session's history now also deletes its search vectors. They were kept and could be recalled.
-- **Pressing Esc on a high-risk or outside-the-project request now refuses it.** It was treated as "allow once",
-  so the action ran although the screen said "Esc cancel". The highlighted "No" and Ctrl+C always refused.
-- `web_search` unwraps redirect links only from DuckDuckGo itself. It also accepted lookalike hosts such as
-  `evilduckduckgo.com`.
-- **Auto mode now asks before commands that change things outside the project.** `find -delete`,
-  `npm unpublish`, `cargo yank` and, if you added them to `allowed_executables`, tools such as `terraform`,
-  `kubectl` and `aws` were treated like an ordinary edit and ran without asking. Read-only uses such as
-  `terraform plan` and `kubectl get` are unchanged.
-
-### Changed
-
-- **Token counts now include what was sent to the model.** Streamed replies counted only the text that came back, so
-  the line under each reply, `/stats`, `velune usage` and the cost estimates were far too low. Expect higher
-  numbers. Velune now uses the provider's own counts where the stream carries them and marks estimates with `≈`.
-- **`/stats` is redesigned** and covers the current conversation: tokens in and out, estimated cost, context used by
-  the last request, failed requests, model speed, and tool calls by result. It starts over with `/new`; the
-  uptime and tool count did not. A model without a known price is named as such instead of counting as free.
-- **`/memory clear` and `velune memory inspect|clear` are replaced** by `/memory forget` and
-  `velune memory list|forget`. `/memory clear` had no effect on what the model saw.
-- Past sessions are recalled by their significant words. The search used the whole prompt as one phrase and
-  almost never found anything.
-- The five original themes have slightly lighter secondary, muted and error colours, so text is easier to read.
-- Default installs keep keyword search without installing NumPy or rank-bm25. Keyword
-  queries score documents containing the requested terms. The optional `[rag]` extra
-  still installs NumPy for vector storage.
-- **Indexing a repository is three to four times faster.** On Velune's own code (868 files), a first index
-  went from 31 to 8 seconds (34 to 11 with the `[parsing]` extra), the background refresh after an edit from
-  about 4 to 1 second, and reading the repository summary for a prompt from about 400 to 10 milliseconds when
-  nothing has changed. The prompt-injection scan of indexed files makes exactly the same decisions as before.
-- **Long tool results keep every field.** A long result used to be cut at a fixed length, so a noisy `stdout` could
-  hide `stderr`. Structured results now keep all their fields and only the long ones are shortened.
-
-- **Prompts keep their stable text first.** Instructions, the repository summary and the conversation now come before
-  anything that changes each turn, and changes to the summary are sent as a short list after the conversation. This lets
-  local servers and provider caches reuse more of the last prompt. In a six-turn test on a local model, later turns had
-  11% fewer tokens to read again, but the total wait did not improve.
-
-### Removed
-
-- **Commands that did the same as another one.** Typing an old name tells you what to use.
-
-  | Removed | Use |
-  | --- | --- |
-  | `health`, `doctor network`, `doctor providers`, `provider test all` | `provider status` |
-  | `doctor check` | `doctor` (its `--json` is now always the full report) |
-  | `logs recent` | `logs` |
-  | `quota` | `usage --budget <usd>` |
-  | `onboard` | `setup`, which now also continues an unfinished setup |
-  | `provider edit`, `provider api` | `provider add`, `provider inspect` |
-  | `provider backup`, `provider restore` | `backup --include providers --with-secrets`, `restore` |
-  | `models refresh` | `models scan`, which now saves the list |
-  | `models health`, `models scan --probe` | `models benchmark` |
-
-  `provider backup` never worked: it crashed before writing the file. `/delete` lost its aliases `/remove` and `/rm`,
-  which were easy to confuse with `/model remove` (that one keeps the files).
-- The question after `velune models benchmark` that saved role assignments nothing read.
-- Code that nothing ran: unused type modules (`core/types/agent`, `task`, `memory`), the old orchestration
-  schemas, the unused JSON log formatter and trace logger, the write-only council-era analytics store
-  (`telemetry/cognition.py`) with the SQLite manager only it used, and about 70 unused functions and methods.
-- `velune doctor --fix` no longer creates an unused `velune_cognitive_core.db` in the current folder's `.velune/`.
-- **`velune daemon`.** Its background server answered `ask` with a placeholder and did nothing else useful.
-- **The lineage memory tier.** Nothing ever wrote to it, so it only read an empty database. Memory now has
-  three tiers: working, episodic and semantic.
-- Startup model probes that could never run (they looked providers up in an empty container). Cached
-  scores from `velune models benchmark` are still applied.
-- The unused event-bus queue and dispatch loop (events were always delivered inline), and the write-only
-  retrieval feedback recorder.
-- The `velune memory compact` placeholder, duplicate episodic store wiring, and unused synchronous retrieval and
-  bootstrap helpers. Interactive `/compact` still summarizes the current conversation.
-
-### Fixed
-
 - `/memory`, `velune memory` and `velune doctor` always reported 0 past sessions and 0 indexed items.
 - Pickers keep up with a theme change, and their descriptions are readable instead of using the border colour.
 - Themes show their exact colours on macOS and Linux terminals that support them.
@@ -263,6 +205,48 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Ending a session no longer writes every turn of the conversation to episodic memory a second time.
 - `velune memory inspect` and `velune memory clear` use the SQLite store that receives live turns and handle
   older episodic records in the same workspace database.
+
+### Removed
+
+- **The `/security-review` slash command** and its `/secreview` alias. `/review` still runs the
+  review team, which includes a security reviewer.
+- **The `/council` slash command** and its `/c` alias, including `/council show` and
+  `/council models`. Agent teams still run through `velune run`, `velune ask` and `/review`.
+  Set per-role models under `[swarm.models]` in `velune.toml`.
+- Code that nothing called, including the pull request read and list methods and the issue comment
+  method of the GitHub and GitLab clients. No command or tool behaves differently.
+- `velune mcp serve` no longer lists `sampling` among its abilities. That request goes from a server to its
+  client, so no client could use it.
+- **Commands that did the same as another one.** Typing an old name tells you what to use.
+
+  | Removed | Use |
+  | --- | --- |
+  | `health`, `doctor network`, `doctor providers`, `provider test all` | `provider status` |
+  | `doctor check` | `doctor` (its `--json` is now always the full report) |
+  | `logs recent` | `logs` |
+  | `quota` | `usage --budget <usd>` |
+  | `onboard` | `setup`, which now also continues an unfinished setup |
+  | `provider edit`, `provider api` | `provider add`, `provider inspect` |
+  | `provider backup`, `provider restore` | `backup --include providers --with-secrets`, `restore` |
+  | `models refresh` | `models scan`, which now saves the list |
+  | `models health`, `models scan --probe` | `models benchmark` |
+
+  `provider backup` never worked: it crashed before writing the file. `/delete` lost its aliases `/remove` and `/rm`,
+  which were easy to confuse with `/model remove` (that one keeps the files).
+- The question after `velune models benchmark` that saved role assignments nothing read.
+- Code that nothing ran: unused type modules (`core/types/agent`, `task`, `memory`), the old orchestration
+  schemas, the unused JSON log formatter and trace logger, the write-only council-era analytics store
+  (`telemetry/cognition.py`) with the SQLite manager only it used, and about 70 unused functions and methods.
+- `velune doctor --fix` no longer creates an unused `velune_cognitive_core.db` in the current folder's `.velune/`.
+- **`velune daemon`.** Its background server answered `ask` with a placeholder and did nothing else useful.
+- **The lineage memory tier.** Nothing ever wrote to it, so it only read an empty database. Memory now has
+  three tiers: working, episodic and semantic.
+- Startup model probes that could never run (they looked providers up in an empty container). Cached
+  scores from `velune models benchmark` are still applied.
+- The unused event-bus queue and dispatch loop (events were always delivered inline), and the write-only
+  retrieval feedback recorder.
+- The `velune memory compact` placeholder, duplicate episodic store wiring, and unused synchronous retrieval and
+  bootstrap helpers. Interactive `/compact` still summarizes the current conversation.
 
 ## [0.9.12] - 2026-12-17
 
@@ -2236,7 +2220,8 @@ changes — `pip install --upgrade velune-cli` is a safe, drop-in update.
 - Security sandbox: workspace write guards, network hygiene, secret scrubbing
 - Full pytest suite: unit, integration, async, and benchmark tests
 
-[Unreleased]: https://github.com/Surya-Hariharan/Velune-CLI/compare/v0.9.12...HEAD
+[Unreleased]: https://github.com/Surya-Hariharan/Velune-CLI/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/Surya-Hariharan/Velune-CLI/compare/v0.9.12...v0.10.0
 [0.9.12]: https://github.com/Surya-Hariharan/Velune-CLI/compare/v0.9.11...v0.9.12
 [0.9.11]: https://github.com/Surya-Hariharan/Velune-CLI/compare/v0.9.10...v0.9.11
 [0.9.10]: https://github.com/Surya-Hariharan/Velune-CLI/compare/v0.9.9...v0.9.10
