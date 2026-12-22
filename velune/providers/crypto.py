@@ -24,6 +24,8 @@ import os
 import sys
 import uuid
 from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 from cryptography.exceptions import InvalidTag
@@ -398,6 +400,19 @@ def _stdin_is_null_device() -> bool:
         return False
 
 
+_unattended: ContextVar[bool] = ContextVar("velune_unattended", default=False)
+
+
+@contextmanager
+def unattended() -> Iterator[None]:
+    """Work nobody asked for (and every thread it starts) must not ask for a passphrase."""
+    token = _unattended.set(True)
+    try:
+        yield
+    finally:
+        _unattended.reset(token)
+
+
 def _prompt_for_passphrase() -> str | None:
     """Ask the user, once, to set a master passphrase.
 
@@ -408,7 +423,7 @@ def _prompt_for_passphrase() -> str | None:
     back to the key file.
     """
     # The full-screen UI owns the keyboard: a prompt here would hang unseen.
-    if screen_owned() or not sys.stdin.isatty() or _stdin_is_null_device():
+    if _unattended.get() or screen_owned() or not sys.stdin.isatty() or _stdin_is_null_device():
         return None
     try:
         import getpass

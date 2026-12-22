@@ -1098,6 +1098,7 @@ def _check_git() -> dict:
 
 def _check_docker() -> dict:
     """Docker is optional, so its absence is a warning at most."""
+    from velune.core.tool_paths import program_on_path
     from velune.kernel.config import DockerConfig
     from velune.resources.docker.engine import DockerEngine, EngineError
 
@@ -1113,7 +1114,7 @@ def _check_docker() -> dict:
     except EngineError as exc:
         if "not running" not in exc.message:
             return row("warn", f"{exc.message} {exc.hint}".strip().replace("[", "\\["))
-        if shutil.which("docker") is None:
+        if program_on_path("docker") is None:
             return row("warn", "Docker was not found. It is optional.")
         return row("warn", "Docker is installed but not running. Start it to use it in Velune.")
     finally:

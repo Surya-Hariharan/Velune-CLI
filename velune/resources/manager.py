@@ -284,8 +284,11 @@ class ResourceManager:
                 return False
             return (await self.ensure_connected(rid)).ok
 
+        from velune.providers.crypto import unattended
+
         targets = self.auto_connect_targets()
-        done = await asyncio.gather(*(attempt(rid) for rid in targets))
+        with unattended():
+            done = await asyncio.gather(*(attempt(rid) for rid in targets))
         return [rid for rid, ok in zip(targets, done, strict=True) if ok]
 
     # ── Lifecycle ────────────────────────────────────────────────────────────

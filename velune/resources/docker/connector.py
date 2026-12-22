@@ -29,7 +29,6 @@ import asyncio
 import json
 import logging
 import re
-import shutil
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -177,7 +176,10 @@ class DockerConnector(ResourceConnector):
 
     @staticmethod
     def _docker_path() -> str | None:
-        return shutil.which("docker")
+        # Runs unasked at startup, in folders nobody has vouched for: never a repository's own.
+        from velune.core.tool_paths import program_on_path
+
+        return program_on_path("docker")
 
     async def _run(self, args: list[str], *, timeout: float = _DEFAULT_TIMEOUT) -> ResourceResult:
         """Run ``docker <args>`` and capture output. Never raises."""

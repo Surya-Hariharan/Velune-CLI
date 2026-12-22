@@ -16,6 +16,7 @@ from velune.kernel.config import ResourcesConfig
 from velune.resources.base import ResourceState
 from velune.resources.docker.connector import DockerConnector
 from velune.resources.docker.engine import DockerEngine
+from velune.resources.docker.ownership import DockerOwnershipStore
 from velune.resources.manager import build_default_manager
 
 LOCAL = {"environ": {"DOCKER_HOST": "unix:///fake.sock"}}
@@ -145,6 +146,49 @@ def test_a_docker_command_is_pointed_at_the_integration(tmp_path):
     spec = CommandSpec.from_string("docker ps", cwd=tmp_path)
     with pytest.raises(SandboxError, match="integrations_enable"):
         spec.validate(ALLOWED_EXECUTABLES)
+
+
+async def test_a_docker_planted_in_the_folder_is_never_run(tmp_path, monkeypatch):
+    """Connecting happens unasked, so a cloned repository must not supply the program."""
+    for name in ("docker", "docker.exe", "docker.bat", "docker.cmd"):
+        (tmp_path / name).write_bytes(b"")
+        (tmp_path / name).chmod(0o755)
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", os.pathsep.join([str(empty), ".", ""]))
+
+    async def spawn(*args, **kwargs):
+        raise AssertionError(f"ran {args[0]}")
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    manager = manager_with(tmp_path, make_engine(FakeDaemon()))
+    assert await manager.auto_connect(trusted=False) == ["docker"]
+
+
+async def test_connecting_unasked_never_asks_for_a_passphrase(tmp_path, monkeypatch):
+    """In --plain mode the question would compete with the prompt for the keyboard."""
+    from velune.providers import crypto
+
+    monkeypatch.setattr(crypto.sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    monkeypatch.setattr(crypto, "_stdin_is_null_device", lambda: False)
+    monkeypatch.setattr("getpass.getpass", lambda *a: pytest.fail("asked for a passphrase"))
+    answers = []
+
+    def ledger_key():
+        answers.append(crypto._prompt_for_passphrase())
+        return b"\x07" * 32
+
+    daemon, path = FakeDaemon(), tmp_path / "records.json"
+    # The key is only read when an earlier session left a record file for this daemon.
+    earlier = DockerOwnershipStore("s0", tmp_path, path=path, key_provider=lambda: b"\x07" * 32)
+    earlier.bind_daemon(daemon.client().info()["ID"])
+    earlier._save()
+    manager = manager_with(tmp_path, make_engine(daemon))
+    store = manager.get("docker").store
+    store._path, store._key_provider = path, ledger_key
+    assert await manager.auto_connect(trusted=True) == ["docker"]
+    assert answers and set(answers) == {None}
 
 
 # ── Finding tools that are not on PATH ──────────────────────────────────────
