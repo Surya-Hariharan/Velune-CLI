@@ -5,7 +5,6 @@ Everything runs in temporary directories with synthetic files.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -17,6 +16,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
+from tests.lifecycle_fakes import tree_hashes as snap
 from velune.core.paths import COGNITIVE_DB_NAME, LANCEDB_STORE_NAME, QDRANT_STORE_NAME
 from velune.lifecycle import purge
 from velune.lifecycle.errors import ExitCode
@@ -89,14 +89,6 @@ def env(tmp_path):
             "data": data,
         },
     )()
-
-
-def snap(base: Path) -> dict[str, str]:
-    return {
-        str(p.relative_to(base)): hashlib.sha256(p.read_bytes()).hexdigest()
-        for p in sorted(base.rglob("*"))
-        if p.is_file()
-    }
 
 
 def run(env, cats, **kw):

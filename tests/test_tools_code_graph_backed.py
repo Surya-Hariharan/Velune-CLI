@@ -35,7 +35,7 @@ def _clean_container():
     """Isolate the global service container across tests in this module."""
     container = get_container()
     yield container
-    container._singletons.pop("runtime.knowledge_query", None)  # noqa: SLF001
+    container._singletons.pop("runtime.knowledge_query", None)
 
 
 def test_go_to_definition_resolves_cross_file_via_graph(

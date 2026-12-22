@@ -49,7 +49,7 @@ def serve(handler):
 def fetch_with(response=None, *, handler=None, **kwargs):
     if handler is None:
 
-        def handler(request):  # noqa: ARG001
+        def handler(request):
             return response
 
     return index.fetch_releases(transport=serve(handler), **kwargs)

@@ -31,7 +31,7 @@ from velune.core.types.inference import InferenceRequest, InferenceResponse, Too
 from velune.core.types.model import ModelDescriptor
 from velune.tools.base.registry import ToolRegistry
 from velune.tools.base.tool import BaseTool, ToolPermission
-from velune.tools.safety import ApprovalMode  # noqa: F401
+from velune.tools.safety import ApprovalMode
 
 # ── Fixtures ────────────────────────────────────────────────────────────────
 
@@ -242,12 +242,10 @@ async def test_run_tool_chat_raises_turn_provider_error_on_connection_failure(tm
     repl = _fake_repl(tmp_path, registry=_reg())
     request = InferenceRequest(model_id="test-model", messages=[{"role": "user", "content": "hi"}])
 
-    try:
+    with pytest.raises(TurnProviderError) as caught:
         await run_tool_chat(repl, _model(), provider, request)
-        assert False, "expected TurnProviderError"
-    except TurnProviderError as exc:
-        assert exc.safe_to_retry_elsewhere is True
-        assert isinstance(exc.original, ProviderConnectionError)
+    assert caught.value.safe_to_retry_elsewhere is True
+    assert isinstance(caught.value.original, ProviderConnectionError)
     assert "test-model" not in repl._tools_unsupported_models
 
 
@@ -256,11 +254,9 @@ async def test_run_tool_chat_rate_limit_is_safe_to_retry_elsewhere(tmp_path):
     repl = _fake_repl(tmp_path, registry=_reg())
     request = InferenceRequest(model_id="test-model", messages=[{"role": "user", "content": "hi"}])
 
-    try:
+    with pytest.raises(TurnProviderError) as caught:
         await run_tool_chat(repl, _model(), provider, request)
-        assert False, "expected TurnProviderError"
-    except TurnProviderError as exc:
-        assert exc.safe_to_retry_elsewhere is True
+    assert caught.value.safe_to_retry_elsewhere is True
 
 
 async def test_run_tool_chat_provider_failure_after_a_tool_ran_is_not_safe_to_retry(tmp_path):
@@ -276,11 +272,9 @@ async def test_run_tool_chat_provider_failure_after_a_tool_ran_is_not_safe_to_re
     repl = _fake_repl(tmp_path, registry=_reg())
     request = InferenceRequest(model_id="test-model", messages=[{"role": "user", "content": "hi"}])
 
-    try:
+    with pytest.raises(TurnProviderError) as caught:
         await run_tool_chat(repl, _model(), provider, request)
-        assert False, "expected TurnProviderError"
-    except TurnProviderError as exc:
-        assert exc.safe_to_retry_elsewhere is False
+    assert caught.value.safe_to_retry_elsewhere is False
 
 
 async def test_run_tool_chat_returns_none_when_gated_off(tmp_path):

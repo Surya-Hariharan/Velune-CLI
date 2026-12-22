@@ -28,7 +28,6 @@ def _no_keyring():
     return patch.multiple(
         crypto,
         _keyring_lookup=lambda: (None, False),
-        _keyring_read_key=lambda: None,
         _keyring_create_key=lambda: None,
     )
 
@@ -111,7 +110,7 @@ def test_prompt_handles_eof_and_keyboard_interrupt_as_skip(isolated_config_dir):
 # --- Encrypted-at-rest passphrase storage (CodeQL py/clear-text-storage-sensitive-data) ---
 
 
-SECRET = "test-only-passphrase-do-not-reuse"  # noqa: S105 - synthetic test fixture, not a real credential
+SECRET = "test-only-passphrase-do-not-reuse"
 
 
 def test_persisted_passphrase_file_is_not_plaintext(isolated_config_dir):

@@ -535,12 +535,6 @@ async def test_an_unsafe_method_is_not_resent_to_a_different_origin():
 async def test_a_public_host_cannot_redirect_to_loopback():
     local = await start_server(lambda s: json_reply('{"internal": true}'))
 
-    async def resolver(host, port):
-        return ["93.184.216.34"]
-
-    class Backend:  # the first hop never connects anywhere real
-        pass
-
     try:
         # Simulate the public origin's reply through a transport factory.
         import httpx

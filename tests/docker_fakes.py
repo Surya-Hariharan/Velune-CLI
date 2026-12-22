@@ -30,7 +30,7 @@ class APIError(Exception):
         self.explanation = message
 
 
-class ConnectionError(OSError):  # noqa: A001 - mirrors requests.exceptions.ConnectionError by name
+class ConnectionError(OSError):
     pass
 
 

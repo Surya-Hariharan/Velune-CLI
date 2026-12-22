@@ -15,11 +15,12 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.lifecycle_fakes import ownership_report as report
 from velune.lifecycle import apply as apply_mod
 from velune.lifecycle import journal as journal_mod
 from velune.lifecycle.errors import ExitCode, LifecycleError
 from velune.lifecycle.integrity import Integrity
-from velune.lifecycle.ownership import OwnershipKind, OwnershipReport
+from velune.lifecycle.ownership import OwnershipKind
 
 pytest.importorskip("packaging.version")
 
@@ -29,18 +30,6 @@ UV = "/usr/bin/uv"
 
 def rel(*items: str) -> dict:
     return {v: [{"yanked": False, "requires_python": ">=3.10"}] for v in items}
-
-
-def report(kind=OwnershipKind.UV_TOOL, version="0.9.9", **kw) -> OwnershipReport:
-    base: dict = {
-        "kind": kind,
-        "reasons": ("ok",),
-        "prefix": "/t/velune-cli",
-        "version": version,
-        "specifier": None,
-        "extras": (),
-    }
-    return OwnershipReport(**(base | kw))
 
 
 class World:

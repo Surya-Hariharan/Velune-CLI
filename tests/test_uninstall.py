@@ -6,7 +6,6 @@ state. User data is a sentinel tree that must never change.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -18,12 +17,13 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
+from tests.lifecycle_fakes import ownership_report, tree_hashes
 from velune.lifecycle import apply as apply_mod
 from velune.lifecycle import journal as journal_mod
 from velune.lifecycle import uninstall as un
 from velune.lifecycle.errors import ExitCode
 from velune.lifecycle.integrity import Integrity
-from velune.lifecycle.ownership import OwnershipKind, OwnershipReport
+from velune.lifecycle.ownership import OwnershipKind
 
 # Typer forces styled terminal output when GITHUB_ACTIONS is set, and Rich's NO_COLOR keeps bold
 # escapes that can fall between "--" and the option name. Child processes get an environment
@@ -46,25 +46,13 @@ MANUAL = "uv tool uninstall velune-cli"
 PREFIX = "/tools/velune-cli"
 
 
-def report(kind=OwnershipKind.UV_TOOL, **kw) -> OwnershipReport:
-    base: dict = {
-        "kind": kind,
-        "reasons": ("ok",),
-        "prefix": PREFIX,
-        "version": "0.9.9",
-        "specifier": None,
-        "extras": (),
-    }
-    return OwnershipReport(**(base | kw))
-
-
 GONE = un.Observed(False, False, False, frozenset({"ruff", "black"}), True)
 PRESENT = un.Observed(True, True, True, frozenset({"ruff", "black"}), True)
 
 
 class World:
     def __init__(self, tmp_path: Path, **kw):
-        self.state = report(**kw)
+        self.state = ownership_report(**({"prefix": PREFIX} | kw))
         self.journal = tmp_path / "lifecycle" / "journal.json"
         self.calls: list[list[str]] = []
         self.kwargs: list[dict] = []
@@ -87,14 +75,7 @@ class World:
             f = self.data / rel
             f.parent.mkdir(parents=True, exist_ok=True)
             f.write_text(text, encoding="utf-8")
-        self.before = self.snapshot()
-
-    def snapshot(self):
-        return {
-            str(p.relative_to(self.data)): hashlib.sha256(p.read_bytes()).hexdigest()
-            for p in sorted(self.data.rglob("*"))
-            if p.is_file()
-        }
+        self.before = tree_hashes(self.data)
 
     def run(self, argv, **kwargs):
         self.calls.append(list(argv))
@@ -135,7 +116,7 @@ def world(tmp_path):
 
 
 def untouched(w):
-    return w.snapshot() == w.before
+    return tree_hashes(w.data) == w.before
 
 
 # ---- success -----------------------------------------------------------------

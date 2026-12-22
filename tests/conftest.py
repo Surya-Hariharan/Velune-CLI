@@ -12,6 +12,7 @@ import importlib.util
 import os
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -78,7 +79,7 @@ def pytest_configure(config):
                 self._data.pop((service, username), None)
 
         keyring.set_keyring(_MemoryKeyring())
-    except Exception:  # noqa: S110 - keyring is optional; tests that need it mock it
+    except Exception:
         pass
 
 
@@ -151,7 +152,9 @@ def _reset_background_stop_flag():
 @pytest.fixture(autouse=True)
 def _isolated_docker_ledger_key(monkeypatch):
     """Never create or read the Docker ledger's HMAC key in the developer's real keystore."""
-    monkeypatch.setattr("velune.resources.docker.ownership.default_ledger_key", lambda: b"\x07" * 32)
+    monkeypatch.setattr(
+        "velune.resources.docker.ownership.default_ledger_key", lambda: b"\x07" * 32
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -161,6 +164,61 @@ def _no_real_docker(monkeypatch):
         return
     absent = "npipe:////./pipe/velune-tests" if os.name == "nt" else "unix:///velune-tests.sock"
     monkeypatch.setenv("DOCKER_HOST", absent)
+
+
+@pytest.fixture
+def mock_config_dir(tmp_path, monkeypatch):
+    """Work in *tmp_path* with a fresh credential manager that saves under it."""
+    from velune.providers.keystore import CredentialManager, _manager
+
+    monkeypatch.chdir(tmp_path)
+    with patch("velune.providers.keystore.user_config_dir", return_value=str(tmp_path / "cfg")):
+        CredentialManager._instance = None
+        _manager._init()
+        yield tmp_path
+        CredentialManager._instance = None
+        _manager._init()
+
+
+@pytest.fixture
+def mock_keyring():
+    """Encrypt credentials with a fixed 32-byte key."""
+    with patch(
+        "velune.providers.crypto.get_or_create_master_key", return_value=b"A" * 32
+    ) as get_key:
+        yield get_key
+
+
+@pytest.fixture
+def isolated_credentials(tmp_path, monkeypatch):
+    """Point the credential singleton at a temp file and clear the provider keys in the env."""
+    from velune.providers import keystore as ks
+
+    for env_var in ks.PROVIDER_ENV_VARS.values():
+        monkeypatch.delenv(env_var, raising=False)
+    monkeypatch.setattr(ks._manager, "_config_dir", tmp_path)
+    monkeypatch.setattr(ks._manager, "_credentials_file", tmp_path / "credentials.json")
+    monkeypatch.setattr(ks._manager, "_cache", None)
+
+
+@pytest.fixture
+def bounded_config_lookup(tmp_path, monkeypatch):
+    """Ignore any velune.toml above the test's temp dir.
+
+    find_config_path() walks up from cwd (git-style), so a real ~/velune.toml on the
+    developer's machine would leak into the test.
+    """
+    from velune.providers import default_provider
+
+    real = default_provider.find_config_path
+
+    def bounded(start=None):
+        found = real(start)
+        if found is not None and tmp_path.resolve() not in found.resolve().parents:
+            return None
+        return found
+
+    monkeypatch.setattr(default_provider, "find_config_path", bounded)
 
 
 @pytest.fixture

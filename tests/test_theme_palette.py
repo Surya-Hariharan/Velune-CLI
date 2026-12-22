@@ -255,7 +255,7 @@ def test_filtering_matches_id_and_display_name():
 
 def test_arrow_navigation_wraps_like_the_other_palettes():
     model = ThemePaletteModel()
-    assert model.selected("").id == "velune"  # noqa: E201 - alignment for readability
+    assert model.selected("").id == "velune"
     model.move("", 1)
     assert model.selected("").id == "amber"
     model.move("", -1)

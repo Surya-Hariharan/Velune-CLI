@@ -59,7 +59,7 @@ def isolated_home(tmp_path, monkeypatch):
 def network(monkeypatch):
     """Record every non-loopback connection or DNS lookup; refuse it."""
     attempts: list[str] = []
-    loopback = {"127.0.0.1", "::1", "localhost", "0.0.0.0", ""}  # noqa: S104
+    loopback = {"127.0.0.1", "::1", "localhost", "0.0.0.0", ""}
 
     real_connect = socket.socket.connect
     real_getaddrinfo = socket.getaddrinfo

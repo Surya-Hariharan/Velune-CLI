@@ -10,35 +10,14 @@ INVALID immediately.
 
 from __future__ import annotations
 
-import base64
 from unittest.mock import patch
 
 import pytest
 
 from velune.providers.crypto import DecryptionError  # noqa: F401 - sanity import
-from velune.providers.keystore import CredentialManager, save_key, verification_state
+from velune.providers.keystore import save_key, verification_state
 from velune.providers.validation import ValidationResult, ValidationStatus
 from velune.providers.verifier import reverify
-
-
-@pytest.fixture
-def mock_config_dir(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    with patch("velune.providers.keystore.user_config_dir", return_value=str(tmp_path / "cfg")):
-        CredentialManager._instance = None
-        from velune.providers.keystore import _manager
-
-        _manager._init()
-        yield tmp_path
-        CredentialManager._instance = None
-        _manager._init()
-
-
-@pytest.fixture
-def mock_keyring():
-    with patch("velune.providers.crypto.get_or_create_master_key") as mock_get_key:
-        mock_get_key.return_value = base64.b64decode("QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE=")
-        yield mock_get_key
 
 
 def _result(status: ValidationStatus) -> ValidationResult:

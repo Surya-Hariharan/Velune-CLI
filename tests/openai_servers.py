@@ -33,13 +33,13 @@ class OpenAIServer:
                 self.end_headers()
                 self.wfile.write(raw)
 
-            def do_GET(self):  # noqa: N802
+            def do_GET(self):
                 if self.path in routes:
                     self._send(routes[self.path])
                 else:
                     self._send(b"<html></html>", catch_all)
 
-            def do_POST(self):  # noqa: N802
+            def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["content-length"])))
                 server.chats.append(body["model"])
                 text = f"from {server.name}"

@@ -20,16 +20,6 @@ def mock_config_dir(tmp_path):
         _manager._init()
 
 
-@pytest.fixture
-def mock_keyring():
-    with patch("velune.providers.crypto.get_or_create_master_key") as mock_get_key:
-        import base64
-
-        # Provide a stable 32-byte fake key (32 bytes of 'A')
-        mock_get_key.return_value = base64.b64decode("QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE=")
-        yield mock_get_key
-
-
 def test_save_and_get_key(mock_config_dir, mock_keyring):
     save_key("openai", "sk-test-123")
     assert has_key("openai")

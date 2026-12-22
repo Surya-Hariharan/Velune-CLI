@@ -171,7 +171,7 @@ def test_dynamic_imports_layer_bucketing_and_resolved_edges(tmp_path):
     snapshot = svc.index(force=True)
 
     layers = snapshot.summary["architecture"]["layer_membership"]
-    plugin_files = [p for p in layers.get("plugins", [])]
+    plugin_files = layers.get("plugins", [])
     assert any("plugin_a" in p for p in plugin_files)
     assert any("plugin_b" in p for p in plugin_files)
 

@@ -17,7 +17,7 @@ if os.environ.get("VELUNE_DOCKER_LIVE") != "1":
         "set VELUNE_DOCKER_LIVE=1 to run against a real Docker daemon", allow_module_level=True
     )
 
-from velune.resources.docker.connector import DockerConnector  # noqa: E402
+from velune.resources.docker.connector import DockerConnector
 
 
 async def test_real_daemon_lifecycle(tmp_path):

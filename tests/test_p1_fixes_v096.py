@@ -305,7 +305,7 @@ async def test_web_fetch_rejects_unrequested_compression():
 def test_passphrase_master_key_roundtrip(monkeypatch):
     from velune.providers import crypto
 
-    monkeypatch.setattr(crypto, "_keyring_read_key", lambda: None)
+    monkeypatch.setattr(crypto, "_keyring_lookup", lambda: (None, False))
     monkeypatch.setattr(crypto, "_keyring_create_key", lambda: None)
     monkeypatch.setenv("VELUNE_MASTER_PASSPHRASE", "a-strong-secret-passphrase")
 
@@ -316,7 +316,7 @@ def test_passphrase_master_key_roundtrip(monkeypatch):
 def test_legacy_machine_key_store_still_decrypts(monkeypatch):
     from velune.providers import crypto
 
-    monkeypatch.setattr(crypto, "_keyring_read_key", lambda: None)
+    monkeypatch.setattr(crypto, "_keyring_lookup", lambda: (None, False))
     monkeypatch.setattr(crypto, "_keyring_create_key", lambda: None)
 
     # Encrypt with no keyring and no passphrase → legacy machine fallback key.

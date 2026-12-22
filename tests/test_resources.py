@@ -615,15 +615,6 @@ def test_manager_status_of_raising_connector():
 # ── Docker: connect success + all action handlers ────────────────────────────
 
 
-def _docker_runner(script):
-    """Build a fake `_run` returning queued results keyed by first arg."""
-
-    async def fake_run(args, timeout=20.0):
-        return script.get(args[0], ResourceResult.success(data=""))
-
-    return fake_run
-
-
 def test_docker_authorization_preview():
     from velune.resources.docker.connector import DockerConnector
 

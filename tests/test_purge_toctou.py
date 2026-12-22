@@ -11,7 +11,6 @@ privilege this machine lacks are skipped and reported as skips, never as passes.
 
 from __future__ import annotations
 
-import hashlib
 import os
 import shutil
 import subprocess
@@ -20,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.lifecycle_fakes import tree_hashes as snap
 from velune.lifecycle import purge
 
 ON_WINDOWS = sys.platform.startswith("win")
@@ -31,14 +31,6 @@ def write(path: Path, text: str = "x", mtime_ns: int | None = None) -> Path:
     if mtime_ns is not None:
         os.utime(path, ns=(mtime_ns, mtime_ns))
     return path
-
-
-def snap(base: Path) -> dict[str, str]:
-    return {
-        str(p.relative_to(base)): hashlib.sha256(p.read_bytes()).hexdigest()
-        for p in sorted(base.rglob("*"))
-        if p.is_file()
-    }
 
 
 def make_link(link: Path, target: Path, kind: str) -> None:

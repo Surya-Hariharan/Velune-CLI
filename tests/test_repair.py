@@ -6,7 +6,6 @@ The user's data is simulated by a sentinel tree that must never change.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -18,11 +17,13 @@ from types import SimpleNamespace
 import pytest
 from typer.testing import CliRunner
 
+from tests.lifecycle_fakes import ownership_report as report
+from tests.lifecycle_fakes import tree_hashes
 from velune.lifecycle import journal as journal_mod
 from velune.lifecycle import repair as repair_mod
 from velune.lifecycle.errors import ExitCode
 from velune.lifecycle.integrity import Integrity
-from velune.lifecycle.ownership import OwnershipKind, OwnershipReport
+from velune.lifecycle.ownership import OwnershipKind
 
 # Typer forces styled terminal output when GITHUB_ACTIONS is set, and Rich's NO_COLOR keeps bold
 # escapes that can fall between "--" and the option name. Child processes get an environment
@@ -43,18 +44,6 @@ def _cli_env() -> dict[str, str]:
 UV = "/usr/bin/uv"
 DISTS = (("velune-cli", "0.9.9"), ("click", "8"))
 MANUAL = 'uv tool install --force "velune-cli==0.9.9"'
-
-
-def report(kind=OwnershipKind.UV_TOOL, version="0.9.9", **kw) -> OwnershipReport:
-    base: dict = {
-        "kind": kind,
-        "reasons": ("ok",),
-        "prefix": "/t/velune-cli",
-        "version": version,
-        "specifier": None,
-        "extras": (),
-    }
-    return OwnershipReport(**(base | kw))
 
 
 class World:
@@ -82,14 +71,7 @@ class World:
             f = self.data / rel
             f.parent.mkdir(parents=True, exist_ok=True)
             f.write_text(text, encoding="utf-8")
-        self.before = self.snapshot()
-
-    def snapshot(self):
-        return {
-            str(p.relative_to(self.data)): hashlib.sha256(p.read_bytes()).hexdigest()
-            for p in sorted(self.data.rglob("*"))
-            if p.is_file()
-        }
+        self.before = tree_hashes(self.data)
 
     def detect(self):
         return self.state
@@ -131,7 +113,7 @@ def world(tmp_path):
 
 
 def untouched(w: World) -> bool:
-    return w.snapshot() == w.before
+    return tree_hashes(w.data) == w.before
 
 
 # ---- success ---------------------------------------------------------------

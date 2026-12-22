@@ -44,8 +44,8 @@ else:
 BACKEND_AVAILABLE = (winpty is not None) if IS_WINDOWS else (ptyprocess is not None)
 
 # Fake credential: wrong shape for every real provider, can never authenticate.
-from .fake_backend import FAKE_KEY  # noqa: E402
-from .frames import ARTIFACT_DIR  # noqa: E402  (transient output lives outside the repo)
+from .fake_backend import FAKE_KEY
+from .frames import ARTIFACT_DIR
 
 KEYS = {
     "enter": "\r",

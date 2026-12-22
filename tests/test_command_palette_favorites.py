@@ -8,44 +8,8 @@ minimal embeds.
 
 from __future__ import annotations
 
+from tests.palette_fakes import palette_commands
 from velune.cli.command_palette import CommandPalette, FavoritesStore
-from velune.cli.slash_commands import SlashCommand
-
-
-async def _noop(args: str) -> None:
-    pass
-
-
-def _commands():
-    return [
-        SlashCommand(
-            name="help",
-            aliases=[],
-            description="d",
-            usage="/help",
-            handler=_noop,
-            category="General",
-        ),
-        SlashCommand(
-            name="memory",
-            aliases=["mem"],
-            description="d",
-            usage="/memory",
-            handler=_noop,
-            category="Memory",
-        ),
-        SlashCommand(
-            name="backup",
-            aliases=[],
-            description="d",
-            usage="/backup",
-            handler=_noop,
-            category="Session",
-        ),
-        SlashCommand(
-            name="mcp", aliases=[], description="d", usage="/mcp", handler=_noop, category="Tools"
-        ),
-    ]
 
 
 def _store(tmp_path, names=()) -> FavoritesStore:
@@ -80,7 +44,7 @@ def test_corrupt_favorites_file_degrades_to_empty(tmp_path):
 
 def test_favorites_group_first_above_recent(tmp_path):
     palette = CommandPalette(
-        _commands(),
+        palette_commands(),
         recency_source=lambda: ["backup"],
         favorites=_store(tmp_path, ["mcp"]),
     )
@@ -95,7 +59,7 @@ def test_favorites_group_first_above_recent(tmp_path):
 
 def test_favorited_command_leaves_recent_group(tmp_path):
     palette = CommandPalette(
-        _commands(),
+        palette_commands(),
         recency_source=lambda: ["mcp", "backup"],
         favorites=_store(tmp_path, ["mcp"]),
     )
@@ -105,13 +69,13 @@ def test_favorited_command_leaves_recent_group(tmp_path):
 
 
 def test_active_search_ignores_favorites_grouping(tmp_path):
-    palette = CommandPalette(_commands(), favorites=_store(tmp_path, ["memory"]))
+    palette = CommandPalette(palette_commands(), favorites=_store(tmp_path, ["memory"]))
     matches = palette.model.matches("mem")
     assert all(m.group != "Favorites" for m in matches)
 
 
 def test_no_store_means_no_favorites_group():
-    palette = CommandPalette(_commands())
+    palette = CommandPalette(palette_commands())
     matches = palette.model.matches("")
     assert all(m.group != "Favorites" for m in matches)
 
@@ -120,7 +84,7 @@ def test_no_store_means_no_favorites_group():
 
 
 def test_render_marks_favorites_with_star(tmp_path, monkeypatch):
-    palette = CommandPalette(_commands(), favorites=_store(tmp_path, ["mcp"]))
+    palette = CommandPalette(palette_commands(), favorites=_store(tmp_path, ["mcp"]))
     monkeypatch.setattr(palette, "_buffer_text", lambda: "/")
     text = "".join(t for _s, t in palette.render_commands())
     starred = [line for line in text.split("\n") if "★" in line]
@@ -129,12 +93,12 @@ def test_render_marks_favorites_with_star(tmp_path, monkeypatch):
 
 
 def test_details_footer_advertises_pin_shortcut_only_with_store(tmp_path, monkeypatch):
-    palette = CommandPalette(_commands(), favorites=_store(tmp_path))
+    palette = CommandPalette(palette_commands(), favorites=_store(tmp_path))
     monkeypatch.setattr(palette, "_buffer_text", lambda: "/help")
     text = "".join(t for _s, t in palette.render_details())
     assert "Ctrl+F pin" in text
 
-    bare = CommandPalette(_commands())
+    bare = CommandPalette(palette_commands())
     monkeypatch.setattr(bare, "_buffer_text", lambda: "/help")
     text = "".join(t for _s, t in bare.render_details())
     assert "Ctrl+F" not in text

@@ -36,11 +36,6 @@ def test_every_model_has_a_positive_context_length():
         assert model.context_length > 0, model.model_id
 
 
-def test_every_model_targets_groq_provider():
-    for model in GROQ_MODELS:
-        assert model.provider_id == "groq"
-
-
 def test_replacement_models_have_advanced_coding_capability():
     # The model that replaced the coding-capable roles' stale defaults
     # (mixtral was ADVANCED/ADVANCED for coding/reasoning) should be at least

@@ -30,10 +30,10 @@ if os.environ.get("VELUNE_SQL_LIVE") != "1":
         allow_module_level=True,
     )
 
-from velune.resources import connections as connections_module  # noqa: E402
-from velune.resources.base import ErrorCode  # noqa: E402
-from velune.resources.mysql.connector import MySQLConnector  # noqa: E402
-from velune.resources.postgres.connector import PostgresConnector  # noqa: E402
+from velune.resources import connections as connections_module
+from velune.resources.base import ErrorCode
+from velune.resources.mysql.connector import MySQLConnector
+from velune.resources.postgres.connector import PostgresConnector
 
 
 def _config(variable: str, default_port: int) -> dict | None:

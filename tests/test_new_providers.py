@@ -19,18 +19,7 @@ from velune.providers import keystore as ks
 from velune.providers.discovery.scanner import _LOCAL_PROVIDERS, ModelDiscoveryScanner
 from velune.providers.validation import _VALIDATORS
 
-
-@pytest.fixture(autouse=True)
-def isolated_store(tmp_path, monkeypatch):
-    """Point the credential singleton at a temp file and clear the env."""
-    for env_var in ks.PROVIDER_ENV_VARS.values():
-        monkeypatch.delenv(env_var, raising=False)
-
-    monkeypatch.setattr(ks._manager, "_config_dir", tmp_path)
-    monkeypatch.setattr(ks._manager, "_credentials_file", tmp_path / "credentials.json")
-    monkeypatch.setattr(ks._manager, "_cache", None)
-    yield
-
+pytestmark = pytest.mark.usefixtures("isolated_credentials")
 
 # ---------------------------------------------------------------------------
 # Catalog / keystore / validator registration

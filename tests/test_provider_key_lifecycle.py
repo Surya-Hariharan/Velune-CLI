@@ -18,17 +18,7 @@ from velune.providers import verifier
 from velune.providers.keystore import KeyState
 from velune.providers.validation import ValidationResult, ValidationStatus
 
-
-@pytest.fixture(autouse=True)
-def isolated_store(tmp_path, monkeypatch):
-    """Point the credential singleton at a temp file and clear the env."""
-    for env_var in ks.PROVIDER_ENV_VARS.values():
-        monkeypatch.delenv(env_var, raising=False)
-
-    monkeypatch.setattr(ks._manager, "_config_dir", tmp_path)
-    monkeypatch.setattr(ks._manager, "_credentials_file", tmp_path / "credentials.json")
-    monkeypatch.setattr(ks._manager, "_cache", None)
-    yield
+pytestmark = pytest.mark.usefixtures("isolated_credentials")
 
 
 def _backdate(pid: str, *, seconds: float) -> None:
