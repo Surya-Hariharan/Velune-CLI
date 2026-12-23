@@ -93,7 +93,7 @@ impl ExpertCache {
     }
 
     fn reclaim(&mut self, mut measure: impl FnMut() -> Result<Memory>) -> Result<()> {
-        let headroom = measure()?.headroom(&self.limits)?;
+        let mut headroom = measure()?.headroom(&self.limits)?;
         let room = (i128::from(self.used) + headroom).clamp(0, i128::from(self.limit)) as u64;
         // Never expand past the original plan after an external allocation.
         if room >= self.limit {
@@ -101,15 +101,28 @@ impl ExpertCache {
         }
         self.limit = room.max(self.largest);
         self.stats.pressure_trims += 1;
-        if headroom < 0 {
-            self.trim_to(room);
+        // OS accounting can lag eviction. Every pass must free an entry. On the
+        // last pass release all remaining weights before deciding we cannot fit.
+        for attempt in 0..8 {
+            if headroom >= 0 || self.used == 0 {
+                break;
+            }
+            let deficit = (-headroom) as u64;
+            let cushion = if attempt == 0 {
+                0
+            } else {
+                deficit.min(self.largest)
+            };
+            let target = if attempt == 7 {
+                0
+            } else {
+                self.used.saturating_sub(deficit).saturating_sub(cushion)
+            };
+            self.trim_to(target);
+            self.limit = self.limit.min(self.used.max(self.largest));
+            headroom = measure()?.headroom(&self.limits)?;
         }
-        let remaining = if headroom < 0 {
-            measure()?.headroom(&self.limits)?
-        } else {
-            headroom
-        };
-        if remaining < i128::from(self.largest.saturating_sub(self.used)) {
+        if headroom < i128::from(self.largest.saturating_sub(self.used)) {
             return Err(EngineError::new(
                 ErrorCode::DoesNotFit,
                 "memory pressure persists after releasing cached experts",
