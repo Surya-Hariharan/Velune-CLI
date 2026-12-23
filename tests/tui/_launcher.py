@@ -99,6 +99,38 @@ def _isolate() -> None:
         httpx.HTTPTransport.handle_request = _sync  # type: ignore[method-assign]
 
 
+def _ignore_outside_settings() -> None:
+    """Hide any ``velune.toml`` above the test's own folder.
+
+    Velune looks for one in every parent folder. On Windows ``%TEMP%`` is inside the user's
+    profile, so a developer's ``C:\\Users\\<name>\\velune.toml`` would set the theme here, and
+    did once end up recorded in the baselines.
+    """
+    from velune.kernel.config import ConfigLoader
+    from velune.providers import default_provider
+
+    test_dir = Path(os.environ["VELUNE_TUI_SANDBOX"]).resolve().parent
+    find_for_loader = ConfigLoader._find_config_path
+    find_for_provider = default_provider.find_config_path
+
+    def _inside(path: Path | None) -> bool:
+        return path is not None and test_dir in path.resolve().parents
+
+    def _find_config_path(self) -> Path | None:
+        found = find_for_loader(self)
+        if _inside(found):
+            return found
+        home_config = Path.home() / ".velune" / "velune.toml"  # the loader's own fallback
+        return home_config if home_config.exists() else None
+
+    def find_config_path(start: Path | None = None) -> Path | None:
+        found = find_for_provider(start)
+        return found if _inside(found) else None
+
+    ConfigLoader._find_config_path = _find_config_path  # type: ignore[method-assign]
+    default_provider.find_config_path = find_config_path
+
+
 def _leave_something_running(kind: str) -> None:
     """Give the session work that ignores cancellation, for the exit tests.
 
@@ -130,6 +162,7 @@ def _leave_something_running(kind: str) -> None:
 
 if __name__ == "__main__":
     _isolate()
+    _ignore_outside_settings()
     if os.environ.get("VELUNE_TUI_LEAVE_RUNNING"):
         _leave_something_running(os.environ["VELUNE_TUI_LEAVE_RUNNING"])
     from velune.main import main

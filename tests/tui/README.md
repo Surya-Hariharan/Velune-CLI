@@ -44,6 +44,9 @@ Without a PTY backend the tests skip rather than fail.
   the sandbox's); the real Credential Manager / `%LOCALAPPDATA%\Velune` /
   `~/.velune` are never touched. `launch()` reuses the sandbox within a test,
   so a second `launch()` is a restart.
+* A `velune.toml` above the test's own folder is ignored. Velune looks in every parent
+  folder, and `%TEMP%` is inside the Windows user profile, so a developer's own theme
+  would otherwise end up in the baselines.
 * `OLLAMA_HOST` points at a closed loopback port unless a journey asks for the
   fake Ollama with `launch(ollama=True)`; Velune honours `OLLAMA_HOST`
   everywhere, so a live one changes the first-run state the baselines record,

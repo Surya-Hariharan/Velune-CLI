@@ -14,7 +14,7 @@ import pytest
 
 from . import flows
 from .frames import Frame, assert_frame, capture
-from .harness import assert_no_secret
+from .harness import TermSession, assert_no_secret
 
 TEXT_ROWS = 40
 
@@ -46,6 +46,20 @@ def test_baseline_wizard_welcome(launch):
     s.wait_for("How would you like to use Velune?", flows.STARTUP_TIMEOUT)
     _settled(s)
     assert_frame(s, "wizard_welcome")
+
+
+def test_settings_above_the_test_folder_are_ignored(tmp_path, backend):
+    """A developer's own ``velune.toml`` must not change what the tests see or record."""
+    (tmp_path / "velune.toml").write_text('[theme]\nactive = "glacier"\n', encoding="utf-8")
+    work = tmp_path / "test" / "work"
+    work.mkdir(parents=True)
+    s = TermSession(backend=backend, sandbox=tmp_path / "test" / "sandbox", workdir=work)
+    try:
+        s.wait_for("How would you like to use Velune?", flows.STARTUP_TIMEOUT)
+        _settled(s)
+        assert_frame(s, "wizard_welcome")
+    finally:
+        s.close()
 
 
 def test_baseline_home(repl):
