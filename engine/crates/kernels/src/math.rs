@@ -4,6 +4,7 @@
 ///
 /// Eight running sums let the compiler use vector instructions. The order of the additions never
 /// changes, so the same input always gives the same result.
+#[inline(always)]
 pub fn dot(a: &[f32], b: &[f32]) -> f32 {
     debug_assert_eq!(a.len(), b.len());
     let (a_chunks, a_rest) = a.as_chunks::<8>();

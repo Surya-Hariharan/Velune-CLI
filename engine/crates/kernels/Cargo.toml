@@ -9,6 +9,7 @@ publish.workspace = true
 artifacts.workspace = true
 contracts.workspace = true
 rayon.workspace = true
+pulp = { version = "0.22.3", default-features = false, features = ["std", "x86-v3"] }
 
 [lints]
 workspace = true

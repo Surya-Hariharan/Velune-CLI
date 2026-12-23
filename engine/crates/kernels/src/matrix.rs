@@ -64,6 +64,7 @@ impl Matrix {
     pub fn multiply(&self, inputs: &[f32]) -> Vec<f32> {
         assert!(inputs.len().is_multiple_of(self.columns), "input width");
         let count = inputs.len() / self.columns;
+        let cpu = pulp::Arch::new();
         if count == 0 {
             return Vec::new();
         }
@@ -85,12 +86,16 @@ impl Matrix {
             .for_each_init(
                 || vec![0.0; self.columns],
                 |weights, (task, outputs)| {
-                    for (index, outputs) in outputs.chunks_exact_mut(count).enumerate() {
-                        self.decode_row(task * ROWS_PER_TASK + index, weights);
-                        for (output, input) in outputs.iter_mut().zip(inputs.chunks(self.columns)) {
-                            *output = dot(weights, input);
+                    cpu.dispatch(|| {
+                        for (index, outputs) in outputs.chunks_exact_mut(count).enumerate() {
+                            self.decode_row(task * ROWS_PER_TASK + index, weights);
+                            for (output, input) in
+                                outputs.iter_mut().zip(inputs.chunks(self.columns))
+                            {
+                                *output = dot(weights, input);
+                            }
                         }
-                    }
+                    })
                 },
             );
         if count == 1 {
@@ -111,26 +116,29 @@ impl Matrix {
         input: &[f32],
         decode: impl Fn(&[u8], &mut [f32]) + Sync,
     ) -> Vec<f32> {
+        let cpu = pulp::Arch::new();
         self.packed
             .par_chunks_exact(self.row_bytes)
             .with_min_len(ROWS_PER_TASK)
             .map(|row| {
-                let mut sums = [0.0f32; 8];
-                let mut values = [0.0f32; 256];
-                for (block, x) in row
-                    .as_chunks::<BYTES>()
-                    .0
-                    .iter()
-                    .zip(input.as_chunks::<256>().0)
-                {
-                    decode(block, &mut values);
-                    for (w, x) in values.as_chunks::<8>().0.iter().zip(x.as_chunks::<8>().0) {
-                        for j in 0..8 {
-                            sums[j] += w[j] * x[j];
+                cpu.dispatch(|| {
+                    let mut sums = [0.0f32; 8];
+                    let mut values = [0.0f32; 256];
+                    for (block, x) in row
+                        .as_chunks::<BYTES>()
+                        .0
+                        .iter()
+                        .zip(input.as_chunks::<256>().0)
+                    {
+                        decode(block, &mut values);
+                        for (w, x) in values.as_chunks::<8>().0.iter().zip(x.as_chunks::<8>().0) {
+                            for j in 0..8 {
+                                sums[j] += w[j] * x[j];
+                            }
                         }
                     }
-                }
-                sums.iter().sum()
+                    sums.iter().sum()
+                })
             })
             .collect()
     }
@@ -160,6 +168,9 @@ mod tests {
             let x: Vec<f32> = (0..768).map(|i| (i as f32).sin()).collect();
             let reference = matrix.multiply(&x.repeat(2));
             assert_eq!(matrix.multiply(&x), reference[..33]);
+            for (i, score) in reference[..33].iter().enumerate() {
+                assert_eq!(*score, dot(&matrix.row(i), &x));
+            }
         }
     }
 
