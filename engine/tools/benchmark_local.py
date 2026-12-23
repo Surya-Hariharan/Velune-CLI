@@ -1,0 +1,182 @@
+"""Compare a local Ollama model with CPU predict. Requires psutil.
+
+Run with a matching model blob, Ollama tag, bundled llama-server, engine
+binary and a raw prompt file. Use a private output directory for text and IDs.
+The ollama_auto arm allows Ollama to select its own device placement.
+"""
+
+import argparse
+import hashlib
+import json
+import subprocess
+import threading
+import time
+import urllib.request
+from pathlib import Path
+
+import psutil
+from compare_with_llama import call, running_server
+
+MIB = 1 << 20
+HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def ollama(route, body=None):
+    payload = None if body is None else json.dumps(body).encode()
+    with HTTP.open("http://127.0.0.1:11434/api/" + route, payload, timeout=360) as response:
+        return json.load(response)
+
+
+def benchmark(args, arm, text, ids):
+    process = None
+    before = psutil.virtual_memory().available // MIB
+    data = {"rss_mib": 0, "low_free_mib": before, "start_free_mib": before}
+    stopped = threading.Event()
+
+    def monitor():
+        while not stopped.wait(0.2):
+            free = psutil.virtual_memory().available // MIB
+            data["low_free_mib"] = min(data["low_free_mib"], free)
+            if process:
+                try:
+                    memory = process.memory_info()
+                    rss = memory.rss // MIB
+                    data["rss_mib"] = max(data["rss_mib"], rss)
+                    if hasattr(memory, "private"):
+                        data["private_mib"] = max(data.get("private_mib", 0), memory.private // MIB)
+                    if free < 700:
+                        process.kill()
+                except psutil.Error:
+                    pass
+
+    if ollama("ps")["models"]:
+        raise RuntimeError("Ollama is busy. Leave the existing session untouched.")
+    watcher = threading.Thread(target=monitor, daemon=True)
+    watcher.start()
+    start = time.monotonic()
+    try:
+        if arm.startswith("ollama"):
+            options = {
+                "temperature": 0,
+                "repeat_penalty": 1.0,
+                "seed": 1,
+                "num_ctx": 2048,
+                "num_predict": 64,
+            }
+            if arm == "ollama_cpu":
+                options["num_gpu"] = 0
+            reply = ollama(
+                "generate",
+                {
+                    "model": args.tag,
+                    "prompt": text,
+                    "raw": True,
+                    "stream": False,
+                    "keep_alive": "0s",
+                    "options": options,
+                },
+            )
+            data.pop("rss_mib")
+            data.update(
+                prompt_tokens=reply["prompt_eval_count"],
+                tokens=reply["eval_count"],
+                steps=reply["eval_count"] - 1,
+                decode=reply["eval_duration"] / 1e9,
+                prompt=reply["prompt_eval_duration"] / 1e9,
+                text=reply["response"],
+            )
+        else:
+            cmd = [
+                args.engine,
+                "predict",
+                args.model,
+                "--tokens=" + ",".join(map(str, ids)),
+                "--count=64",
+            ]
+            if arm != "default":
+                cmd.append("--memory-mib=" + str(int(arm)))
+            process = psutil.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            stdout, stderr = process.communicate(timeout=420)
+            if process.returncode:
+                raise RuntimeError(stderr.strip() or "engine stopped")
+            r = json.loads(stdout)
+            data.update(
+                prompt_tokens=len(ids),
+                tokens=len(r["generated"]),
+                steps=r["decode_steps"],
+                decode=r["decode_seconds"],
+                prompt=r["prompt_seconds"],
+                ids=r["generated"],
+                memory=r["memory"],
+                experts=r["experts"],
+            )
+        if data["prompt_tokens"] != len(ids) or data["tokens"] != 64:
+            data["error"] = "Token counts differ from the requested workload"
+        elif data["decode"] > 0:
+            data["rate"] = data["steps"] / data["decode"]
+    except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+        data["error"] = str(error)
+    finally:
+        stopped.set()
+        watcher.join()
+        if process and process.poll() is None:
+            process.kill()
+            process.wait()
+    return dict(arm=arm, total=time.monotonic() - start, **data)
+
+
+def main():
+    p = argparse.ArgumentParser()
+    for field in ["server", "model", "engine", "prompt", "tag", "out"]:
+        p.add_argument("--" + field, required=True)
+    p.add_argument("--arms", nargs="+", default=["ollama_auto", "ollama_cpu", "3000", "1000"])
+    p.add_argument("--rounds", type=int, default=1)
+    args = p.parse_args()
+    if args.rounds < 1:
+        p.error("Choose a positive round count")
+    for arm in args.arms:
+        if arm not in {"ollama_auto", "ollama_cpu", "default"} and not (
+            arm.isdecimal() and 0 < int(arm) < 2**32
+        ):
+            p.error("Choose ollama_auto, ollama_cpu, default or a positive MiB budget")
+    if ollama("ps")["models"]:
+        p.error("Another Ollama session is active")
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    if (out / "trials.jsonl").exists():
+        p.error("Choose a fresh output directory to avoid mixing benchmark runs")
+    text = Path(args.prompt).read_text(encoding="utf-8")
+    args.server_log = out / "tokenizer.log"
+    args.gpu_layers = 0
+    args.server_option = ["--no-repack"]
+    if args.tag not in {m["name"] for m in ollama("tags")["models"]}:
+        raise RuntimeError("The specified tag is not locally installed")
+    # Keep the local tokenizer connection independent of system proxies.
+    urllib.request.install_opener(HTTP)
+    with running_server(args) as port:
+        ids = call(
+            port, "/tokenize", {"content": text, "add_special": True, "parse_special": True}
+        )["tokens"]
+    (out / "tokens.json").write_text(json.dumps(ids))
+    metadata = {
+        "prompt_sha256": hashlib.sha256(text.encode()).hexdigest(),
+        "model_bytes": Path(args.model).stat().st_size,
+        "engine_sha256": hashlib.sha256(Path(args.engine).read_bytes()).hexdigest(),
+        "ollama": ollama("version")["version"],
+    }
+    (out / "run.json").write_text(json.dumps(metadata, indent=2))
+    print(len(ids), "prompt tokens", flush=True)
+    for i in range(args.rounds):
+        for arm in args.arms:
+            row = benchmark(args, arm, text, ids)
+            with (out / "trials.jsonl").open("a", encoding="utf-8") as f:
+                f.write(json.dumps(dict(round=i + 1, tag=args.tag, **row)) + "\n")
+            print(
+                {k: v for k, v in row.items() if k not in ("text", "ids", "experts", "memory")},
+                flush=True,
+            )
+            time.sleep(3)
+
+
+if __name__ == "__main__":
+    main()

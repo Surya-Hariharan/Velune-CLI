@@ -403,6 +403,22 @@ For reference comparisons, `tools/compare_with_llama.py --max-difference 0.01` a
 model, engine and server arguments. It requires matching generated IDs and top candidate sets as well as the
 specified probability tolerance. Choose the tolerance for the model and numerical precision under test.
 
+### Comparing local runtimes
+
+Use a release build and a local Ollama tag that points to the same model file. Close other inference sessions
+first. The benchmark uses Python with psutil and runs the bundled tokenizer on loopback. Run from `engine/`.
+
+```powershell
+python tools/benchmark_local.py --server $server --model $blob --tag lfm2.5:24b --engine $exe --prompt $prompt --out $privateDirectory --rounds 3
+```
+
+The prompt file should contain the raw template and user text. Each trial requests 64 tokens with greedy decoding.
+The default arms use automatic Ollama placement, CPU-only Ollama and CPU prediction at 3000 and 1000 MiB.
+Automatic placement can mix CPU and GPU. Inspect the actual placement before making GPU speed claims.
+The tokenizer reads the model before the first trial, and filesystem cache state is uncontrolled. Each engine
+trial launches a fresh process. Ollama is asked to unload at the end of each request. Treat short generations,
+budget refusals and mismatched token counts as separate outcomes. Keep the output directory private.
+
 ### Finding the cause of an error
 
 An error names its category, then the place from the outside in: file, tensor, detail. For example
