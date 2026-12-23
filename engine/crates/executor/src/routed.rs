@@ -72,15 +72,7 @@ impl Routed {
     ) -> Result<Vec<f32>> {
         let routes = self.choose(x)?;
         report(&routes, layer, observer)?;
-        let results = self.run_experts(x, &routes, |expert, inputs, next| {
-            cache.borrow_mut().execute(
-                (layer, expert),
-                &self.experts[expert],
-                blob,
-                inputs,
-                next.map(|i| ((layer, i), &self.experts[i])),
-            )
-        })?;
+        let results = self.run_experts(x, &routes, &mut cache.borrow_mut(), blob, layer)?;
         Ok(self.combine(&routes, &results))
     }
 
@@ -123,7 +115,9 @@ impl Routed {
         &self,
         x: &[f32],
         routes: &[Route],
-        execute: impl Fn(usize, &[f32], Option<usize>) -> Result<Vec<f32>>,
+        cache: &mut ExpertCache,
+        blob: &Blob,
+        layer: usize,
     ) -> Result<Vec<f32>> {
         let width = self.router.columns();
         let mut users: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
@@ -134,18 +128,59 @@ impl Routed {
         }
 
         let mut results = vec![0.0; routes.len() * self.used * width];
-        let mut jobs = users.into_iter().peekable();
-        while let Some((expert, users)) = jobs.next() {
-            let inputs: Vec<f32> = users
-                .iter()
+        let gather = |uses: &[(usize, usize)]| -> Vec<f32> {
+            uses.iter()
                 .flat_map(|&(token, _)| &x[token * width..][..width])
                 .copied()
-                .collect();
-            let outputs = execute(expert, &inputs, jobs.peek().map(|(id, _)| *id))?;
-            for (&(token, rank), output) in users.iter().zip(outputs.chunks_exact(width)) {
+                .collect()
+        };
+        let mut scatter = |uses: &[(usize, usize)], outputs: &[f32]| {
+            for (&(token, rank), output) in uses.iter().zip(outputs.chunks_exact(width)) {
                 let place = (token * self.used + rank) * width;
                 results[place..place + width].copy_from_slice(output);
             }
+        };
+        #[cfg(feature = "gpu")]
+        {
+            let mut resident = users
+                .keys()
+                .copied()
+                .filter(|&id| cache.on_device((layer, id)))
+                .collect::<Vec<_>>()
+                .into_iter()
+                .peekable();
+            while resident.peek().is_some() {
+                let mut group = Vec::new();
+                let mut rows = 0;
+                while let Some(&id) = resident.peek() {
+                    let size = users[&id].len();
+                    if rows + size > routes.len().max(8) || group.len() == 8 {
+                        break;
+                    }
+                    group.push((id, gather(&users[&id])));
+                    rows += size;
+                    resident.next();
+                }
+                let outputs = cache.execute_resident(layer, &group)?;
+                let mut offset = 0;
+                for (id, input) in group {
+                    let end = offset + input.len();
+                    scatter(&users.remove(&id).unwrap(), &outputs[offset..end]);
+                    offset = end;
+                }
+            }
+        }
+        let mut jobs = users.into_iter().peekable();
+        while let Some((expert, uses)) = jobs.next() {
+            let next = jobs.peek().map(|(i, _)| ((layer, *i), &self.experts[*i]));
+            let outputs = cache.execute(
+                (layer, expert),
+                &self.experts[expert],
+                blob,
+                &gather(&uses),
+                next,
+            )?;
+            scatter(&uses, &outputs);
         }
         Ok(results)
     }

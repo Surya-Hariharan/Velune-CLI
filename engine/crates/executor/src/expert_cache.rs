@@ -92,6 +92,7 @@ pub struct ExpertStats {
     pub device_bytes: u64,
     pub device_hits: u64,
     pub device_forwards: u64,
+    pub device_submissions: u64,
     pub device_slots: usize,
     pub device_budget: u64,
     pub device_fallbacks: u64,
@@ -157,7 +158,7 @@ impl ExpertCache {
         self.prefetch_enabled = enabled;
     }
 
-    fn on_device(&self, id: ExpertId) -> bool {
+    pub fn on_device(&self, id: ExpertId) -> bool {
         #[cfg(feature = "gpu")]
         if let Some(bank) = &self.device {
             return bank.entries.contains_key(&id);
@@ -215,6 +216,27 @@ impl ExpertCache {
         Ok(())
     }
 
+    #[cfg(feature = "gpu")]
+    pub fn execute_resident(
+        &mut self,
+        layer: usize,
+        group: &[(usize, Vec<f32>)],
+    ) -> Result<Vec<f32>> {
+        self.check_pressure()?;
+        let bank = self.device.as_ref().expect("resident work requires a bank");
+        let jobs = group
+            .iter()
+            .map(|(id, x)| bank.entries[&(layer, *id)].job(x))
+            .collect::<Vec<_>>();
+        let result = bank.gpu.experts(&jobs)?;
+        let count = jobs.len() as u64;
+        self.stats.device_submissions += 1;
+        self.stats.device_forwards += count;
+        self.stats.device_hits += count;
+        self.stats.hits += count;
+        Ok(result)
+    }
+
     pub fn execute(
         &mut self,
         id: ExpertId,
@@ -241,6 +263,7 @@ impl ExpertCache {
             && let Some(expert) = bank.entries.get(&id)
         {
             self.stats.device_forwards += 1;
+            self.stats.device_submissions += 1;
             let result = expert.forward(&bank.gpu, inputs);
             if result.is_err() {
                 let _ = self.collect();

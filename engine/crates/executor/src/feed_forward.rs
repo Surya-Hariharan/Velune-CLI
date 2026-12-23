@@ -31,6 +31,14 @@ pub(crate) mod device {
                 down: gpu.upload(&expert.down)?,
             })
         }
+        pub fn job<'a>(&'a self, x: &'a [f32]) -> kernels::gpu::ExpertInput<'a> {
+            kernels::gpu::ExpertInput {
+                gate: &self.gate,
+                up: &self.up,
+                down: &self.down,
+                x,
+            }
+        }
         pub fn forward(&self, gpu: &Gpu, x: &[f32]) -> Result<Vec<f32>> {
             gpu.expert(&self.gate, &self.up, &self.down, x)
         }

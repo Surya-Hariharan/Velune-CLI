@@ -11,6 +11,13 @@ pub struct Gpu {
     pub name: String,
 }
 
+pub struct ExpertInput<'a> {
+    pub gate: &'a Resident,
+    pub up: &'a Resident,
+    pub down: &'a Resident,
+    pub x: &'a [f32],
+}
+
 pub struct Resident {
     weights: Buffer,
     shape: [u32; 4],
@@ -107,23 +114,49 @@ impl Gpu {
         down: &Resident,
         x: &[f32],
     ) -> Result<Vec<f32>> {
-        if gate.shape[..2] != up.shape[..2]
-            || gate.shape[1] != down.shape[0]
-            || gate.shape[0] != down.shape[1]
-        {
+        self.experts(&[ExpertInput { gate, up, down, x }])
+    }
+
+    /// Outputs are concatenated in input order. Share one submission and mapping
+    /// across the layer without padding ragged token groups.
+    pub fn experts(&self, jobs: &[ExpertInput<'_>]) -> Result<Vec<f32>> {
+        if jobs.is_empty() || jobs.len() > 8 {
+            return Err(EngineError::invalid_request("invalid expert group"));
+        }
+        let mut total = 0_u64;
+        let mut rows = 0;
+        for job in jobs {
+            if job.gate.shape[..2] != job.up.shape[..2]
+                || job.gate.shape[1] != job.down.shape[0]
+                || job.gate.shape[0] != job.down.shape[1]
+            {
+                return Err(EngineError::invalid_request(
+                    "incompatible expert dimensions",
+                ));
+            }
+            rows += self.batch(job.gate, job.x)?;
+            total += std::mem::size_of_val(job.x) as u64;
+        }
+        if rows > 256 || total > self.device.limits().max_buffer_size {
             return Err(EngineError::invalid_request(
-                "incompatible expert dimensions",
+                "GPU group exceeds staging limits",
             ));
         }
-        let count = self.batch(gate, x)?;
         let mut encoder = self.device.create_command_encoder(&Default::default());
-        let input = self.buffer(bytemuck::cast_slice(x), Usage::STORAGE);
-        let hidden = self.output(gate, count);
-        let output = self.output(down, count);
-        self.project(&mut encoder, gate, &input, &hidden, false);
-        self.project(&mut encoder, up, &input, &hidden, true);
-        self.project(&mut encoder, down, &hidden, &output, false);
-        self.finish(encoder, output)
+        let readback = self.readback(total);
+        let mut offset = 0;
+        for job in jobs {
+            let count = self.batch(job.gate, job.x)?;
+            let input = self.buffer(bytemuck::cast_slice(job.x), Usage::STORAGE);
+            let hidden = self.output(job.gate, count);
+            let output = self.output(job.down, count);
+            self.project(&mut encoder, job.gate, &input, &hidden, false);
+            self.project(&mut encoder, job.up, &input, &hidden, true);
+            self.project(&mut encoder, job.down, &hidden, &output, false);
+            encoder.copy_buffer_to_buffer(&output, 0, &readback, offset, output.size());
+            offset += output.size();
+        }
+        self.submit(encoder, readback)
     }
 
     fn batch(&self, m: &Resident, x: &[f32]) -> Result<u32> {
@@ -183,13 +216,21 @@ impl Gpu {
 
     fn finish(&self, mut encoder: wgpu::CommandEncoder, output: Buffer) -> Result<Vec<f32>> {
         let len = output.size();
-        let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
+        let readback = self.readback(len);
+        encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, len);
+        self.submit(encoder, readback)
+    }
+
+    fn readback(&self, len: u64) -> Buffer {
+        self.device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size: len,
             usage: Usage::MAP_READ | Usage::COPY_DST,
             mapped_at_creation: false,
-        });
-        encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, len);
+        })
+    }
+
+    fn submit(&self, encoder: wgpu::CommandEncoder, readback: Buffer) -> Result<Vec<f32>> {
         self.queue.submit([encoder.finish()]);
         let (tx, rx) = std::sync::mpsc::channel();
         readback.slice(..).map_async(wgpu::MapMode::Read, move |r| {

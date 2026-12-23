@@ -182,6 +182,7 @@ impl Runtime {
                 "pressure_recoveries": experts.pressure_recoveries - before.pressure_recoveries,
                 "device_bytes": experts.device_bytes,
                 "device_hits": experts.device_hits - before.device_hits,
+                "device_submissions": experts.device_submissions - before.device_submissions,
                 "device_forwards": experts.device_forwards - before.device_forwards,
                 "device_slots": experts.device_slots,
                 "device_budget": experts.device_budget,
