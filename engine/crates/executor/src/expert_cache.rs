@@ -456,7 +456,10 @@ impl ExpertCache {
                 .filter(|(id, _)| Some(**id) != pinned)
                 .min_by_key(|(id, entry)| {
                     let credit = window * u64::from(entry.reuse) / 4;
+                    // The only unconsumed entry is the one about to run.
+                    // It remains evictable if pressure exhausts older entries.
                     (
+                        entry.last_used == 0,
                         entry.last_used.saturating_add(credit),
                         entry.last_used,
                         **id,
