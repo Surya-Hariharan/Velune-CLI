@@ -13,6 +13,7 @@ families.workspace = true
 kernels.workspace = true
 planner.workspace = true
 rayon.workspace = true
+regex = "1"
 serde_json.workspace = true
 
 [dev-dependencies]

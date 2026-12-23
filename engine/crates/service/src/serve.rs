@@ -56,7 +56,7 @@ fn generate(worker: &Runtime, line: &[u8]) -> Result<String> {
     worker.generate(&tokens, count, false)
 }
 
-pub fn run(path: &Path, args: &[&str]) -> Result<()> {
+pub fn run(path: &Path, args: &[&str], chat: bool) -> Result<()> {
     let mut limits = Vec::new();
     let mut context = None;
     for &arg in args {
@@ -74,7 +74,7 @@ pub fn run(path: &Path, args: &[&str]) -> Result<()> {
         }
     }
     let capacity = context.ok_or_else(|| EngineError::invalid_request("--context is required"))?;
-    let worker = Runtime::server(path, &limits, capacity)?;
+    let worker = Runtime::server(path, &limits, capacity, chat)?;
     let mut output = io::stdout().lock();
     writeln!(output, "{}", worker.ready())?;
     output.flush()?;
@@ -83,7 +83,12 @@ pub fn run(path: &Path, args: &[&str]) -> Result<()> {
     std::thread::Builder::new().spawn(move || requests(tx))?;
     while let Ok(record) = rx.recv_timeout(Duration::from_secs(300)) {
         let line = record?;
-        let response = generate(&worker, &line).unwrap_or_else(|error| {
+        let response = if chat && line.len() <= MAX_LINE {
+            crate::chat::stream(&worker, &line, &mut output)
+        } else {
+            generate(&worker, &line)
+        }
+        .unwrap_or_else(|error| {
             json!({"error":{"code":error.code.name(), "message":error.message}}).to_string()
         });
         writeln!(output, "{response}")?;

@@ -1,8 +1,10 @@
 //! The `velune-engine` program. This file only reads the command line and prints results.
 
+mod chat;
 mod inspect;
 mod predict;
 mod serve;
+mod tokenizer;
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -16,6 +18,8 @@ Usage: velune-engine <command>
 Commands:
   version --json    Print the version and what this build can do
   inspect <file>    Print what a GGUF model file contains
+  serve-chat <file> --context=<n> [memory and GPU options]
+                    Stream greedy LFM2 text responses on private JSON lines.
   serve-tokens <file> --context=<n> [memory and GPU options]
                     Serve a sequence of JSON requests on private standard input and output.
   predict <file> --tokens=1,2,3 [--count=<n>] [--memory-mib=<n>] [--reserve-percent=<n>] [--gpu-mib=<n>]
@@ -26,6 +30,7 @@ Commands:
 /// What this build can do. Velune trusts this list, so a name is added only when the feature works.
 const CAPABILITIES: &[&str] = &[
     "serve-tokens",
+    "serve-chat",
     #[cfg(feature = "gpu")]
     "gpu-experts",
 ];
@@ -51,9 +56,9 @@ fn run(args: &[&str]) -> Result<String> {
     match args {
         ["version", "--json"] => Ok(version()),
         ["inspect", file] => inspect::inspect(Path::new(file)),
-        ["serve-tokens", file, options @ ..] => {
+        ["serve-chat" | "serve-tokens", file, options @ ..] => {
             limit_threads()?;
-            serve::run(Path::new(file), options)?;
+            serve::run(Path::new(file), options, args[0] == "serve-chat")?;
             Ok(String::new())
         }
         ["predict", file, options @ ..] => {

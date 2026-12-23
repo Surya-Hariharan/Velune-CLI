@@ -32,6 +32,7 @@ pub fn predict(path: &Path, args: &[&str]) -> Result<String> {
         options.limits,
         options.gpu_mib,
         options.shared,
+        false,
         capacity,
         options.tokens.len(),
     )?;
@@ -40,7 +41,8 @@ pub fn predict(path: &Path, args: &[&str]) -> Result<String> {
 }
 
 pub(crate) struct Runtime {
-    model: Model,
+    pub(crate) model: Model,
+    pub(crate) tokenizer: Option<crate::tokenizer::Tokenizer>,
     device: Option<String>,
     available: u64,
     load_seconds: f64,
@@ -48,13 +50,14 @@ pub(crate) struct Runtime {
 }
 
 impl Runtime {
-    pub fn server(path: &Path, args: &[&str], capacity: usize) -> Result<Self> {
+    pub fn server(path: &Path, args: &[&str], capacity: usize, chat: bool) -> Result<Self> {
         let options = Options::read(args, true)?;
         let runtime = Self::load(
             path,
             options.limits,
             options.gpu_mib,
             options.shared,
+            chat,
             capacity,
             capacity,
         )?;
@@ -67,6 +70,7 @@ impl Runtime {
         limits: Limits,
         gpu_mib: Option<u32>,
         shared: bool,
+        chat: bool,
         capacity: usize,
         prompt: usize,
     ) -> Result<Self> {
@@ -74,6 +78,14 @@ impl Runtime {
         let file = ModelFile::open(path)?;
         let spec = families::read_model(&file)?;
 
+        let tokenizer = if chat {
+            Some(crate::tokenizer::Tokenizer::read(
+                &file.metadata,
+                spec.vocabulary,
+            )?)
+        } else {
+            None
+        };
         let available = Memory::measure()?.available(&limits)?;
         let budget = plan_prompt(
             &spec,
@@ -111,6 +123,7 @@ impl Runtime {
         let load_seconds = started.elapsed().as_secs_f64();
 
         Ok(Self {
+            tokenizer,
             model,
             device,
             available,
