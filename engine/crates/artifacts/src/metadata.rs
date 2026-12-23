@@ -39,6 +39,10 @@ impl Metadata {
         self.values.is_empty()
     }
 
+    pub fn keys(&self) -> impl Iterator<Item = &str> {
+        self.values.keys().map(String::as_str)
+    }
+
     /// The value, or `None` when the file does not have it.
     pub fn get(&self, key: &str) -> Option<&Value> {
         self.values.get(key)

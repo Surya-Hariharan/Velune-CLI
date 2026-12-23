@@ -14,22 +14,16 @@ use crate::math::dot;
 const ROWS_PER_TASK: usize = 16;
 
 /// A weight matrix in its packed form. It maps `columns` inputs to `rows` outputs.
-#[derive(Clone, Copy)]
-pub struct Matrix<'a> {
-    packed: &'a [u8],
+pub struct Matrix {
+    packed: Vec<u8>,
     row_bytes: usize,
     rows: usize,
     columns: usize,
     decode: Decoder,
 }
 
-impl<'a> Matrix<'a> {
-    pub fn new(
-        encoding: Encoding,
-        columns: usize,
-        rows: usize,
-        packed: &'a [u8],
-    ) -> Result<Matrix<'a>> {
+impl Matrix {
+    pub fn new(encoding: Encoding, columns: usize, rows: usize, packed: Vec<u8>) -> Result<Matrix> {
         let row_bytes = encoding.row_bytes(columns as u64)? as usize;
         if row_bytes.checked_mul(rows) != Some(packed.len()) {
             return Err(EngineError::invalid_artifact(format!(
@@ -114,7 +108,7 @@ mod tests {
         let (columns, rows) = (3, 40);
         let weights: Vec<f32> = (0..columns * rows).map(|n| n as f32 - 50.0).collect();
         let packed: Vec<u8> = weights.iter().flat_map(|w| w.to_le_bytes()).collect();
-        let matrix = Matrix::new(Encoding::F32, columns, rows, &packed).unwrap();
+        let matrix = Matrix::new(Encoding::F32, columns, rows, packed).unwrap();
 
         let inputs = [1.0, 2.0, 3.0, -1.0, 0.5, 4.0];
         let expected: Vec<f32> = inputs
@@ -128,10 +122,10 @@ mod tests {
 
     #[test]
     fn wrong_sizes_and_encodings_are_refused() {
-        assert!(Matrix::new(Encoding::F32, 2, 2, &[0; 15]).is_err());
-        assert!(Matrix::new(Encoding::F32, usize::MAX, 2, &[]).is_err());
+        assert!(Matrix::new(Encoding::F32, 2, 2, vec![0; 15]).is_err());
+        assert!(Matrix::new(Encoding::F32, usize::MAX, 2, vec![]).is_err());
         let q8_0 = Encoding::from_id(8).unwrap();
-        let error = Matrix::new(q8_0, 32, 1, &[0; 34]).err().unwrap();
+        let error = Matrix::new(q8_0, 32, 1, vec![0; 34]).err().unwrap();
         assert_eq!(error.code, contracts::ErrorCode::Unsupported);
     }
 }

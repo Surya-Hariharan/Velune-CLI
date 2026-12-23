@@ -36,6 +36,10 @@ pub fn inspect(path: &Path) -> Result<String> {
         "metadata": model.metadata.len(),
         "tensors": model.tensors().len(),
         "encodings": encodings,
+        "family": match families::read_model(&model) {
+            Ok(_) => "known".to_owned(),
+            Err(error) => error.to_string(),
+        },
     });
     Ok(format!("{summary:#}"))
 }

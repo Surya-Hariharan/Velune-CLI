@@ -211,3 +211,20 @@ fn a_file_that_is_being_written_is_refused() {
     let _model = ModelFile::open(&file).unwrap();
     assert!(std::fs::OpenOptions::new().write(true).open(&file).is_err());
 }
+
+#[test]
+fn a_slice_is_one_part_of_the_last_dimension() {
+    let values: Vec<f32> = (0..12).map(|n| n as f32).collect();
+    let mut writer = small_model();
+    writer.f32_tensor("experts", &[2, 2, 3], &values);
+    let file = writer.save();
+    let model = ModelFile::open(&file).unwrap();
+    let experts = model.find("experts").unwrap();
+
+    let last = experts.slice(2).unwrap();
+    assert_eq!(last.name, "experts[2]");
+    assert_eq!(last.dims, [2, 2]);
+    assert_eq!((last.bytes, last.offset), (16, experts.offset + 32));
+    assert!(experts.slice(3).is_err());
+    assert!(model.find("first").unwrap().slice(0).is_err());
+}

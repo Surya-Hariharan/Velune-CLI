@@ -68,6 +68,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "families"
+version = "0.1.0"
+dependencies = [
+ "artifacts",
+ "contracts",
+ "fixtures",
+]
+
+[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -265,6 +274,7 @@ version = "0.1.0"
 dependencies = [
  "artifacts",
  "contracts",
+ "families",
  "serde_json",
 ]
 

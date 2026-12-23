@@ -41,6 +41,31 @@ pub struct Tensor {
     pub row_bytes: u64,
 }
 
+impl Tensor {
+    /// One slice along the last dimension, such as a single expert of a tensor that holds all of
+    /// them. The slices of a tensor lie one after another in the file.
+    pub fn slice(&self, index: u64) -> Result<Tensor> {
+        let Some((&count, dims)) = self.dims.split_last() else {
+            return Err(EngineError::invalid_request("a tensor without dimensions"));
+        };
+        if dims.is_empty() || index >= count {
+            return Err(EngineError::invalid_request(format!(
+                "tensor {} of shape {:?} has no slice {index}",
+                self.name, self.dims
+            )));
+        }
+        let bytes = self.bytes / count;
+        Ok(Tensor {
+            name: format!("{}[{index}]", self.name),
+            dims: dims.to_vec(),
+            encoding: self.encoding,
+            offset: self.offset + index * bytes,
+            bytes,
+            row_bytes: self.row_bytes,
+        })
+    }
+}
+
 /// An open model file whose header passed every check.
 #[derive(Debug)]
 pub struct ModelFile {
