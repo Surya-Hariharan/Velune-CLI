@@ -39,6 +39,14 @@ pub fn predict(path: &Path, args: &[&str]) -> Result<String> {
     drop(spec);
     let model = Model::load(file, budget, options.limits)?;
     let memory = model.plan();
+    if memory.cache_shortfall() > 0 {
+        eprintln!(
+            "Heavy streaming likely: the expert cache holds {:.1} MiB, one token can use {:.1} MiB. Allow at least {} MiB more for reuse if your system has room.",
+            memory.experts as f64 / 1048576.0,
+            memory.expert_working_set as f64 / 1048576.0,
+            memory.cache_shortfall().div_ceil(1 << 20)
+        );
+    }
     let load_seconds = started.elapsed().as_secs_f64();
 
     let mut sequence = model.new_sequence(capacity)?;
@@ -90,6 +98,8 @@ pub fn predict(path: &Path, args: &[&str]) -> Result<String> {
             "working": memory.working,
             "margin": memory.margin,
             "experts": memory.experts,
+            "expert_working_set": memory.expert_working_set,
+            "cache_shortfall": memory.cache_shortfall(),
         },
         "experts": {
             "hits": experts.hits,

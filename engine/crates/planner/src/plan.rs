@@ -36,6 +36,9 @@ pub struct Plan {
     pub margin: u64,
     /// The most the expert cache may hold.
     pub experts: u64,
+    /// Upper bound on the distinct packed expert weights needed for one decode step.
+    /// These bytes are a reuse target, not an additional allocation.
+    pub expert_working_set: u64,
 }
 
 pub fn plan(spec: &ModelSpec, workload: &Workload, available: u64) -> Result<Plan> {
@@ -59,6 +62,16 @@ pub fn plan(spec: &ModelSpec, workload: &Workload, available: u64) -> Result<Pla
         working: working(spec, workload),
         margin: MARGIN,
         experts: 0,
+        expert_working_set: spec
+            .layers
+            .iter()
+            .map(|layer| match &layer.feed_forward {
+                FeedForward::Dense(_) => 0,
+                FeedForward::Routed(r) => {
+                    r.experts.iter().map(dense_weights).max().unwrap_or(0) * r.used as u64
+                }
+            })
+            .sum(),
     };
     let (largest, all) = expert_sizes(spec);
     let required = plan.total() + largest;
@@ -111,6 +124,10 @@ pub fn plan_prompt(
 }
 
 impl Plan {
+    pub fn cache_shortfall(&self) -> u64 {
+        self.expert_working_set.saturating_sub(self.experts)
+    }
+
     pub fn total(&self) -> u64 {
         self.weights + self.history + self.working + self.margin + self.experts
     }

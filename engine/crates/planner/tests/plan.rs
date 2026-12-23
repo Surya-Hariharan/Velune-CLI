@@ -50,6 +50,18 @@ fn small_prompts_and_tight_budgets_use_smaller_steps() {
 }
 
 #[test]
+fn a_cache_can_fit_without_covering_one_token() {
+    let (spec, _) = tiny();
+    let low = smallest(&spec);
+    // Two routed layers with two active experts each.
+    assert_eq!(low.expert_working_set, 4 * EXPERT);
+    assert_eq!(low.cache_shortfall(), 3 * EXPERT);
+    let exact = plan(&spec, &WORKLOAD, low.total() + 3 * EXPERT).unwrap();
+    assert_eq!(exact.cache_shortfall(), 0);
+    assert_eq!(plan(&spec, &WORKLOAD, GIB).unwrap().cache_shortfall(), 0);
+}
+
+#[test]
 fn sizes_match_a_calculation_by_hand() {
     let (spec, all_tensors) = tiny();
     let plan = plan(&spec, &WORKLOAD, GIB).unwrap();
