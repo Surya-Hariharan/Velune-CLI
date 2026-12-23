@@ -25,6 +25,11 @@ pub struct Matrix {
 
 impl Matrix {
     #[cfg(feature = "gpu")]
+    pub fn device_bytes(&self) -> u64 {
+        self.packed.len().next_multiple_of(4) as u64
+    }
+
+    #[cfg(feature = "gpu")]
     pub(crate) fn packed_data(&self) -> (&[u8], Encoding) {
         (&self.packed, self.encoding)
     }

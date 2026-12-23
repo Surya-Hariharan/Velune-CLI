@@ -109,6 +109,11 @@ impl Model {
 
     #[cfg(feature = "gpu")]
     pub fn enable_gpu(&self, budget: u64) -> Result<String> {
+        self.configure_gpu(budget, false)
+    }
+
+    #[cfg(feature = "gpu")]
+    pub fn configure_gpu(&self, budget: u64, shared: bool) -> Result<String> {
         let layers = self
             .layers
             .iter()
@@ -117,7 +122,15 @@ impl Model {
                 FeedForward::Routed(routed) => routed.device_slots(),
             })
             .collect::<Vec<_>>();
-        self.experts.borrow_mut().enable_gpu(budget, &layers)
+        let dense =
+            self.layers
+                .iter()
+                .enumerate()
+                .filter_map(|(index, layer)| match &layer.feed_forward {
+                    FeedForward::Dense(weights) if shared => Some((index, weights)),
+                    _ => None,
+                });
+        self.experts.borrow_mut().enable_gpu(budget, &layers, dense)
     }
 
     /// Starts an empty text of at most `capacity` tokens.
@@ -236,7 +249,7 @@ impl Model {
 
         let normed = self.normalize(x, &layer.feed_forward_norm);
         let result = match &layer.feed_forward {
-            FeedForward::Dense(dense) => dense.forward(&normed),
+            FeedForward::Dense(dense) => self.experts.borrow_mut().dense(index, dense, &normed)?,
             FeedForward::Routed(routed) => {
                 routed.forward(&normed, &self.file.blob, &self.experts, index, observer)?
             }

@@ -21,6 +21,7 @@ struct Options {
     limits: Limits,
     gpu_mib: Option<u32>,
     prefetch: bool,
+    shared: bool,
 }
 
 pub fn predict(path: &Path, args: &[&str]) -> Result<String> {
@@ -30,6 +31,7 @@ pub fn predict(path: &Path, args: &[&str]) -> Result<String> {
         path,
         options.limits,
         options.gpu_mib,
+        options.shared,
         capacity,
         options.tokens.len(),
     )?;
@@ -48,7 +50,14 @@ pub(crate) struct Runtime {
 impl Runtime {
     pub fn server(path: &Path, args: &[&str], capacity: usize) -> Result<Self> {
         let options = Options::read(args, true)?;
-        let runtime = Self::load(path, options.limits, options.gpu_mib, capacity, capacity)?;
+        let runtime = Self::load(
+            path,
+            options.limits,
+            options.gpu_mib,
+            options.shared,
+            capacity,
+            capacity,
+        )?;
         runtime.model.set_prefetch(options.prefetch);
         Ok(runtime)
     }
@@ -57,6 +66,7 @@ impl Runtime {
         path: &Path,
         limits: Limits,
         gpu_mib: Option<u32>,
+        shared: bool,
         capacity: usize,
         prompt: usize,
     ) -> Result<Self> {
@@ -76,9 +86,14 @@ impl Runtime {
         let model = Model::load(file, budget, limits)?;
         let device: Option<String> = match gpu_mib {
             #[cfg(feature = "gpu")]
-            Some(mib) => Some(model.enable_gpu(u64::from(mib) << 20)?),
+            Some(mib) => Some(model.configure_gpu(u64::from(mib) << 20, shared)?),
             #[cfg(not(feature = "gpu"))]
             Some(_) => return Err(EngineError::unsupported("rebuild with --features gpu")),
+            None if shared => {
+                return Err(EngineError::invalid_request(
+                    "--gpu-shared=on requires --gpu-mib",
+                ));
+            }
             None => None,
         };
         let memory = model.plan();
@@ -180,6 +195,8 @@ impl Runtime {
                 "peak_bytes": experts.peak_bytes,
                 "pressure_trims": experts.pressure_trims - before.pressure_trims,
                 "pressure_recoveries": experts.pressure_recoveries - before.pressure_recoveries,
+                "shared_bytes":experts.shared_bytes,
+                "shared_forwards":experts.shared_forwards-before.shared_forwards,
                 "device_bytes": experts.device_bytes,
                 "device_hits": experts.device_hits - before.device_hits,
                 "device_submissions": experts.device_submissions - before.device_submissions,
@@ -215,6 +232,7 @@ impl Options {
             limits: Limits::default(),
             gpu_mib: None,
             prefetch: true,
+            shared: false,
         };
         for arg in args {
             match arg.split_once('=') {
@@ -222,6 +240,7 @@ impl Options {
                     options.tokens = list.split(',').map(number).collect::<Result<_>>()?;
                 }
                 Some(("--count", count)) if !server => options.count = number(count)?,
+                Some(("--gpu-shared", "on")) => options.shared = true,
                 Some(("--prefetch", "off")) => options.prefetch = false,
                 Some(("--prefetch", "on")) => options.prefetch = true,
                 Some(("--gpu-mib", mib)) => options.gpu_mib = Some(number(mib)?),

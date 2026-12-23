@@ -46,6 +46,14 @@ pub(crate) mod device {
 }
 
 impl Dense {
+    #[cfg(feature = "gpu")]
+    pub fn device_bytes(&self) -> u64 {
+        [&self.gate, &self.up, &self.down]
+            .iter()
+            .map(|m| m.device_bytes())
+            .sum()
+    }
+
     pub fn load(blob: &Blob, spec: &DenseSpec) -> Result<Self> {
         Ok(Self {
             gate: load_matrix(blob, &spec.gate)?,

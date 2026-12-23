@@ -20,6 +20,7 @@ use crate::feed_forward::Dense;
 struct DeviceBank {
     gpu: kernels::gpu::Gpu,
     remaining: Vec<usize>,
+    shared: HashMap<usize, crate::feed_forward::device::Expert>,
     entries: HashMap<ExpertId, crate::feed_forward::device::Expert>,
 }
 
@@ -90,6 +91,8 @@ pub struct ExpertStats {
     pub resident_bytes: u64,
     pub limit_bytes: u64,
     pub device_bytes: u64,
+    pub shared_bytes: u64,
+    pub shared_forwards: u64,
     pub device_hits: u64,
     pub device_forwards: u64,
     pub device_submissions: u64,
@@ -135,7 +138,12 @@ impl ExpertCache {
     }
 
     #[cfg(feature = "gpu")]
-    pub fn enable_gpu(&mut self, budget: u64, layers: &[(u64, usize)]) -> Result<String> {
+    pub fn enable_gpu<'a>(
+        &mut self,
+        budget: u64,
+        layers: &[(u64, usize)],
+        shared: impl Iterator<Item = (usize, &'a Dense)>,
+    ) -> Result<String> {
         let remaining = distribute(budget, layers);
         if self.device.is_some() || self.clock != 0 || remaining.iter().all(|&n| n == 0) {
             return Err(EngineError::invalid_request(
@@ -143,15 +151,44 @@ impl ExpertCache {
             ));
         }
         let gpu = kernels::gpu::Gpu::open()?;
+        let mut resident = HashMap::new();
+        let cap = (budget / 4)
+            .min(budget.saturating_sub(layers.iter().map(|&(size, _)| size).max().unwrap_or(0)));
+        for (id, dense) in shared {
+            let bytes = dense.device_bytes();
+            if bytes > cap - self.stats.shared_bytes {
+                continue;
+            }
+            let Ok(expert) = crate::feed_forward::device::Expert::upload(&gpu, dense) else {
+                self.stats.device_fallbacks += 1;
+                break;
+            };
+            resident.insert(id, expert);
+            self.stats.shared_bytes += bytes;
+        }
+        self.stats.device_budget = budget - self.stats.shared_bytes;
+        let remaining = distribute(self.stats.device_budget, layers);
         self.stats.device_slots = remaining.iter().sum();
-        self.stats.device_budget = budget;
         let name = gpu.name.clone();
         self.device = Some(DeviceBank {
             gpu,
             remaining,
+            shared: resident,
             entries: HashMap::new(),
         });
         Ok(name)
+    }
+
+    pub fn dense(&mut self, layer: usize, dense: &Dense, input: &[f32]) -> Result<Vec<f32>> {
+        #[cfg(feature = "gpu")]
+        if let Some(bank) = &self.device
+            && let Some(resident) = bank.shared.get(&layer)
+        {
+            self.stats.shared_forwards += 1;
+            return resident.forward(&bank.gpu, input);
+        }
+        let _ = layer;
+        Ok(dense.forward(input))
     }
 
     pub fn set_prefetch(&mut self, enabled: bool) {
