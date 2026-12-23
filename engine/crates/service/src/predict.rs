@@ -23,116 +23,168 @@ struct Options {
 }
 
 pub fn predict(path: &Path, args: &[&str]) -> Result<String> {
-    let options = Options::read(args)?;
-    let started = Instant::now();
-    let file = ModelFile::open(path)?;
-    let spec = families::read_model(&file)?;
+    let options = Options::read(args, false)?;
     let capacity = options.tokens.len().saturating_add(options.count);
-
-    let available = Memory::measure()?.available(&options.limits)?;
-    let budget = plan_prompt(
-        &spec,
-        capacity as u64,
-        options.tokens.len() as u64,
-        rayon::current_num_threads() as u64,
-        available,
+    let runtime = Runtime::load(
+        path,
+        options.limits,
+        options.gpu_mib,
+        capacity,
+        options.tokens.len(),
     )?;
-    drop(spec);
-    let model = Model::load(file, budget, options.limits)?;
-    let device: Option<String> = match options.gpu_mib {
-        #[cfg(feature = "gpu")]
-        Some(mib) => Some(model.enable_gpu(u64::from(mib) << 20)?),
-        #[cfg(not(feature = "gpu"))]
-        Some(_) => return Err(EngineError::unsupported("rebuild with --features gpu")),
-        None => None,
-    };
-    let memory = model.plan();
-    let shortfall = memory
-        .cache_shortfall()
-        .saturating_sub(model.expert_stats().device_budget);
-    if shortfall > 0 {
-        eprintln!(
-            "Heavy streaming likely: expert budgets total {:.1} MiB, one token can use {:.1} MiB. Allow at least {} MiB more for reuse if your system has room.",
-            (memory.experts + model.expert_stats().device_budget) as f64 / 1048576.0,
-            memory.expert_working_set as f64 / 1048576.0,
-            shortfall.div_ceil(1 << 20)
-        );
-    }
-    let load_seconds = started.elapsed().as_secs_f64();
+    runtime.generate(&options.tokens, options.count, true)
+}
 
-    let mut sequence = model.new_sequence(capacity)?;
-    let started = Instant::now();
-    let mut scores = Vec::new();
-    for tokens in options
-        .tokens
-        .chunks(memory.workload.tokens_per_step as usize)
-    {
-        scores = model.advance(&mut sequence, tokens, &mut ())?;
-    }
-    let prompt_seconds = started.elapsed().as_secs_f64();
+pub(crate) struct Runtime {
+    model: Model,
+    device: Option<String>,
+    available: u64,
+    load_seconds: f64,
+    shortfall: u64,
+}
 
-    let started = Instant::now();
-    let mut generated = Vec::new();
-    // The best candidates for each generated token, to see how close a decision was.
-    let mut candidates = Vec::new();
-    let mut decode_seconds = 0.0;
-    for index in 0..options.count {
-        let best = top_k(&scores, SHOWN_CANDIDATES);
-        let next = best[0] as u32;
-        generated.push(next);
-        candidates.push(best_candidates(&scores, best));
-        if index + 1 < options.count {
-            let decode_start = Instant::now();
-            scores = model.advance(&mut sequence, &[next], &mut ())?;
-            decode_seconds += decode_start.elapsed().as_secs_f64();
+impl Runtime {
+    pub fn server(path: &Path, args: &[&str], capacity: usize) -> Result<Self> {
+        let options = Options::read(args, true)?;
+        Self::load(path, options.limits, options.gpu_mib, capacity, capacity)
+    }
+
+    fn load(
+        path: &Path,
+        limits: Limits,
+        gpu_mib: Option<u32>,
+        capacity: usize,
+        prompt: usize,
+    ) -> Result<Self> {
+        let started = Instant::now();
+        let file = ModelFile::open(path)?;
+        let spec = families::read_model(&file)?;
+
+        let available = Memory::measure()?.available(&limits)?;
+        let budget = plan_prompt(
+            &spec,
+            capacity as u64,
+            prompt as u64,
+            rayon::current_num_threads() as u64,
+            available,
+        )?;
+        drop(spec);
+        let model = Model::load(file, budget, limits)?;
+        let device: Option<String> = match gpu_mib {
+            #[cfg(feature = "gpu")]
+            Some(mib) => Some(model.enable_gpu(u64::from(mib) << 20)?),
+            #[cfg(not(feature = "gpu"))]
+            Some(_) => return Err(EngineError::unsupported("rebuild with --features gpu")),
+            None => None,
+        };
+        let memory = model.plan();
+        let shortfall = memory
+            .cache_shortfall()
+            .saturating_sub(model.expert_stats().device_budget);
+        if shortfall > 0 {
+            eprintln!(
+                "Heavy streaming likely: expert budgets total {:.1} MiB, one token can use {:.1} MiB. Allow at least {} MiB more for reuse if your system has room.",
+                (memory.experts + model.expert_stats().device_budget) as f64 / 1048576.0,
+                memory.expert_working_set as f64 / 1048576.0,
+                shortfall.div_ceil(1 << 20)
+            );
         }
-    }
-    let generate_seconds = started.elapsed().as_secs_f64();
+        let load_seconds = started.elapsed().as_secs_f64();
 
-    let experts = model.expert_stats();
-    drop(sequence);
-    drop(model);
-    let result = json!({
-        "candidates": candidates,
-        "generated": generated,
-        "device":device,
-        "load_seconds": load_seconds,
-        "prompt_seconds": prompt_seconds,
-        "generate_seconds": generate_seconds,
-        "decode_seconds": decode_seconds,
-        "decode_steps": options.count.saturating_sub(1),
-        "memory": {
-            "available": available,
-            "planned": memory.total(),
-            "tokens_per_step": memory.workload.tokens_per_step,
-            "weights": memory.weights,
-            "history": memory.history,
-            "working": memory.working,
-            "margin": memory.margin,
-            "experts": memory.experts,
-            "expert_working_set": memory.expert_working_set,
-            "cache_shortfall": memory.cache_shortfall(),
-            "combined_shortfall": shortfall,
-        },
-        "experts": {
-            "hits": experts.hits,
-            "misses": experts.misses,
-            "bytes_read": experts.bytes_read,
-            "read_seconds": experts.read_time.as_secs_f64(),
-            "peak_bytes": experts.peak_bytes,
-            "pressure_trims": experts.pressure_trims,
-            "pressure_recoveries": experts.pressure_recoveries,
-            "device_bytes": experts.device_bytes,
-            "device_hits": experts.device_hits,
-            "device_forwards": experts.device_forwards,
-            "device_slots": experts.device_slots,
-            "device_budget": experts.device_budget,
-            "device_fallbacks": experts.device_fallbacks,
-            "resident_bytes": experts.resident_bytes,
-            "limit_bytes": experts.limit_bytes,
-        },
-    });
-    Ok(result.to_string())
+        Ok(Self {
+            model,
+            device,
+            available,
+            load_seconds,
+            shortfall,
+        })
+    }
+
+    pub fn ready(&self) -> Value {
+        json!({"ready":true, "context": self.model.plan().workload.context, "device":self.device, "load_seconds":self.load_seconds})
+    }
+
+    pub fn generate(&self, tokens: &[u32], count: usize, inspect: bool) -> Result<String> {
+        let model = &self.model;
+        let memory = model.plan();
+        let before = model.expert_stats();
+        let capacity = tokens.len().saturating_add(count);
+        if tokens.is_empty() {
+            return Err(EngineError::invalid_request("empty prompt"));
+        }
+        let mut sequence = model.new_sequence(capacity)?;
+        let started = Instant::now();
+        let mut scores = Vec::new();
+        for tokens in tokens.chunks(memory.workload.tokens_per_step as usize) {
+            scores = model.advance(&mut sequence, tokens, &mut ())?;
+        }
+        let prompt_seconds = started.elapsed().as_secs_f64();
+
+        let started = Instant::now();
+        let mut generated = Vec::new();
+        // The best candidates for each generated token, to see how close a decision was.
+        let mut candidates = Vec::new();
+        let mut decode_seconds = 0.0;
+        for index in 0..count {
+            let best = top_k(&scores, SHOWN_CANDIDATES);
+            let next = best[0] as u32;
+            generated.push(next);
+            if inspect {
+                candidates.push(best_candidates(&scores, best));
+            }
+            if index + 1 < count {
+                let decode_start = Instant::now();
+                scores = model.advance(&mut sequence, &[next], &mut ())?;
+                decode_seconds += decode_start.elapsed().as_secs_f64();
+            }
+        }
+        let generate_seconds = started.elapsed().as_secs_f64();
+
+        let experts = model.expert_stats();
+        drop(sequence);
+
+        let result = json!({
+            "candidates": candidates,
+            "generated": generated,
+            "device": self.device,
+            "load_seconds": if inspect { self.load_seconds } else { 0.0 },
+            "prompt_seconds": prompt_seconds,
+            "generate_seconds": generate_seconds,
+            "decode_seconds": decode_seconds,
+            "decode_steps": count.saturating_sub(1),
+            "memory": {
+                "available": self.available,
+                "planned": memory.total(),
+                "tokens_per_step": memory.workload.tokens_per_step,
+                "weights": memory.weights,
+                "history": memory.history,
+                "working": memory.working,
+                "margin": memory.margin,
+                "experts": memory.experts,
+                "expert_working_set": memory.expert_working_set,
+                "cache_shortfall": memory.cache_shortfall(),
+                "combined_shortfall": self.shortfall,
+            },
+            "experts": {
+                "hits": experts.hits - before.hits,
+                "misses": experts.misses - before.misses,
+                "bytes_read": experts.bytes_read - before.bytes_read,
+                "read_seconds": (experts.read_time - before.read_time).as_secs_f64(),
+                "peak_bytes": experts.peak_bytes,
+                "pressure_trims": experts.pressure_trims - before.pressure_trims,
+                "pressure_recoveries": experts.pressure_recoveries - before.pressure_recoveries,
+                "device_bytes": experts.device_bytes,
+                "device_hits": experts.device_hits - before.device_hits,
+                "device_forwards": experts.device_forwards - before.device_forwards,
+                "device_slots": experts.device_slots,
+                "device_budget": experts.device_budget,
+                "device_fallbacks": experts.device_fallbacks - before.device_fallbacks,
+                "resident_bytes": experts.resident_bytes,
+                "limit_bytes": experts.limit_bytes,
+            },
+        });
+        Ok(result.to_string())
+    }
 }
 
 /// The most likely next tokens, with the natural logarithm of their probability.
@@ -148,7 +200,7 @@ fn best_candidates(scores: &[f32], best: Vec<usize>) -> Vec<Value> {
 }
 
 impl Options {
-    fn read(args: &[&str]) -> Result<Self> {
+    fn read(args: &[&str], server: bool) -> Result<Self> {
         let mut options = Self {
             tokens: Vec::new(),
             count: 0,
@@ -157,10 +209,10 @@ impl Options {
         };
         for arg in args {
             match arg.split_once('=') {
-                Some(("--tokens", list)) => {
+                Some(("--tokens", list)) if !server => {
                     options.tokens = list.split(',').map(number).collect::<Result<_>>()?;
                 }
-                Some(("--count", count)) => options.count = number(count)?,
+                Some(("--count", count)) if !server => options.count = number(count)?,
                 Some(("--gpu-mib", mib)) => options.gpu_mib = Some(number(mib)?),
                 Some(("--memory-mib", mib)) => {
                     options.limits.most = Some(u64::from(number::<u32>(mib)?) << 20);
@@ -175,7 +227,7 @@ impl Options {
                 }
             }
         }
-        if options.tokens.is_empty() {
+        if !server && options.tokens.is_empty() {
             return Err(EngineError::invalid_request("--tokens=1,2,3 is missing"));
         }
         Ok(options)

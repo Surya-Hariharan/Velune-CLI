@@ -2,6 +2,7 @@
 
 mod inspect;
 mod predict;
+mod serve;
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -15,20 +16,28 @@ Usage: velune-engine <command>
 Commands:
   version --json    Print the version and what this build can do
   inspect <file>    Print what a GGUF model file contains
+  serve-tokens <file> --context=<n> [memory and GPU options]
+                    Serve a sequence of JSON requests on private standard input and output.
   predict <file> --tokens=1,2,3 [--count=<n>] [--memory-mib=<n>] [--reserve-percent=<n>] [--gpu-mib=<n>]
                     Continue a text given as token numbers, to check and measure the engine.
                     It budgets --memory-mib for the process and checks the system memory
                     reserve periodically (default 15 percent).";
 
 /// What this build can do. Velune trusts this list, so a name is added only when the feature works.
-const CAPABILITIES: &[&str] = &[];
+const CAPABILITIES: &[&str] = &[
+    "serve-tokens",
+    #[cfg(feature = "gpu")]
+    "gpu-experts",
+];
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match run(&args) {
         Ok(output) => {
-            println!("{output}");
+            if !output.is_empty() {
+                println!("{output}");
+            }
             ExitCode::SUCCESS
         }
         Err(error) => {
@@ -42,6 +51,11 @@ fn run(args: &[&str]) -> Result<String> {
     match args {
         ["version", "--json"] => Ok(version()),
         ["inspect", file] => inspect::inspect(Path::new(file)),
+        ["serve-tokens", file, options @ ..] => {
+            limit_threads()?;
+            serve::run(Path::new(file), options)?;
+            Ok(String::new())
+        }
         ["predict", file, options @ ..] => {
             limit_threads()?;
             predict::predict(Path::new(file), options)
