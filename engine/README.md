@@ -358,6 +358,7 @@ A Rust workspace. Each crate has one job and may only use the crates above it in
 |---|---|
 | [contracts](crates/contracts/src) | The error type every other crate returns |
 | [artifacts](crates/artifacts/src) | Reads model files: header, tensor positions, encodings |
+| [kernels](crates/kernels/src) | Arithmetic: unpacks weights, multiplies matrices, activations |
 | [service](crates/service/src) | The `velune-engine` program |
 | [fixtures](crates/fixtures/src) | Writes small model files for tests only |
 
