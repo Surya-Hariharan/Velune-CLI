@@ -1,6 +1,7 @@
 //! The `velune-engine` program. This file only reads the command line and prints results.
 
 mod inspect;
+mod predict;
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -13,7 +14,9 @@ Usage: velune-engine <command>
 
 Commands:
   version --json    Print the version and what this build can do
-  inspect <file>    Print what a GGUF model file contains";
+  inspect <file>    Print what a GGUF model file contains
+  predict <file> --tokens=1,2,3 [--count=<n>]
+                    Continue a text given as token numbers, to check and measure the engine";
 
 /// What this build can do. Velune trusts this list, so a name is added only when the feature works.
 const CAPABILITIES: &[&str] = &[];
@@ -37,10 +40,23 @@ fn run(args: &[&str]) -> Result<String> {
     match args {
         ["version", "--json"] => Ok(version()),
         ["inspect", file] => inspect::inspect(Path::new(file)),
+        ["predict", file, options @ ..] => {
+            limit_threads()?;
+            predict::predict(Path::new(file), options)
+        }
         _ => Err(EngineError::invalid_request(format!(
             "unknown command\n\n{USAGE}"
         ))),
     }
+}
+
+/// Leaves one logical processor free, so the computer stays responsive.
+fn limit_threads() -> Result<()> {
+    let available = std::thread::available_parallelism()?.get();
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(available.saturating_sub(1).max(1))
+        .build_global()
+        .map_err(|error| EngineError::invalid_request(error.to_string()))
 }
 
 fn version() -> String {

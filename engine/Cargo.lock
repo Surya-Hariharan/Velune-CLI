@@ -287,7 +287,10 @@ version = "0.1.0"
 dependencies = [
  "artifacts",
  "contracts",
+ "executor",
  "families",
+ "kernels",
+ "rayon",
  "serde_json",
 ]
 
