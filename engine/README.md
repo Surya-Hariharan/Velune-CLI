@@ -388,6 +388,6 @@ part to find the check that failed.
 
 A wrong calculation is found the same way. `crates/executor/tests/tiny_model.rs` compares every stage of every layer with
 the results of a second implementation, [tools/tiny_model.py](tools/tiny_model.py), and stops at the first difference.
-[tools/check_formulas_with_llama.py](tools/check_formulas_with_llama.py) compares that second implementation with
-llama-server, so the same misunderstanding cannot hide in both.
+[tools/check_tiny_with_llama.py](tools/check_tiny_with_llama.py) compares that second implementation with llama-server, so
+the same misunderstanding cannot hide in both. It also checks the engine with weights packed by ggml.
 For example, `2.expert_weights[0]` is the first expert weight in layer 2, so the cause is in `routed.rs`.

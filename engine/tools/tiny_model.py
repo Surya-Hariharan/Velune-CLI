@@ -207,7 +207,12 @@ def pad(data: bytes) -> bytes:
     return data + bytes(-len(data) % 32)
 
 
-def make_file(tensors: dict[str, np.ndarray], more_settings: dict | None = None) -> bytes:
+def make_file(
+    tensors: dict[str, np.ndarray],
+    more_settings: dict | None = None,
+    packed: dict[str, tuple[int, bytes]] | None = None,
+) -> bytes:
+    """`packed` replaces the values of a tensor with GGUF's encoding number and packed bytes."""
     settings = {
         "attention.head_count": HEADS,
         "attention.head_count_kv": KEY_VALUE_HEADS,
@@ -235,9 +240,11 @@ def make_file(tensors: dict[str, np.ndarray], more_settings: dict | None = None)
         header += text(name) + setting(value)
     data = b""
     for name, value in tensors.items():
+        encoding, content = (packed or {}).get(name, (0, value.tobytes()))
         dims = value.shape[::-1]
-        header += text(name) + struct.pack(f"<I{len(dims)}QIQ", len(dims), *dims, 0, len(data))
-        data = pad(data + value.tobytes())
+        header += text(name) + struct.pack(f"<I{len(dims)}Q", len(dims), *dims)
+        header += struct.pack("<IQ", encoding, len(data))
+        data = pad(data + content)
     return pad(header) + data
 
 

@@ -12,7 +12,7 @@ end.
 This finds large mistakes only. llama-server rounds the inputs of packed weights to 8 bits and this
 engine does not, so where several tokens are likely the probabilities can differ a lot. Its
 processor and graphics card versions differ from each other in the same way. To check the formulas
-exactly, use check_formulas_with_llama.py.
+exactly, use check_tiny_with_llama.py.
 """
 
 import argparse
