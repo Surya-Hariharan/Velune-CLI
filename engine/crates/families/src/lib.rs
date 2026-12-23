@@ -7,6 +7,7 @@
 
 mod binder;
 mod lfm2moe;
+mod llama_moe;
 mod spec;
 
 use artifacts::ModelFile;
@@ -21,6 +22,7 @@ pub use spec::{
 pub fn read_model(file: &ModelFile) -> Result<ModelSpec> {
     match file.metadata.text("general.architecture")? {
         lfm2moe::ARCHITECTURE => lfm2moe::read(file),
+        "llama" => llama_moe::read(file),
         other => Err(EngineError::unsupported(format!(
             "this engine cannot run {other} models"
         ))),

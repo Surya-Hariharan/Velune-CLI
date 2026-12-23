@@ -48,8 +48,9 @@ pub struct AttentionSpec {
     pub key: Tensor,
     pub value: Tensor,
     pub output: Tensor,
-    pub query_norm: Tensor,
-    pub key_norm: Tensor,
+    /// LFM2 normalizes each head then uses split-half RoPE.
+    /// Llama MoE uses unnormalized, adjacent rotary pairs.
+    pub head_norms: Option<(Tensor, Tensor)>,
 }
 
 /// A weighted sum of the last few tokens, separately for each number of the width.
@@ -88,7 +89,8 @@ pub struct RoutedSpec {
     /// Gives each expert a score.
     pub router: Tensor,
     /// Added to the scores to choose experts, but not to weigh their results.
-    pub selection_bias: Tensor,
+    /// With no correction bias, use softmax over the selected raw logits.
+    pub selection_bias: Option<Tensor>,
     /// Experts used for each token.
     pub used: usize,
     /// Multiplies the sum of the experts' results.

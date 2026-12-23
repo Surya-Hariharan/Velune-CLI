@@ -55,7 +55,10 @@ impl Routed {
     pub fn load(blob: &Blob, spec: RoutedSpec) -> Result<Self> {
         Ok(Self {
             router: load_matrix(blob, &spec.router)?,
-            selection_bias: load_values(blob, &spec.selection_bias)?,
+            selection_bias: match &spec.selection_bias {
+                Some(bias) => load_values(blob, bias)?,
+                None => Vec::new(),
+            },
             used: spec.used,
             scale: spec.scale,
             experts: spec.experts,
@@ -91,6 +94,12 @@ impl Routed {
     }
 
     fn choose_for_token(&self, scores: &[f32]) -> Route {
+        if self.selection_bias.is_empty() {
+            let experts = top_k(scores, self.used);
+            let mut weights = experts.iter().map(|&i| scores[i]).collect::<Vec<_>>();
+            kernels::softmax(&mut weights);
+            return Route { experts, weights };
+        }
         let scores: Vec<f32> = scores.iter().copied().map(sigmoid).collect();
         // The bias spreads work between experts. It must not change how much a result counts.
         let ranked: Vec<f32> = scores

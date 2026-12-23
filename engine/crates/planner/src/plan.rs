@@ -161,13 +161,16 @@ fn layer_weights(layer: &LayerSpec) -> u64 {
     let mixer = match &layer.mixer {
         Mixer::Attention(a) => {
             let matrices = a.query.bytes + a.key.bytes + a.value.bytes + a.output.bytes;
-            matrices + unpacked(&a.query_norm) + unpacked(&a.key_norm)
+            matrices
+                + a.head_norms
+                    .as_ref()
+                    .map_or(0, |(q, k)| unpacked(q) + unpacked(k))
         }
         Mixer::ShortConv(c) => c.input.bytes + c.output.bytes + unpacked(&c.kernel),
     };
     let feed_forward = match &layer.feed_forward {
         FeedForward::Dense(dense) => dense_weights(dense),
-        FeedForward::Routed(r) => r.router.bytes + unpacked(&r.selection_bias),
+        FeedForward::Routed(r) => r.router.bytes + r.selection_bias.as_ref().map_or(0, unpacked),
     };
     unpacked(&layer.mixer_norm) + mixer + unpacked(&layer.feed_forward_norm) + feed_forward
 }

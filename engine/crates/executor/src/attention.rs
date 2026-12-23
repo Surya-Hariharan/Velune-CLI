@@ -33,8 +33,14 @@ impl Attention {
             key: load_matrix(blob, &spec.key)?,
             value: load_matrix(blob, &spec.value)?,
             output: load_matrix(blob, &spec.output)?,
-            query_norm: load_values(blob, &spec.query_norm)?,
-            key_norm: load_values(blob, &spec.key_norm)?,
+            query_norm: match &spec.head_norms {
+                Some((q, _)) => load_values(blob, q)?,
+                None => Vec::new(),
+            },
+            key_norm: match &spec.head_norms {
+                Some((_, k)) => load_values(blob, k)?,
+                None => Vec::new(),
+            },
         })
     }
 
@@ -105,8 +111,12 @@ impl Attention {
         epsilon: f32,
     ) {
         for (index, head) in x.chunks_exact_mut(self.head_width).enumerate() {
-            rms_norm(head, norm, epsilon);
-            self.rotation.apply(head, position + index / heads);
+            if norm.is_empty() {
+                self.rotation.adjacent(head, position + index / heads);
+            } else {
+                rms_norm(head, norm, epsilon);
+                self.rotation.apply(head, position + index / heads);
+            }
         }
     }
 

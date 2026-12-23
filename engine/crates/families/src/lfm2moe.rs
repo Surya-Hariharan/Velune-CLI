@@ -122,8 +122,10 @@ fn read_attention(
         key: binder.tensor(&name("attn_k.weight"), &[width, key_width])?,
         value: binder.tensor(&name("attn_v.weight"), &[width, key_width])?,
         output: binder.tensor(&name("attn_output.weight"), &[query_width, width])?,
-        query_norm: binder.tensor(&name("attn_q_norm.weight"), &[settings.head_width])?,
-        key_norm: binder.tensor(&name("attn_k_norm.weight"), &[settings.head_width])?,
+        head_norms: Some((
+            binder.tensor(&name("attn_q_norm.weight"), &[settings.head_width])?,
+            binder.tensor(&name("attn_k_norm.weight"), &[settings.head_width])?,
+        )),
     })
 }
 
@@ -176,7 +178,7 @@ fn read_routed(
         .collect::<Result<_>>()?;
     Ok(RoutedSpec {
         router: binder.tensor(&name("ffn_gate_inp.weight"), &[width, count])?,
-        selection_bias: binder.tensor(&name("exp_probs_b.bias"), &[count])?,
+        selection_bias: Some(binder.tensor(&name("exp_probs_b.bias"), &[count])?),
         used: settings.experts_used,
         scale: settings.expert_scale,
         experts,

@@ -84,6 +84,15 @@ impl Rotation {
         }
     }
 
+    pub fn adjacent(&self, x: &mut [f32], position: usize) {
+        for (pair, step) in x.chunks_exact_mut(2).zip(&self.steps) {
+            let (sin, cos) = (position as f64 * step).sin_cos();
+            let (a, b) = (pair[0], pair[1]);
+            pair[0] = a * cos as f32 - b * sin as f32;
+            pair[1] = a * sin as f32 + b * cos as f32;
+        }
+    }
+
     pub fn apply(&self, x: &mut [f32], position: usize) {
         let (first, second) = x.split_at_mut(self.steps.len());
         for ((a, b), step) in first.iter_mut().zip(second).zip(&self.steps) {
@@ -103,6 +112,22 @@ mod tests {
         for (a, e) in actual.iter().zip(expected) {
             assert!((a - e).abs() < 1e-6, "{actual:?} is not {expected:?}");
         }
+    }
+
+    #[test]
+    fn adjacent_rotation_preserves_pair_boundaries() {
+        let rotation = Rotation::new(4, 10000.);
+        let mut x = [1., 0., 0., 1.];
+        rotation.adjacent(&mut x, 1);
+        assert_close(
+            &x,
+            &[
+                1.0_f32.cos(),
+                1.0_f32.sin(),
+                -0.01_f32.sin(),
+                0.01_f32.cos(),
+            ],
+        );
     }
 
     #[test]
