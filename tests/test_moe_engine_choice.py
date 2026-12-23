@@ -173,3 +173,82 @@ async def test_the_engine_stops_when_another_model_is_chosen(repl, monkeypatch):
     assert stopped == []
     await activate_model(repl, _model("ollama", "plain"))
     assert stopped == [True]
+
+
+@pytest.fixture
+def placement(repl, tmp_path, monkeypatch):
+    from velune.providers import engine_resources as resources
+
+    blob = tmp_path / "weights"
+    blob.write_bytes(b"gguf")
+    monkeypatch.setattr(engine_select, "moe_file", lambda model: blob)
+    monkeypatch.setattr(
+        "velune.providers.endpoints.ollama_base_url", lambda: "http://127.0.0.1:11434"
+    )
+    models = []
+
+    def probe(url, **kwargs):
+        assert url == "http://127.0.0.1:11434/api/ps"
+        assert not kwargs["trust_env"] and not kwargs["follow_redirects"]
+        return SimpleNamespace(raise_for_status=lambda: None, json=lambda: {"models": models})
+
+    monkeypatch.setattr("httpx.get", probe)
+    devices = {}
+    monkeypatch.setattr(resources, "sample_gpus", lambda **kw: devices)
+    return models, devices, blob
+
+
+async def test_fully_resident_ollama_model_is_not_unloaded(repl, placement, monkeypatch):
+    models, _, _ = placement
+    models.append({"name": "moe", "size": 8192, "size_vram": 8192})
+    asked = _choose(monkeypatch, EngineChoice(reason="unexpected"))
+    repl.active_model = _model("ollama", "moe")
+    await activate_model(repl, repl.active_model)
+    assert repl.saved == [("ollama", "moe")]
+    assert not asked and not repl.unloaded
+
+
+def test_cold_fit_and_partial_placement(repl, placement, monkeypatch):
+    from velune.cli.commands.models import _pick_server
+    from velune.providers.engine_resources import Device, Memory
+
+    models, devices, blob = placement
+    model = _model("ollama", "moe")
+    asked = _choose(monkeypatch, EngineChoice(_model("velune-engine", "local:abc")))
+    devices["a"] = Device(Memory(8 << 30, 7 << 30), None)
+    assert _pick_server(repl, model)[0] is model
+    assert not asked
+    models.append({"name": "moe", "size": 8192, "size_vram": 4096})
+    assert _pick_server(repl, model)[0].provider_id == "velune-engine"
+    assert asked == ["moe"]
+    models.clear()
+    devices["a"] = devices["b"] = Device(Memory(8 << 30, 2 << 30), None)
+    assert not engine_select.fast_ollama_route(model, blob)
+
+
+@pytest.mark.parametrize("policy", ["{}", "{broken", '{"strict":false}'])
+def test_custom_profile_wins_over_placement(repl, placement, tmp_path, policy):
+    models, _, blob = placement
+    models.append({"name": "moe", "size": 8192, "size_vram": 8192})
+    (tmp_path / "resources.json").write_text(policy)
+    assert not engine_select.fast_ollama_route(_model("ollama", "moe"), blob)
+
+
+def test_no_placement_probe_for_a_remote_server(repl, placement, monkeypatch):
+    monkeypatch.setattr("velune.providers.endpoints.ollama_base_url", lambda: "https://example.com")
+    assert not engine_select.fast_ollama_route(_model("ollama", "moe"), placement[2])
+
+
+def test_headless_selection_respects_disconnects(repl, placement, monkeypatch):
+    import typer
+
+    from velune.cli.commands.models import _pick_server
+
+    asked = _choose(monkeypatch, EngineChoice(reason="unexpected"))
+    model = _model("ollama", "moe")
+    monkeypatch.setattr("velune.providers.connections.disconnected", lambda p: p == "velune-engine")
+    assert _pick_server(repl, model)[0] is model
+    monkeypatch.setattr("velune.providers.connections.disconnected", lambda p: p == "ollama")
+    with pytest.raises(typer.BadParameter):
+        _pick_server(repl, model)
+    assert not asked

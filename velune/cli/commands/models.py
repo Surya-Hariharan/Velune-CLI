@@ -476,14 +476,23 @@ def _pick_server(cli_context: CLIContext | None, model: Any) -> tuple[Any, str]:
     """The engine's version of an Ollama mixture-of-experts model if it can run it, and a note."""
     from velune.core.event_loop import submit
     from velune.providers import engine_manager
-    from velune.providers.engine_select import engine_choice, moe_file
+    from velune.providers.connections import disconnected
+    from velune.providers.engine_select import engine_choice, fast_ollama_route, moe_file
 
+    if model.provider_id == "ollama" and disconnected("ollama"):
+        raise typer.BadParameter("Ollama disconnected. Reconnect it before selecting this model.")
     config = getattr(getattr(cli_context, "runtime", None), "config", None)
     if not getattr(getattr(config, "providers", None), "moe_engine", True):
         return model, ""
     path = moe_file(model)
     if path is None:
         return model, ""
+    if disconnected("velune-engine"):
+        if engine_manager.strict_resources():
+            raise typer.BadParameter("Engine disconnected. Strict limits prevent Ollama fallback.")
+        return model, "Engine disconnected. Keeping the model on Ollama."
+    if reason := fast_ollama_route(model, path):
+        return model, reason
     choice = submit(engine_choice(model, path))
     if choice.model is None:
         if engine_manager.strict_resources():

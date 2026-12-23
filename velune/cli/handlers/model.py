@@ -251,7 +251,7 @@ async def _pick_server(repl: VeluneREPL, model: ModelDescriptor) -> ModelDescrip
 
     from velune.cli.interactive import run_with_status
     from velune.providers import engine_manager
-    from velune.providers.engine_select import engine_choice, moe_file
+    from velune.providers.engine_select import engine_choice, fast_ollama_route, moe_file
 
     config = getattr(getattr(repl, "runtime", None), "config", None)
     providers = getattr(config, "providers", None)
@@ -268,6 +268,9 @@ async def _pick_server(repl: VeluneREPL, model: ModelDescriptor) -> ModelDescrip
                     "Engine disconnected. Use /connect velune-engine to restore protected routing."
                 )
                 return None
+            return model
+        if not strict and (reason := await asyncio.to_thread(fast_ollama_route, model, path)):
+            repl.console.print(f"[dim]{escape(reason)}[/dim]")
             return model
         # The first hardware assessment measures available memory at server startup.
         if engine_manager.is_installed():

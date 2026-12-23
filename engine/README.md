@@ -135,7 +135,12 @@ files and the runtime directory for symlinks. File presence and size do not esta
 
 1. The user picks an Ollama model with `/model` or `velune models use`.
 2. `moe_file()` applies conditions 2 to 5 and returns the model's file, or `None`.
-3. When the engine is installed, `/model` attempts to release the previous Ollama model. The headless path differs.
+3. Before unloading anything, both selectors check placement if no resource profile is configured.
+   A local Ollama model already fully on GPU stays there. For an idle daemon, Velune estimates whether
+   one NVIDIA GPU has room for the file plus the larger of 1 GiB or 25% overhead, leaving 15% of total
+   VRAM free. This is a speed heuristic. Context size and runtime allocations can change actual placement.
+   Partial placement, failed probes and configured profiles keep the normal engine checks. If moving
+   to an installed engine, `/model` attempts to release the previous Ollama model.
 4. `engine_choice()` checks the installation and calls `ensure_running()`, which starts the engine if needed.
 5. `model_for_file()` sends the engine the current Ollama folders, refreshes its list and matches the exact file.
 6. The engine assesses the model. The polling loop has a 180-second target. An in-flight HTTP call can overrun it.
