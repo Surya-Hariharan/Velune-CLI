@@ -1,7 +1,7 @@
 //! Keeps recently used experts in memory, never more than a fixed number of bytes.
 //!
 //! A mixture-of-experts model uses only a few experts for each token. The rest can stay in the
-//! model file. When the cache is full, the expert that was not used for the longest time makes
+//! model file. When the cache is full, recent use and a bounded frequency bonus decide what makes
 //! room. That happens before the new one is read, so the limit holds at every moment.
 //!
 //! The size of the cache changes the speed, never the result.
@@ -68,6 +68,7 @@ struct Entry {
     expert: Dense,
     bytes: u64,
     last_used: u64,
+    reuse: u8,
 }
 
 /// What the cache has done since the model was loaded.
@@ -81,6 +82,7 @@ pub struct ExpertStats {
     pub read_time: Duration,
     pub prefetch_wait: Duration,
     pub prefetch_reads: u64,
+    pub evictions: u64,
     /// The most bytes the cache ever held.
     pub peak_bytes: u64,
     pub pressure_trims: u64,
@@ -345,6 +347,7 @@ impl ExpertCache {
             let entry = self.entries.get_mut(&id).unwrap();
             if entry.last_used != 0 {
                 self.stats.hits += 1;
+                entry.reuse = (entry.reuse + 1).min(4);
             }
             entry.last_used = self.clock;
             return Ok(&entry.expert);
@@ -370,6 +373,7 @@ impl ExpertCache {
             expert,
             bytes,
             last_used: 0,
+            reuse: 0,
         };
         self.entries.insert(id, entry);
     }
@@ -380,14 +384,25 @@ impl ExpertCache {
 
     fn trim_except(&mut self, target: u64, pinned: Option<ExpertId>) {
         while self.used > target {
+            // Reuse earns at most one cache traversal of extra lifetime.
+            // Cold entries eventually displace even a previously popular route.
+            let window = self.entries.len() as u64;
             let oldest = self
                 .entries
                 .iter()
                 .filter(|(id, _)| Some(**id) != pinned)
-                .min_by_key(|(_, entry)| entry.last_used);
+                .min_by_key(|(id, entry)| {
+                    let credit = window * u64::from(entry.reuse) / 4;
+                    (
+                        entry.last_used.saturating_add(credit),
+                        entry.last_used,
+                        **id,
+                    )
+                });
             let (&id, _) = oldest.expect("nonzero cache usage requires an entry");
             if let Some(entry) = self.entries.remove(&id) {
                 self.used -= entry.bytes;
+                self.stats.evictions += 1;
             }
         }
     }
@@ -433,6 +448,19 @@ mod tests {
             cache.get((2, i), &layer.experts[0], &file.blob).unwrap();
         }
         (cache, size)
+    }
+
+    #[test]
+    fn frequently_used_entries_get_bounded_protection() {
+        let (mut cache, size) = loaded(4);
+        cache.entries.get_mut(&(2, 0)).unwrap().reuse = 4;
+        cache.trim_to(3 * size);
+        assert!(!cache.entries.contains_key(&(2, 1)));
+        assert!(cache.entries.contains_key(&(2, 0)));
+        cache.entries.get_mut(&(2, 2)).unwrap().last_used = 12;
+        cache.entries.get_mut(&(2, 3)).unwrap().last_used = 13;
+        cache.trim_to(2 * size);
+        assert!(!cache.entries.contains_key(&(2, 0)));
     }
 
     fn sample(free: u64) -> Result<Memory> {

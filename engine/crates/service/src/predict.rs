@@ -174,6 +174,7 @@ impl Runtime {
                 "misses": experts.misses - before.misses,
                 "bytes_read": experts.bytes_read - before.bytes_read,
                 "read_seconds": (experts.read_time - before.read_time).as_secs_f64(),
+                "evictions": experts.evictions - before.evictions,
                 "prefetch_reads": experts.prefetch_reads - before.prefetch_reads,
                 "prefetch_wait_seconds": (experts.prefetch_wait - before.prefetch_wait).as_secs_f64(),
                 "peak_bytes": experts.peak_bytes,
