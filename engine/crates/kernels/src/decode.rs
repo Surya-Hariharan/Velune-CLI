@@ -39,7 +39,8 @@ fn decode_f16(packed: &[u8], values: &mut [f32]) {
 ///
 /// There are 8 groups of 32 values. The 12 bytes hold a 6-bit scale and a 6-bit offset for each
 /// group, and the 128 bytes hold the 4-bit values. `value = scale * number - offset`.
-fn decode_q4_k(packed: &[u8], values: &mut [f32]) {
+#[inline]
+pub(crate) fn decode_q4_k(packed: &[u8], values: &mut [f32]) {
     let blocks = packed.as_chunks::<144>().0;
     for (block, values) in blocks.iter().zip(values.as_chunks_mut::<256>().0) {
         let block_scale = f16_to_f32([block[0], block[1]]);
@@ -85,7 +86,8 @@ fn q4_k_groups(bytes: &[u8; 12]) -> ([u8; 8], [u8; 8]) {
 ///
 /// There are 16 groups of 16 values. The 128 bytes hold the low 4 bits of each value and the 64
 /// bytes hold the top 2 bits. `value = scale * group scale * (number - 32)`.
-fn decode_q6_k(packed: &[u8], values: &mut [f32]) {
+#[inline]
+pub(crate) fn decode_q6_k(packed: &[u8], values: &mut [f32]) {
     let blocks = packed.as_chunks::<210>().0;
     for (block, values) in blocks.iter().zip(values.as_chunks_mut::<256>().0) {
         let block_scale = f16_to_f32([block[208], block[209]]);

@@ -7,7 +7,7 @@ use artifacts::Encoding;
 use contracts::{EngineError, Result};
 use rayon::prelude::*;
 
-use crate::decode::{Decoder, decoder};
+use crate::decode::{Decoder, decode_q4_k, decode_q6_k, decoder};
 use crate::math::dot;
 
 /// Rows one thread takes at a time.
@@ -15,6 +15,7 @@ const ROWS_PER_TASK: usize = 16;
 
 /// A weight matrix in its packed form. It maps `columns` inputs to `rows` outputs.
 pub struct Matrix {
+    encoding: Encoding,
     packed: Vec<u8>,
     row_bytes: usize,
     rows: usize,
@@ -33,6 +34,7 @@ impl Matrix {
             )));
         }
         Ok(Self {
+            encoding,
             packed,
             row_bytes,
             rows,
@@ -65,31 +67,72 @@ impl Matrix {
         if count == 0 {
             return Vec::new();
         }
+        // Decode directly into a reusable block for single-token inference.
+        // Prefill still unpacks a complete row once across all prompt tokens.
+        if count == 1 {
+            match self.encoding {
+                Encoding::Q4_K => return self.packed_vector::<144>(inputs, decode_q4_k),
+                Encoding::Q6_K => return self.packed_vector::<210>(inputs, decode_q6_k),
+                _ => {}
+            }
+        }
 
         // Filled row by row, so threads write to separate parts.
         let mut by_row = vec![0.0; self.rows * count];
         by_row
             .par_chunks_mut(ROWS_PER_TASK * count)
             .enumerate()
-            .for_each(|(task, outputs)| {
-                let mut weights = vec![0.0; self.columns];
-                for (index, outputs) in outputs.chunks_exact_mut(count).enumerate() {
-                    self.decode_row(task * ROWS_PER_TASK + index, &mut weights);
-                    for (output, input) in outputs.iter_mut().zip(inputs.chunks(self.columns)) {
-                        *output = dot(&weights, input);
+            .for_each_init(
+                || vec![0.0; self.columns],
+                |weights, (task, outputs)| {
+                    for (index, outputs) in outputs.chunks_exact_mut(count).enumerate() {
+                        self.decode_row(task * ROWS_PER_TASK + index, weights);
+                        for (output, input) in outputs.iter_mut().zip(inputs.chunks(self.columns)) {
+                            *output = dot(weights, input);
+                        }
                     }
-                }
-            });
+                },
+            );
         if count == 1 {
             return by_row;
         }
 
         let mut by_input = vec![0.0; by_row.len()];
-        for (index, output) in by_input.iter_mut().enumerate() {
-            let (input, row) = (index / self.rows, index % self.rows);
-            *output = by_row[row * count + input];
+        for (input, outputs) in by_input.chunks_exact_mut(self.rows).enumerate() {
+            for (output, row) in outputs.iter_mut().zip(by_row.chunks_exact(count)) {
+                *output = row[input];
+            }
         }
         by_input
+    }
+
+    fn packed_vector<const BYTES: usize>(
+        &self,
+        input: &[f32],
+        decode: impl Fn(&[u8], &mut [f32]) + Sync,
+    ) -> Vec<f32> {
+        self.packed
+            .par_chunks_exact(self.row_bytes)
+            .with_min_len(ROWS_PER_TASK)
+            .map(|row| {
+                let mut sums = [0.0f32; 8];
+                let mut values = [0.0f32; 256];
+                for (block, x) in row
+                    .as_chunks::<BYTES>()
+                    .0
+                    .iter()
+                    .zip(input.as_chunks::<256>().0)
+                {
+                    decode(block, &mut values);
+                    for (w, x) in values.as_chunks::<8>().0.iter().zip(x.as_chunks::<8>().0) {
+                        for j in 0..8 {
+                            sums[j] += w[j] * x[j];
+                        }
+                    }
+                }
+                sums.iter().sum()
+            })
+            .collect()
     }
 
     fn decode_row(&self, index: usize, values: &mut [f32]) {
@@ -101,6 +144,24 @@ impl Matrix {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn packed_vector_matches_prefill_for_mixed_blocks() {
+        for (encoding, bytes) in [(Encoding::Q4_K, 144), (Encoding::Q6_K, 210)] {
+            let mut packed: Vec<u8> = (0..33 * 3 * bytes).map(|i| (i * 37) as u8).collect();
+            for block in packed.chunks_exact_mut(bytes) {
+                if bytes == 144 {
+                    block[..4].copy_from_slice(&[0, 48, 0, 40]);
+                } else {
+                    block[208..].copy_from_slice(&[0, 40]);
+                }
+            }
+            let matrix = Matrix::new(encoding, 768, 33, packed).unwrap();
+            let x: Vec<f32> = (0..768).map(|i| (i as f32).sin()).collect();
+            let reference = matrix.multiply(&x.repeat(2));
+            assert_eq!(matrix.multiply(&x), reference[..33]);
+        }
+    }
 
     #[test]
     fn several_inputs_give_the_same_result_as_one_at_a_time() {
