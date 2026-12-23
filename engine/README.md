@@ -5,7 +5,7 @@ Velune can launch a private local inference server. The design target is to run 
 used weights on a GPU and fetch selected experts from host memory or the original model file.
 
 This folder documents how the engine connects to Velune and holds the source of a **new engine that is being written
-from scratch**. The new engine cannot chat yet and Velune does not use it. Sections 1 to 11 describe the existing
+from scratch**. The new engine has an experimental text-only chat worker. Velune still uses its installed provider. Sections 1 to 11 describe the existing
 integration, which works only with an engine that is already installed. See [Source code](#12-source-code).
 
 | | |
@@ -386,6 +386,15 @@ cargo run --release --locked --bin velune-engine -- predict crates/fixtures/data
 
 If this checkout is inside a synced folder such as OneDrive, set `CARGO_TARGET_DIR` to a folder outside it first.
 
+### Model profiles in this workspace
+
+The original LFM2 MoE path supports token prediction and has an experimental LFM2 chat template.
+The additional `llama` MoE path accepts bias-free, full-attention models with grouped query attention,
+adjacent rotary pairs, normalized selected softmax weights and separate gate, up and down expert
+tensors. Use `predict` or `serve-tokens` with that profile. Dense variants, sliding windows,
+rotary scaling and extra tensors are rejected. The new profile still needs numerical comparison
+with a reference model before use. The existing CLI provider selection remains unchanged.
+
 ### CPU prediction and memory limits
 
 The fixture command should return generated token IDs `[6, 30]`. The first prediction comes from the last prompt
@@ -412,6 +421,17 @@ When memory falls below the reserve, the cache releases older experts and measur
 eight passes. The final pass drops all remaining host experts if necessary. Four healthy samples with
 32 MiB of spare headroom allow a gradual increase up to the original plan.
 
+The decoder accumulates Q4_K and Q6_K dot products from packed bytes. During routed computation a
+single background reader can fetch the next selected expert in the same layer. The engine reserves
+the incoming weights before reading. When the current and next expert cannot both fit it reads
+synchronously. Use `--prefetch=off` for a comparison. The eviction order gives reused weights a
+bounded priority bonus. The memory pressure controls can still release every host expert.
+
+`read_seconds` includes background reads that overlap with computation. Avoid adding it to decode
+time. `prefetch_wait_seconds` measures the time spent waiting for those reads.
+`prefetch_discards` counts completed reads released before first use, and `evictions` counts host
+cache removals under pressure or to make room. The OS may serve these reads from its file cache.
+
 ### Optional GPU expert execution
 
 Run `cargo build --release --locked --features gpu`. Add `--gpu-mib=256` to `predict` or `serve-tokens`.
@@ -420,11 +440,18 @@ weights. Leave extra VRAM for the driver, temporary buffers and transfers. Host 
 
 Slots are distributed across routed layers in rounds. The first experts selected fill their layer's
 slots and stay until the model closes. A successful upload releases the host copy. A failed upload
-stops new promotions and keeps the host copy. Other experts use the host LRU cache backed by the
+stops new promotions and keeps the host copy. Other experts use the frequency-aware host cache backed by the
 original file. The working set warning compares one token's upper bound with both budgets.
 Actual reuse depends on routing. Check `device_hits`, `device_forwards` and `device_fallbacks`.
-The three projections and gated activation share one GPU submission and one result transfer per
-expert batch. Routing and attention run on CPU. Transfers can cost more than the saved computation.
+Resident experts from a layer share a GPU submission and readback in groups of up to eight experts
+and 256 routed rows. Compare `device_submissions` with `device_forwards`. Each newly promoted
+expert runs separately on its first use. Routing and attention run on CPU.
+
+`--gpu-shared=on` enables GPU execution for whole dense feed-forward blocks shared by all tokens.
+At most one quarter of `--gpu-mib` goes to these weights, while preserving room for an expert.
+The original host weights remain allocated. `shared_bytes` and `shared_forwards` track placement
+and execution. This option has no effect on a model without dense feed-forward layers.
+Transfers can cost more than the saved computation.
 
 On a discrete GPU run `cargo test --release --workspace --all-features --locked -- --include-ignored`
 to compare packed projection results and mixed placement with CPU scores.
@@ -443,6 +470,37 @@ Each request starts with empty sequence state. Malformed requests return an erro
 The worker exits on EOF, a line over 1 MiB or five minutes of inactivity between requests.
 There is no network listener. The installed chat provider still requires its separate serving API.
 
+### Experimental text chat
+
+`serve-chat <file> --context=2048 --memory-mib=3000` uses the same private pipes and lifetime as
+`serve-tokens`. The worker reads the embedded LFM2 byte BPE vocabulary and merges. A fixed ChatML
+template inserts the beginning token, role delimiters and assistant prefix. Model-supplied template
+code is never executed. Tokenizer and template parity still require validation.
+
+```json
+{"messages":[{"role":"user","content":"Explain the plan."}],"max_tokens":64,"temperature":0}
+```
+
+Send one line after readiness. Each response line contains a text delta, an error or a final
+`done` record with token counts. Supply the complete history on each request. An optional system
+message may precede alternating user and assistant messages ending with the user. Only greedy text
+is supported. Tool calls, images, template delimiters inside messages and unsupported sampling
+options are rejected. The request limit is 1 MiB. Use explicit context and completion limits.
+
+The separate Python bridge binds to 127.0.0.1 and prints the selected port at startup. Supply a
+fresh bearer credential via `VELUNE_CHAT_TOKEN`. Keep it private. Run from the engine directory.
+
+```powershell
+$env:VELUNE_CHAT_TOKEN = python -c "import secrets; print(secrets.token_urlsafe(32))"
+python tools/chat_server.py --engine $exe --model $blob --alias local-lfm2 --context 2048 --memory-mib 3000
+```
+
+Use an Authorization bearer header with the same credential on `GET /v1/models` and
+`POST /v1/chat/completions`. Include `"model":"local-lfm2"` in the HTTP request and set
+`"stream":true` for server-sent events. The bridge accepts one request at a time and starts a fresh
+worker after idle expiry. It does not implement the installed provider's management endpoints.
+Keep the installed provider in place while evaluating this separate bridge.
+
 ### Comparing local runtimes
 
 Use a release build and a local Ollama tag that points to the same model file. Close other inference sessions
@@ -451,6 +509,13 @@ first. The benchmark uses Python with psutil and runs the bundled tokenizer on l
 ```powershell
 python tools/benchmark_local.py --server $server --model $blob --tag lfm2.5:24b --engine $exe --prompt $prompt --out $privateDirectory --rounds 3
 ```
+
+Add `--arms 3000 --gpu-sweep` to collect a CPU reference and 1024, 2048, 4096 and 6144 MiB
+GPU trials per round. GPU trials require sufficient measured NVML headroom, including 512 MiB
+for scratch and a 15% device reserve. Skips and token mismatches are recorded. GPU readings
+cover all activity on the device. An unavailable reading is distinct from measured zero use.
+Use `--gpu-shared` to include shared feed-forward weights or `--prefetch off` to disable read-ahead.
+Use a fresh output directory for each comparison.
 
 The prompt file should contain the raw template and user text. Each trial requests 64 tokens with greedy decoding.
 The default arms use automatic Ollama placement, CPU-only Ollama and CPU prediction at 3000 and 1000 MiB.
