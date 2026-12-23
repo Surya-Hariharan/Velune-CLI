@@ -454,6 +454,10 @@ python tools/benchmark_local.py --server $server --model $blob --tag lfm2.5:24b 
 
 The prompt file should contain the raw template and user text. Each trial requests 64 tokens with greedy decoding.
 The default arms use automatic Ollama placement, CPU-only Ollama and CPU prediction at 3000 and 1000 MiB.
+Add `--gpu-mib 256` to exercise GPU experts in a separate engine run. The benchmark skips Ollama arms
+when estimated free memory would leave less than the host reserve, device reserve or 1 GiB of scratch.
+Only automatic placement gets credit for free VRAM, using optional NVML readings from a single GPU.
+This preflight cannot guarantee actual placement or prevent pressure during a run.
 Automatic placement can mix CPU and GPU. Inspect the actual placement before making GPU speed claims.
 The tokenizer reads the model before the first trial, and filesystem cache state is uncontrolled. Each engine
 trial launches a fresh process. Ollama is asked to unload at the end of each request. Treat short generations,

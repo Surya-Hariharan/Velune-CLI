@@ -1,4 +1,4 @@
-"""Compare a local Ollama model with CPU predict. Requires psutil.
+"""Compare a local Ollama model with predict. Requires psutil.
 
 Run with a matching model blob, Ollama tag, bundled llama-server, engine
 binary and a raw prompt file. Use a private output directory for text and IDs.
@@ -27,9 +27,43 @@ def ollama(route, body=None):
         return json.load(response)
 
 
+def usable_vram():
+    """Conservative single-device estimate. No credit for unknown hardware."""
+    try:
+        import pynvml as nv
+    except ImportError:
+        return 0
+    try:
+        nv.nvmlInit()
+        try:
+            best = 0
+            for index in range(nv.nvmlDeviceGetCount()):
+                info = nv.nvmlDeviceGetMemoryInfo(nv.nvmlDeviceGetHandleByIndex(index))
+                best = max(best, info.free - info.total * 15 // 100)
+            return best
+        finally:
+            nv.nvmlShutdown()
+    except (nv.NVMLError, OSError):
+        return 0
+
+
+def ollama_fits(arm, size, memory):
+    # Reserve host RAM even for fully offloaded models. Leave room for KV and scratch.
+    host = memory.available - max(1 << 30, memory.total * 15 // 100)
+    device = usable_vram() if arm == "ollama_auto" else 0
+    return host >= 512 * MIB and size + (1 << 30) <= host + device
+
+
 def benchmark(args, arm, text, ids):
     process = None
-    before = psutil.virtual_memory().available // MIB
+    memory = psutil.virtual_memory()
+    before = memory.available // MIB
+    if arm.startswith("ollama") and not ollama_fits(arm, Path(args.model).stat().st_size, memory):
+        return {
+            "arm": arm,
+            "start_free_mib": before,
+            "skipped": "Insufficient estimated memory headroom",
+        }
     data = {"rss_mib": 0, "low_free_mib": before, "start_free_mib": before}
     stopped = threading.Event()
 
@@ -95,6 +129,8 @@ def benchmark(args, arm, text, ids):
             ]
             if arm != "default":
                 cmd.append("--memory-mib=" + str(int(arm)))
+            if args.gpu_mib:
+                cmd.append(f"--gpu-mib={args.gpu_mib}")
             process = psutil.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             stdout, stderr = process.communicate(timeout=420)
             if process.returncode:
@@ -107,6 +143,8 @@ def benchmark(args, arm, text, ids):
                 decode=r["decode_seconds"],
                 prompt=r["prompt_seconds"],
                 ids=r["generated"],
+                device=r.get("device"),
+                gpu_mib=args.gpu_mib,
                 memory=r["memory"],
                 experts=r["experts"],
             )
@@ -131,7 +169,12 @@ def main():
         p.add_argument("--" + field, required=True)
     p.add_argument("--arms", nargs="+", default=["ollama_auto", "ollama_cpu", "3000", "1000"])
     p.add_argument("--rounds", type=int, default=1)
+    p.add_argument("--gpu-mib", type=int, default=0, help="Expert weight cap for engine arms")
     args = p.parse_args()
+    args.engine = str(Path(args.engine).resolve(strict=True))
+    args.server = str(Path(args.server).resolve(strict=True))
+    if not 0 <= args.gpu_mib < 2**32:
+        p.error("GPU budget must be a nonnegative 32-bit integer")
     if args.rounds < 1:
         p.error("Choose a positive round count")
     for arm in args.arms:
