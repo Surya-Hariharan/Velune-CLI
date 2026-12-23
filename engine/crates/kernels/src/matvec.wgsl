@@ -48,6 +48,12 @@ fn main(@builtin(workgroup_id) group:vec3<u32>, @builtin(local_invocation_index)
     if lane==0u {
         var value=0.0;
         for(var i=0u; i<8u; i++) { value+=partial[i]; }
-        y[group.y*shape.y+group.x]=value;
+        let index = group.y*shape.y+group.x;
+        // The up pass consumes the gate result at the same unique index.
+        if shape.w == 1u {
+            let gate = y[index];
+            value = gate * (1.0 / (1.0 + exp(-gate))) * value;
+        }
+        y[index]=value;
     }
 }

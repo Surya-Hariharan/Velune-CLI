@@ -423,8 +423,8 @@ slots and stay until the model closes. A successful upload releases the host cop
 stops new promotions and keeps the host copy. Other experts use the host LRU cache backed by the
 original file. The working set warning compares one token's upper bound with both budgets.
 Actual reuse depends on routing. Check `device_hits`, `device_forwards` and `device_fallbacks`.
-The three projections use synchronous GPU dispatch. Activation, routing and attention run on CPU.
-Transfers can cost more than the saved computation.
+The three projections and gated activation share one GPU submission and one result transfer per
+expert batch. Routing and attention run on CPU. Transfers can cost more than the saved computation.
 
 On a discrete GPU run `cargo test --release --workspace --all-features --locked -- --include-ignored`
 to compare packed projection results and mixed placement with CPU scores.

@@ -90,30 +90,78 @@ impl Gpu {
     }
 
     pub fn multiply(&self, m: &Resident, x: &[f32]) -> Result<Vec<f32>> {
+        let count = self.batch(m, x)?;
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        let input = self.buffer(bytemuck::cast_slice(x), Usage::STORAGE);
+        let output = self.output(m, count);
+        self.project(&mut encoder, m, &input, &output, false);
+        self.finish(encoder, output)
+    }
+
+    /// Keep the intermediate activations on the device. Each compute pass
+    /// completes its writes before the following pass reads those activations.
+    pub fn expert(
+        &self,
+        gate: &Resident,
+        up: &Resident,
+        down: &Resident,
+        x: &[f32],
+    ) -> Result<Vec<f32>> {
+        if gate.shape[..2] != up.shape[..2]
+            || gate.shape[1] != down.shape[0]
+            || gate.shape[0] != down.shape[1]
+        {
+            return Err(EngineError::invalid_request(
+                "incompatible expert dimensions",
+            ));
+        }
+        let count = self.batch(gate, x)?;
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        let input = self.buffer(bytemuck::cast_slice(x), Usage::STORAGE);
+        let hidden = self.output(gate, count);
+        let output = self.output(down, count);
+        self.project(&mut encoder, gate, &input, &hidden, false);
+        self.project(&mut encoder, up, &input, &hidden, true);
+        self.project(&mut encoder, down, &hidden, &output, false);
+        self.finish(encoder, output)
+    }
+
+    fn batch(&self, m: &Resident, x: &[f32]) -> Result<u32> {
         let cols = m.shape[0] as usize;
         let count = x.len() / cols;
-        let len = count as u64 * u64::from(m.shape[1]) * 4;
-        let max = self.device.limits().max_storage_buffer_binding_size;
+        let max = self.device.limits().max_storage_buffer_binding_size as usize;
         if !x.len().is_multiple_of(cols)
             || !(1..=256).contains(&count)
-            || len > u64::from(max)
-            || std::mem::size_of_val(x) > max as usize
+            || count * m.shape[1] as usize * 4 > max
+            || std::mem::size_of_val(x) > max
         {
             return Err(EngineError::invalid_request("invalid GPU batch size"));
         }
-        let input = self.buffer(bytemuck::cast_slice(x), Usage::STORAGE);
-        let shape = self.buffer(bytemuck::cast_slice(&m.shape), Usage::UNIFORM);
-        let allocate = |usage| {
-            self.device.create_buffer(&wgpu::BufferDescriptor {
-                label: None,
-                size: len,
-                usage,
-                mapped_at_creation: false,
-            })
-        };
-        let output = allocate(Usage::STORAGE | Usage::COPY_SRC);
-        let readback = allocate(Usage::MAP_READ | Usage::COPY_DST);
-        let buffers = [&m.weights, &input, &output, &shape];
+        Ok(count as u32)
+    }
+
+    fn output(&self, m: &Resident, count: u32) -> Buffer {
+        self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: u64::from(count) * u64::from(m.shape[1]) * 4,
+            usage: Usage::STORAGE | Usage::COPY_SRC,
+            mapped_at_creation: false,
+        })
+    }
+
+    fn project(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        m: &Resident,
+        input: &Buffer,
+        output: &Buffer,
+        gated: bool,
+    ) {
+        let mut dimensions = m.shape;
+        dimensions[3] = u32::from(gated);
+        let shape = self.buffer(bytemuck::cast_slice(&dimensions), Usage::UNIFORM);
+        let count = output.size() / (u64::from(m.shape[1]) * 4);
+        let buffers = [&m.weights, input, output, &shape];
         let entries: Vec<_> = buffers
             .iter()
             .enumerate()
@@ -127,13 +175,20 @@ impl Gpu {
             layout: &self.pipeline.get_bind_group_layout(0),
             entries: &entries,
         });
-        let mut encoder = self.device.create_command_encoder(&Default::default());
-        {
-            let mut pass = encoder.begin_compute_pass(&Default::default());
-            pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &group, &[]);
-            pass.dispatch_workgroups(m.shape[1], count as u32, 1);
-        }
+        let mut pass = encoder.begin_compute_pass(&Default::default());
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &group, &[]);
+        pass.dispatch_workgroups(m.shape[1], count as u32, 1);
+    }
+
+    fn finish(&self, mut encoder: wgpu::CommandEncoder, output: Buffer) -> Result<Vec<f32>> {
+        let len = output.size();
+        let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: len,
+            usage: Usage::MAP_READ | Usage::COPY_DST,
+            mapped_at_creation: false,
+        });
         encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, len);
         self.queue.submit([encoder.finish()]);
         let (tx, rx) = std::sync::mpsc::channel();
@@ -153,6 +208,39 @@ impl Gpu {
 mod tests {
     use super::*;
     use artifacts::Encoding;
+
+    #[test]
+    #[ignore = "requires a discrete GPU"]
+    fn gated_batch_keeps_intermediate_rows_on_device() {
+        let gpu = Gpu::open().unwrap();
+        let matrix = |cols: usize, rows: usize, seed: usize| {
+            let bytes = (0..cols * rows)
+                .flat_map(|i| (((i * seed % 31) as f32 - 15.0) / 32.0).to_le_bytes())
+                .collect();
+            Matrix::new(Encoding::F32, cols, rows, bytes).unwrap()
+        };
+        let gate = matrix(12, 16, 7);
+        let up = matrix(12, 16, 3);
+        let down = matrix(16, 12, 5);
+        let input = (0..36).map(|i| (i as f32 - 16.0) / 8.0).collect::<Vec<_>>();
+        let mut hidden = gate.multiply(&input);
+        for (v, a) in hidden.iter_mut().zip(up.multiply(&input)) {
+            *v = crate::silu(*v) * a;
+        }
+        let expected = down.multiply(&hidden);
+        let actual = gpu
+            .expert(
+                &gpu.upload(&gate).unwrap(),
+                &gpu.upload(&up).unwrap(),
+                &gpu.upload(&down).unwrap(),
+                &input,
+            )
+            .unwrap();
+        assert_eq!(actual.len(), expected.len());
+        for (a, b) in actual.iter().zip(expected) {
+            assert!((a - b).abs() < 1e-5, "{a} vs {b}");
+        }
+    }
     #[test]
     #[ignore = "requires a discrete GPU"]
     fn compare_gpu_projections() {

@@ -32,11 +32,7 @@ pub(crate) mod device {
             })
         }
         pub fn forward(&self, gpu: &Gpu, x: &[f32]) -> Result<Vec<f32>> {
-            let mut inner = gpu.multiply(&self.gate, x)?;
-            for (value, up) in inner.iter_mut().zip(gpu.multiply(&self.up, x)?) {
-                *value = silu(*value) * up;
-            }
-            gpu.multiply(&self.down, &inner)
+            gpu.expert(&self.gate, &self.up, &self.down, x)
         }
     }
 }
