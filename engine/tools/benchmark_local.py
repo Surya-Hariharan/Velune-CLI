@@ -64,6 +64,12 @@ def benchmark(args, arm, text, ids):
             "start_free_mib": before,
             "skipped": "Insufficient estimated memory headroom",
         }
+    if not arm.startswith("ollama") and args.gpu_mib and (args.gpu_mib + 512) * MIB > usable_vram():
+        return {
+            "arm": arm,
+            "gpu_mib": args.gpu_mib,
+            "skipped": "Insufficient measured GPU headroom",
+        }
     data = {"rss_mib": 0, "low_free_mib": before, "start_free_mib": before}
     stopped = threading.Event()
 
@@ -73,6 +79,8 @@ def benchmark(args, arm, text, ids):
             data["low_free_mib"] = min(data["low_free_mib"], free)
             if process:
                 try:
+                    cpu = process.cpu_times()
+                    data["cpu_seconds"] = cpu.user + cpu.system
                     memory = process.memory_info()
                     rss = memory.rss // MIB
                     data["rss_mib"] = max(data["rss_mib"], rss)
@@ -129,6 +137,7 @@ def benchmark(args, arm, text, ids):
             ]
             if arm != "default":
                 cmd.append("--memory-mib=" + str(int(arm)))
+            cmd.append(f"--prefetch={args.prefetch}")
             if args.gpu_mib:
                 cmd.append(f"--gpu-mib={args.gpu_mib}")
             process = psutil.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -169,10 +178,16 @@ def main():
         p.add_argument("--" + field, required=True)
     p.add_argument("--arms", nargs="+", default=["ollama_auto", "ollama_cpu", "3000", "1000"])
     p.add_argument("--rounds", type=int, default=1)
+    p.add_argument(
+        "--gpu-sweep", action="store_true", help="Compare CPU and 1, 2, 4, 6 GiB placement"
+    )
+    p.add_argument("--prefetch", choices=["on", "off"], default="on")
     p.add_argument("--gpu-mib", type=int, default=0, help="Expert weight cap for engine arms")
     args = p.parse_args()
     args.engine = str(Path(args.engine).resolve(strict=True))
     args.server = str(Path(args.server).resolve(strict=True))
+    if args.gpu_sweep and args.gpu_mib:
+        p.error("Choose --gpu-sweep or --gpu-mib")
     if not 0 <= args.gpu_mib < 2**32:
         p.error("GPU budget must be a nonnegative 32-bit integer")
     if args.rounds < 1:
@@ -203,22 +218,35 @@ def main():
     (out / "tokens.json").write_text(json.dumps(ids))
     metadata = {
         "prompt_sha256": hashlib.sha256(text.encode()).hexdigest(),
+        "prefetch": args.prefetch,
         "model_bytes": Path(args.model).stat().st_size,
         "engine_sha256": hashlib.sha256(Path(args.engine).read_bytes()).hexdigest(),
         "ollama": ollama("version")["version"],
     }
     (out / "run.json").write_text(json.dumps(metadata, indent=2))
     print(len(ids), "prompt tokens", flush=True)
+    budgets = [0, 1024, 2048, 4096, 6144] if args.gpu_sweep else [args.gpu_mib]
     for i in range(args.rounds):
         for arm in args.arms:
-            row = benchmark(args, arm, text, ids)
-            with (out / "trials.jsonl").open("a", encoding="utf-8") as f:
-                f.write(json.dumps(dict(round=i + 1, tag=args.tag, **row)) + "\n")
-            print(
-                {k: v for k, v in row.items() if k not in ("text", "ids", "experts", "memory")},
-                flush=True,
-            )
-            time.sleep(3)
+            reference = None
+            for budget in [0] if arm.startswith("ollama") else budgets:
+                args.gpu_mib = budget
+                row = benchmark(args, arm, text, ids)
+                if "ids" in row and "error" not in row:
+                    if not budget:
+                        reference = row["ids"]
+                    elif args.gpu_sweep:
+                        row["matches_cpu"] = None if reference is None else reference == row["ids"]
+                        if row["matches_cpu"] is False:
+                            row["error"] = "Output differs from CPU reference"
+                row.update(round=i + 1, tag=args.tag, gpu_mib=budget)
+                with (out / "trials.jsonl").open("a", encoding="utf-8") as f:
+                    f.write(json.dumps(row) + "\n")
+                print(
+                    {k: v for k, v in row.items() if k not in ("text", "ids", "experts", "memory")},
+                    flush=True,
+                )
+                time.sleep(3)
 
 
 if __name__ == "__main__":
