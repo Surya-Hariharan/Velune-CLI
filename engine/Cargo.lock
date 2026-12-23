@@ -68,6 +68,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "executor"
+version = "0.1.0"
+dependencies = [
+ "artifacts",
+ "contracts",
+ "families",
+ "fixtures",
+ "kernels",
+ "rayon",
+ "serde_json",
+]
+
+[[package]]
 name = "families"
 version = "0.1.0"
 dependencies = [

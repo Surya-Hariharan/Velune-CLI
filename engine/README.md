@@ -360,6 +360,7 @@ A Rust workspace. Each crate has one job and may only use the crates above it in
 | [artifacts](crates/artifacts/src) | Reads model files: header, tensor positions, encodings |
 | [families](crates/families/src) | Describes a model: layers, sizes and tensors. One file for each model family |
 | [kernels](crates/kernels/src) | Arithmetic: unpacks weights, multiplies matrices, activations |
+| [executor](crates/executor/src) | Runs a model on the processor, one file for each part of a layer |
 | [service](crates/service/src) | The `velune-engine` program |
 | [fixtures](crates/fixtures/src) | Writes small model files for tests only |
 
@@ -383,3 +384,7 @@ If this checkout is inside a synced folder such as OneDrive, set `CARGO_TARGET_D
 An error names its category, then the place from the outside in: file, tensor, detail. For example
 `UNSUPPORTED: model.gguf: tensor blk.3.ffn_up_exps.weight: encoding 41 is not known`. Search the source for the last
 part to find the check that failed.
+
+A wrong calculation is found the same way. `crates/executor/tests/tiny_model.rs` compares every stage of every layer with
+the results of a second implementation, [tools/tiny_model.py](tools/tiny_model.py), and stops at the first difference.
+For example, `2.expert_weights[0]` is the first expert weight in layer 2, so the cause is in `routed.rs`.

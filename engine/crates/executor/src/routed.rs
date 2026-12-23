@@ -1,0 +1,147 @@
+//! A mixture of experts: a router picks a few experts for each token, and only those run.
+
+use std::collections::BTreeMap;
+
+use artifacts::Blob;
+use contracts::{EngineError, ErrorCode, Result};
+use families::{ExpertSpec, RoutedSpec};
+use kernels::{Matrix, all_finite, sigmoid, top_k};
+
+use crate::feed_forward::Dense;
+use crate::observer::Observer;
+use crate::weights::{load_matrix, load_values};
+
+/// Keeps a division safe when every chosen score is almost zero.
+const SMALLEST_SUM: f32 = 6.103_515_6e-5;
+
+pub struct Routed {
+    router: Matrix,
+    selection_bias: Vec<f32>,
+    used: usize,
+    scale: f32,
+    experts: Vec<ExpertSpec>,
+}
+
+/// The experts of one token, best first, and how much each one counts.
+struct Route {
+    experts: Vec<usize>,
+    weights: Vec<f32>,
+}
+
+impl Routed {
+    /// Loads the router. Experts are read when a token needs them.
+    pub fn load(blob: &Blob, spec: RoutedSpec) -> Result<Self> {
+        Ok(Self {
+            router: load_matrix(blob, &spec.router)?,
+            selection_bias: load_values(blob, &spec.selection_bias)?,
+            used: spec.used,
+            scale: spec.scale,
+            experts: spec.experts,
+        })
+    }
+
+    pub fn forward(
+        &self,
+        x: &[f32],
+        blob: &Blob,
+        layer: usize,
+        observer: &mut dyn Observer,
+    ) -> Result<Vec<f32>> {
+        let routes = self.choose(x)?;
+        report(&routes, layer, observer)?;
+        let results = self.run_experts(x, &routes, blob)?;
+        Ok(self.combine(&routes, &results))
+    }
+
+    fn choose(&self, x: &[f32]) -> Result<Vec<Route>> {
+        let scores = self.router.multiply(x);
+        if !all_finite(&scores) {
+            return Err(EngineError::new(
+                ErrorCode::ExecutionFailed,
+                "the router gave a score that is not a number",
+            ));
+        }
+        Ok(scores
+            .chunks_exact(self.router.rows())
+            .map(|scores| self.choose_for_token(scores))
+            .collect())
+    }
+
+    fn choose_for_token(&self, scores: &[f32]) -> Route {
+        let scores: Vec<f32> = scores.iter().copied().map(sigmoid).collect();
+        // The bias spreads work between experts. It must not change how much a result counts.
+        let ranked: Vec<f32> = scores
+            .iter()
+            .zip(&self.selection_bias)
+            .map(|(score, bias)| score + bias)
+            .collect();
+        let experts = top_k(&ranked, self.used);
+        let sum: f32 = experts.iter().map(|&expert| scores[expert]).sum();
+        let weights = experts
+            .iter()
+            .map(|&expert| scores[expert] / sum.max(SMALLEST_SUM) * self.scale)
+            .collect();
+        Route { experts, weights }
+    }
+
+    /// Runs each needed expert once, for all tokens that chose it.
+    ///
+    /// The result has a place for every (token, rank), where rank is the expert's place in the
+    /// token's route.
+    fn run_experts(&self, x: &[f32], routes: &[Route], blob: &Blob) -> Result<Vec<f32>> {
+        let width = self.router.columns();
+        let mut users: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
+        for (token, route) in routes.iter().enumerate() {
+            for (rank, &expert) in route.experts.iter().enumerate() {
+                users.entry(expert).or_default().push((token, rank));
+            }
+        }
+
+        let mut results = vec![0.0; routes.len() * self.used * width];
+        for (expert, users) in users {
+            let inputs: Vec<f32> = users
+                .iter()
+                .flat_map(|&(token, _)| &x[token * width..][..width])
+                .copied()
+                .collect();
+            let outputs = Dense::load(blob, &self.experts[expert])?.forward(&inputs);
+            for (&(token, rank), output) in users.iter().zip(outputs.chunks_exact(width)) {
+                let place = (token * self.used + rank) * width;
+                results[place..place + width].copy_from_slice(output);
+            }
+        }
+        Ok(results)
+    }
+
+    /// Adds up each token's results in the order of its route. The order in which experts ran
+    /// therefore never changes the sum.
+    fn combine(&self, routes: &[Route], results: &[f32]) -> Vec<f32> {
+        let width = self.router.columns();
+        let mut output = vec![0.0; routes.len() * width];
+        let tokens = output
+            .chunks_exact_mut(width)
+            .zip(results.chunks_exact(self.used * width));
+        for ((sum, results), route) in tokens.zip(routes) {
+            for (result, weight) in results.chunks_exact(width).zip(&route.weights) {
+                for (sum, value) in sum.iter_mut().zip(result) {
+                    *sum += weight * value;
+                }
+            }
+        }
+        output
+    }
+}
+
+fn report(routes: &[Route], layer: usize, observer: &mut dyn Observer) -> Result<()> {
+    let chosen: Vec<f32> = routes
+        .iter()
+        .flat_map(|route| route.experts.iter().map(|&expert| expert as f32))
+        .collect();
+    observer.stage(layer, "chosen_experts", &chosen)?;
+    let weights: Vec<f32> = routes
+        .iter()
+        .flat_map(|route| &route.weights)
+        .copied()
+        .collect();
+    observer.stage(layer, "expert_weights", &weights)
+}

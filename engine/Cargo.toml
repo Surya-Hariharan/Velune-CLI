@@ -11,6 +11,7 @@ publish = false
 [workspace.dependencies]
 artifacts = { path = "crates/artifacts" }
 contracts = { path = "crates/contracts" }
+executor = { path = "crates/executor" }
 families = { path = "crates/families" }
 fixtures = { path = "crates/fixtures" }
 kernels = { path = "crates/kernels" }

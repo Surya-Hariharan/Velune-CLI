@@ -22,6 +22,12 @@ pub enum ErrorCode {
     Unsupported,
     /// Reading a file failed.
     Io,
+    /// There is not enough memory.
+    DoesNotFit,
+    /// The text is longer than the space reserved for it.
+    ContextExceeded,
+    /// The calculation failed.
+    ExecutionFailed,
 }
 
 impl ErrorCode {
@@ -31,6 +37,9 @@ impl ErrorCode {
             ErrorCode::InvalidArtifact => "INVALID_ARTIFACT",
             ErrorCode::Unsupported => "UNSUPPORTED",
             ErrorCode::Io => "IO",
+            ErrorCode::DoesNotFit => "DOES_NOT_FIT",
+            ErrorCode::ContextExceeded => "CONTEXT_EXCEEDED",
+            ErrorCode::ExecutionFailed => "EXECUTION_FAILED",
         }
     }
 }
