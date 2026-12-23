@@ -72,10 +72,14 @@ impl Routed {
     ) -> Result<Vec<f32>> {
         let routes = self.choose(x)?;
         report(&routes, layer, observer)?;
-        let results = self.run_experts(x, &routes, |expert, inputs| {
-            cache
-                .borrow_mut()
-                .execute((layer, expert), &self.experts[expert], blob, inputs)
+        let results = self.run_experts(x, &routes, |expert, inputs, next| {
+            cache.borrow_mut().execute(
+                (layer, expert),
+                &self.experts[expert],
+                blob,
+                inputs,
+                next.map(|i| ((layer, i), &self.experts[i])),
+            )
         })?;
         Ok(self.combine(&routes, &results))
     }
@@ -119,7 +123,7 @@ impl Routed {
         &self,
         x: &[f32],
         routes: &[Route],
-        execute: impl Fn(usize, &[f32]) -> Result<Vec<f32>>,
+        execute: impl Fn(usize, &[f32], Option<usize>) -> Result<Vec<f32>>,
     ) -> Result<Vec<f32>> {
         let width = self.router.columns();
         let mut users: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
@@ -130,13 +134,14 @@ impl Routed {
         }
 
         let mut results = vec![0.0; routes.len() * self.used * width];
-        for (expert, users) in users {
+        let mut jobs = users.into_iter().peekable();
+        while let Some((expert, users)) = jobs.next() {
             let inputs: Vec<f32> = users
                 .iter()
                 .flat_map(|&(token, _)| &x[token * width..][..width])
                 .copied()
                 .collect();
-            let outputs = execute(expert, &inputs)?;
+            let outputs = execute(expert, &inputs, jobs.peek().map(|(id, _)| *id))?;
             for (&(token, rank), output) in users.iter().zip(outputs.chunks_exact(width)) {
                 let place = (token * self.used + rank) * width;
                 results[place..place + width].copy_from_slice(output);

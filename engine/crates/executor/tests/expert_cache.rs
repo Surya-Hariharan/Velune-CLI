@@ -98,3 +98,23 @@ fn mixed_device_execution_matches_cpu_and_respects_both_limits() {
     assert_eq!(stats.device_forwards, stats.device_hits + 2);
     assert_eq!(stats.hits + stats.misses, 4 * TOKENS.len() as u64);
 }
+
+#[test]
+fn read_ahead_uses_cache_space_and_preserves_scores() {
+    let (expected, single) = run(EXPERT_BYTES);
+    assert_eq!(single.prefetch_reads, 0);
+    let (scores, overlapped) = run(2 * EXPERT_BYTES);
+    assert_eq!(scores, expected);
+    assert!(overlapped.prefetch_reads > 0);
+    assert!(overlapped.peak_bytes <= 2 * EXPERT_BYTES);
+    let model = load(2 * EXPERT_BYTES).unwrap();
+    model.set_prefetch(false);
+    let mut sequence = model.new_sequence(TOKENS.len()).unwrap();
+    for (&token, scores) in TOKENS.iter().zip(expected) {
+        assert_eq!(
+            model.advance(&mut sequence, &[token], &mut ()).unwrap(),
+            scores
+        );
+    }
+    assert_eq!(model.expert_stats().prefetch_reads, 0);
+}

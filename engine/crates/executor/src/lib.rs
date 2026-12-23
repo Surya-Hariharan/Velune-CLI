@@ -20,6 +20,7 @@ mod expert_cache;
 mod feed_forward;
 mod model;
 mod observer;
+mod prefetch;
 mod routed;
 mod sequence;
 mod short_conv;

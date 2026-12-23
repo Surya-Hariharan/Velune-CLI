@@ -99,6 +99,10 @@ impl Model {
         self.plan
     }
 
+    pub fn set_prefetch(&self, enabled: bool) {
+        self.experts.borrow_mut().set_prefetch(enabled);
+    }
+
     pub fn expert_stats(&self) -> ExpertStats {
         self.experts.borrow().stats()
     }

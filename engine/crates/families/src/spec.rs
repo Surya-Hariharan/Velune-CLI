@@ -72,7 +72,7 @@ pub enum FeedForward {
 }
 
 /// `down(silu(gate(x)) * up(x))`
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct DenseSpec {
     pub gate: Tensor,
     pub up: Tensor,

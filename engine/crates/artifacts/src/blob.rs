@@ -3,12 +3,13 @@
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use contracts::{Context, EngineError, Result};
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Blob {
-    file: File,
+    file: Arc<File>,
     path: PathBuf,
     len: u64,
 }
@@ -32,7 +33,7 @@ impl Blob {
             return Err(EngineError::invalid_request("not a regular file")).at(path.display());
         }
         Ok(Self {
-            file,
+            file: Arc::new(file),
             path: path.to_owned(),
             len: info.len(),
         })
@@ -74,11 +75,11 @@ impl Blob {
 
     #[cfg(windows)]
     fn read_at(&self, buffer: &mut [u8], offset: u64) -> io::Result<usize> {
-        std::os::windows::fs::FileExt::seek_read(&self.file, buffer, offset)
+        std::os::windows::fs::FileExt::seek_read(self.file.as_ref(), buffer, offset)
     }
 
     #[cfg(unix)]
     fn read_at(&self, buffer: &mut [u8], offset: u64) -> io::Result<usize> {
-        std::os::unix::fs::FileExt::read_at(&self.file, buffer, offset)
+        std::os::unix::fs::FileExt::read_at(self.file.as_ref(), buffer, offset)
     }
 }

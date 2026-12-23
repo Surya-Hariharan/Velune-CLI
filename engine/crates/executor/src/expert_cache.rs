@@ -48,6 +48,9 @@ pub type ExpertId = (usize, usize);
 pub struct ExpertCache {
     #[cfg(feature = "gpu")]
     device: Option<DeviceBank>,
+    reader: Option<crate::prefetch::Reader>,
+    pending: Option<(ExpertId, u64)>,
+    prefetch_enabled: bool,
     limit: u64,
     ceiling: u64,
     healthy_samples: u8,
@@ -76,6 +79,8 @@ pub struct ExpertStats {
     pub misses: u64,
     pub bytes_read: u64,
     pub read_time: Duration,
+    pub prefetch_wait: Duration,
+    pub prefetch_reads: u64,
     /// The most bytes the cache ever held.
     pub peak_bytes: u64,
     pub pressure_trims: u64,
@@ -102,6 +107,9 @@ impl ExpertCache {
         Ok(Self {
             #[cfg(feature = "gpu")]
             device: None,
+            reader: None,
+            pending: None,
+            prefetch_enabled: true,
             limit,
             ceiling: limit,
             healthy_samples: 0,
@@ -143,58 +151,125 @@ impl ExpertCache {
         Ok(name)
     }
 
+    pub fn set_prefetch(&mut self, enabled: bool) {
+        self.prefetch_enabled = enabled;
+    }
+
+    fn on_device(&self, id: ExpertId) -> bool {
+        #[cfg(feature = "gpu")]
+        if let Some(bank) = &self.device {
+            return bank.entries.contains_key(&id);
+        }
+        let _ = id;
+        false
+    }
+
+    fn schedule(&mut self, current: ExpertId, next: ExpertId, spec: &ExpertSpec, blob: &Blob) {
+        if !self.prefetch_enabled
+            || self.pending.is_some()
+            || self.entries.contains_key(&next)
+            || self.on_device(next)
+        {
+            return;
+        }
+        let bytes = expert_bytes(spec);
+        let pinned = self.entries.get(&current).map_or(0, |entry| entry.bytes);
+        if bytes + pinned > self.limit {
+            return;
+        }
+        if self.reader.is_none() {
+            self.reader = crate::prefetch::Reader::start().ok();
+        }
+        if self.reader.is_none() {
+            self.prefetch_enabled = false;
+            return;
+        }
+        self.trim_except(self.limit - bytes, Some(current));
+        self.used += bytes;
+        if self
+            .reader
+            .as_ref()
+            .is_some_and(|reader| reader.submit(blob, spec))
+        {
+            self.pending = Some((next, bytes));
+            self.stats.peak_bytes = self.stats.peak_bytes.max(self.used);
+        } else {
+            self.used -= bytes;
+            self.prefetch_enabled = false;
+        }
+    }
+
+    fn collect(&mut self) -> Result<()> {
+        if let Some((id, bytes)) = self.pending.take() {
+            let started = Instant::now();
+            let result = self.reader.as_ref().expect("active reader").finish();
+            self.stats.prefetch_wait += started.elapsed();
+            self.used -= bytes;
+            let (expert, elapsed) = result?;
+            self.stats.read_time += elapsed;
+            self.stats.prefetch_reads += 1;
+            self.insert(id, expert, bytes);
+        }
+        Ok(())
+    }
+
     pub fn execute(
         &mut self,
         id: ExpertId,
         spec: &ExpertSpec,
         blob: &Blob,
         inputs: &[f32],
+        next: Option<(ExpertId, &ExpertSpec)>,
     ) -> Result<Vec<f32>> {
-        #[cfg(feature = "gpu")]
-        if self.device.is_some() {
+        self.collect()?;
+        if self.on_device(id) {
             self.check_pressure()?;
-            let bank = self.device.as_ref().unwrap();
-            if let Some(expert) = bank.entries.get(&id) {
-                self.stats.hits += 1;
-                self.stats.device_hits += 1;
-                self.stats.device_forwards += 1;
-                return expert.forward(&bank.gpu, inputs);
+            self.stats.hits += 1;
+            self.stats.device_hits += 1;
+        } else {
+            self.get(id, spec, blob)?;
+            #[cfg(feature = "gpu")]
+            self.promote(id, spec);
+        }
+        if let Some((next_id, next_spec)) = next {
+            self.schedule(id, next_id, next_spec, blob);
+        }
+        #[cfg(feature = "gpu")]
+        if let Some(bank) = &self.device
+            && let Some(expert) = bank.entries.get(&id)
+        {
+            self.stats.device_forwards += 1;
+            let result = expert.forward(&bank.gpu, inputs);
+            if result.is_err() {
+                let _ = self.collect();
             }
-            // Charge packed bytes including four-byte GPU transfer alignment.
-            // Hold each expert in only one tier after the upload completes.
-            let bytes = [&spec.gate, &spec.up, &spec.down]
-                .iter()
-                .map(|m| m.bytes.next_multiple_of(4))
-                .sum::<u64>();
-            if bank.remaining[id.0] > 0
-                && bytes <= self.stats.device_budget - self.stats.device_bytes
-            {
-                self.get(id, spec, blob)?;
-                let bank = self.device.as_mut().unwrap();
-                let expert = match crate::feed_forward::device::Expert::upload(
-                    &bank.gpu,
-                    &self.entries[&id].expert,
-                ) {
-                    Ok(expert) => expert,
-                    Err(_) => {
-                        // Keep the host copy and avoid retrying a failed allocation on every token.
-                        bank.remaining.fill(0);
-                        self.stats.device_fallbacks += 1;
-                        return Ok(self.entries[&id].expert.forward(inputs));
-                    }
-                };
+            return result;
+        }
+        Ok(self.entries[&id].expert.forward(inputs))
+    }
+
+    #[cfg(feature = "gpu")]
+    fn promote(&mut self, id: ExpertId, spec: &ExpertSpec) {
+        let Some(bank) = &mut self.device else { return };
+        let bytes = [&spec.gate, &spec.up, &spec.down]
+            .iter()
+            .map(|m| m.bytes.next_multiple_of(4))
+            .sum::<u64>();
+        if bank.remaining[id.0] == 0 || bytes > self.stats.device_budget - self.stats.device_bytes {
+            return;
+        }
+        match crate::feed_forward::device::Expert::upload(&bank.gpu, &self.entries[&id].expert) {
+            Ok(expert) => {
                 bank.remaining[id.0] -= 1;
-                let entry = self.entries.remove(&id).expect("fresh cache entry");
-                self.used -= entry.bytes;
-                drop(entry);
-                let output = expert.forward(&bank.gpu, inputs)?;
+                self.used -= self.entries.remove(&id).expect("fresh cache entry").bytes;
                 self.stats.device_bytes += bytes;
-                self.stats.device_forwards += 1;
                 bank.entries.insert(id, expert);
-                return Ok(output);
+            }
+            Err(_) => {
+                bank.remaining.fill(0);
+                self.stats.device_fallbacks += 1;
             }
         }
-        Ok(self.get(id, spec, blob)?.forward(inputs))
     }
 
     /// Measure at layer and expert boundaries, never while an expert is borrowed.
@@ -268,8 +343,10 @@ impl ExpertCache {
         self.clock += 1;
         if self.entries.contains_key(&id) {
             let entry = self.entries.get_mut(&id).unwrap();
+            if entry.last_used != 0 {
+                self.stats.hits += 1;
+            }
             entry.last_used = self.clock;
-            self.stats.hits += 1;
             return Ok(&entry.expert);
         }
 
@@ -278,6 +355,12 @@ impl ExpertCache {
         let started = Instant::now();
         let expert = Dense::load(blob, spec)?;
         self.stats.read_time += started.elapsed();
+        self.insert(id, expert, bytes);
+        self.entries.get_mut(&id).unwrap().last_used = self.clock;
+        Ok(&self.entries[&id].expert)
+    }
+
+    fn insert(&mut self, id: ExpertId, expert: Dense, bytes: u64) {
         self.stats.misses += 1;
         self.stats.bytes_read += bytes;
 
@@ -286,15 +369,22 @@ impl ExpertCache {
         let entry = Entry {
             expert,
             bytes,
-            last_used: self.clock,
+            last_used: 0,
         };
         self.entries.insert(id, entry);
-        Ok(&self.entries[&id].expert)
     }
 
     fn trim_to(&mut self, target: u64) {
+        self.trim_except(target, None)
+    }
+
+    fn trim_except(&mut self, target: u64, pinned: Option<ExpertId>) {
         while self.used > target {
-            let oldest = self.entries.iter().min_by_key(|(_, entry)| entry.last_used);
+            let oldest = self
+                .entries
+                .iter()
+                .filter(|(id, _)| Some(**id) != pinned)
+                .min_by_key(|(_, entry)| entry.last_used);
             let (&id, _) = oldest.expect("nonzero cache usage requires an entry");
             if let Some(entry) = self.entries.remove(&id) {
                 self.used -= entry.bytes;

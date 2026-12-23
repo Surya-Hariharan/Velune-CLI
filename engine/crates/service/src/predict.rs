@@ -20,6 +20,7 @@ struct Options {
     count: usize,
     limits: Limits,
     gpu_mib: Option<u32>,
+    prefetch: bool,
 }
 
 pub fn predict(path: &Path, args: &[&str]) -> Result<String> {
@@ -32,6 +33,7 @@ pub fn predict(path: &Path, args: &[&str]) -> Result<String> {
         capacity,
         options.tokens.len(),
     )?;
+    runtime.model.set_prefetch(options.prefetch);
     runtime.generate(&options.tokens, options.count, true)
 }
 
@@ -46,7 +48,9 @@ pub(crate) struct Runtime {
 impl Runtime {
     pub fn server(path: &Path, args: &[&str], capacity: usize) -> Result<Self> {
         let options = Options::read(args, true)?;
-        Self::load(path, options.limits, options.gpu_mib, capacity, capacity)
+        let runtime = Self::load(path, options.limits, options.gpu_mib, capacity, capacity)?;
+        runtime.model.set_prefetch(options.prefetch);
+        Ok(runtime)
     }
 
     fn load(
@@ -170,6 +174,8 @@ impl Runtime {
                 "misses": experts.misses - before.misses,
                 "bytes_read": experts.bytes_read - before.bytes_read,
                 "read_seconds": (experts.read_time - before.read_time).as_secs_f64(),
+                "prefetch_reads": experts.prefetch_reads - before.prefetch_reads,
+                "prefetch_wait_seconds": (experts.prefetch_wait - before.prefetch_wait).as_secs_f64(),
                 "peak_bytes": experts.peak_bytes,
                 "pressure_trims": experts.pressure_trims - before.pressure_trims,
                 "pressure_recoveries": experts.pressure_recoveries - before.pressure_recoveries,
@@ -206,6 +212,7 @@ impl Options {
             count: 0,
             limits: Limits::default(),
             gpu_mib: None,
+            prefetch: true,
         };
         for arg in args {
             match arg.split_once('=') {
@@ -213,6 +220,8 @@ impl Options {
                     options.tokens = list.split(',').map(number).collect::<Result<_>>()?;
                 }
                 Some(("--count", count)) if !server => options.count = number(count)?,
+                Some(("--prefetch", "off")) => options.prefetch = false,
+                Some(("--prefetch", "on")) => options.prefetch = true,
                 Some(("--gpu-mib", mib)) => options.gpu_mib = Some(number(mib)?),
                 Some(("--memory-mib", mib)) => {
                     options.limits.most = Some(u64::from(number::<u32>(mib)?) << 20);
