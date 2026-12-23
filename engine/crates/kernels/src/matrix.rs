@@ -24,6 +24,10 @@ pub struct Matrix {
 }
 
 impl Matrix {
+    #[cfg(feature = "gpu")]
+    pub(crate) fn packed_data(&self) -> (&[u8], Encoding) {
+        (&self.packed, self.encoding)
+    }
     pub fn new(encoding: Encoding, columns: usize, rows: usize, packed: Vec<u8>) -> Result<Matrix> {
         let row_bytes = encoding.row_bytes(columns as u64)? as usize;
         if row_bytes.checked_mul(rows) != Some(packed.len()) {

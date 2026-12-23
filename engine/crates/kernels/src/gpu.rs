@@ -1,0 +1,194 @@
+//! Optional synchronous compute path for packed expert projections.
+use crate::Matrix;
+use contracts::{EngineError, ErrorCode, Result};
+use wgpu::util::DeviceExt;
+use wgpu::{Buffer, BufferUsages as Usage};
+
+pub struct Gpu {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    pipeline: wgpu::ComputePipeline,
+    pub name: String,
+}
+
+pub struct Resident {
+    weights: Buffer,
+    shape: [u32; 4],
+}
+
+fn failure(e: impl std::fmt::Display) -> EngineError {
+    EngineError::new(ErrorCode::ExecutionFailed, format!("GPU: {e}"))
+}
+
+impl Gpu {
+    pub fn open() -> Result<Self> {
+        let instance = wgpu::Instance::default();
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            ..Default::default()
+        }))
+        .map_err(failure)?;
+        let info = adapter.get_info();
+        if info.device_type != wgpu::DeviceType::DiscreteGpu {
+            return Err(EngineError::unsupported("a discrete GPU is required"));
+        }
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
+                .map_err(failure)?;
+        device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let module = device.create_shader_module(wgpu::include_wgsl!("matvec.wgsl"));
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("packed projection"),
+            layout: None,
+            module: &module,
+            entry_point: Some("main"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        if let Some(err) = pollster::block_on(device.pop_error_scope()) {
+            return Err(failure(err));
+        }
+        Ok(Self {
+            device,
+            queue,
+            pipeline,
+            name: info.name,
+        })
+    }
+
+    fn buffer(&self, bytes: &[u8], usage: Usage) -> Buffer {
+        self.device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: None,
+                contents: bytes,
+                usage,
+            })
+    }
+
+    pub fn upload(&self, m: &Matrix) -> Result<Resident> {
+        let (cols, rows) = (m.columns(), m.rows());
+        let (bytes, encoding) = m.packed_data();
+        if cols == 0
+            || rows == 0
+            || !cols.is_multiple_of(8)
+            || rows > 65535
+            || cols.checked_mul(rows).is_none_or(|n| n > u32::MAX as usize)
+            || bytes.len() > self.device.limits().max_storage_buffer_binding_size as usize
+        {
+            return Err(EngineError::unsupported(
+                "GPU projection exceeds device limits",
+            ));
+        }
+        self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let weights = self.buffer(bytes, Usage::STORAGE);
+        if let Some(err) = pollster::block_on(self.device.pop_error_scope()) {
+            return Err(failure(err));
+        }
+        Ok(Resident {
+            weights,
+            shape: [cols as u32, rows as u32, encoding.id, 0],
+        })
+    }
+
+    pub fn multiply(&self, m: &Resident, x: &[f32]) -> Result<Vec<f32>> {
+        let cols = m.shape[0] as usize;
+        let count = x.len() / cols;
+        let len = count as u64 * u64::from(m.shape[1]) * 4;
+        let max = self.device.limits().max_storage_buffer_binding_size;
+        if !x.len().is_multiple_of(cols)
+            || !(1..=256).contains(&count)
+            || len > u64::from(max)
+            || std::mem::size_of_val(x) > max as usize
+        {
+            return Err(EngineError::invalid_request("invalid GPU batch size"));
+        }
+        let input = self.buffer(bytemuck::cast_slice(x), Usage::STORAGE);
+        let shape = self.buffer(bytemuck::cast_slice(&m.shape), Usage::UNIFORM);
+        let allocate = |usage| {
+            self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: len,
+                usage,
+                mapped_at_creation: false,
+            })
+        };
+        let output = allocate(Usage::STORAGE | Usage::COPY_SRC);
+        let readback = allocate(Usage::MAP_READ | Usage::COPY_DST);
+        let buffers = [&m.weights, &input, &output, &shape];
+        let entries: Vec<_> = buffers
+            .iter()
+            .enumerate()
+            .map(|(i, b)| wgpu::BindGroupEntry {
+                binding: i as u32,
+                resource: b.as_entire_binding(),
+            })
+            .collect();
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &self.pipeline.get_bind_group_layout(0),
+            entries: &entries,
+        });
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &group, &[]);
+            pass.dispatch_workgroups(m.shape[1], count as u32, 1);
+        }
+        encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, len);
+        self.queue.submit([encoder.finish()]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        readback.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        self.device.poll(wgpu::PollType::Wait).map_err(failure)?;
+        rx.recv().map_err(failure)?.map_err(failure)?;
+        let values =
+            bytemuck::cast_slice::<u8, f32>(&readback.slice(..).get_mapped_range()).to_vec();
+        readback.unmap();
+        Ok(values)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use artifacts::Encoding;
+    #[test]
+    #[ignore = "requires a discrete GPU"]
+    fn compare_gpu_projections() {
+        let gpu = Gpu::open().unwrap();
+        println!("Device: {}", gpu.name);
+        for (format, size) in [
+            (Encoding::Q4_K, 144),
+            (Encoding::Q6_K, 210),
+            (Encoding::F32, 1024),
+            (Encoding::F16, 512),
+        ] {
+            let mut packed: Vec<u8> = (0..size * 3 * 17).map(|i| (i * 37) as u8).collect();
+            for block in packed.chunks_exact_mut(size) {
+                match format {
+                    Encoding::Q4_K => block[..4].copy_from_slice(&[0, 48, 0, 40]),
+                    Encoding::Q6_K => block[208..].copy_from_slice(&[0, 40]),
+                    Encoding::F32 => block
+                        .chunks_exact_mut(4)
+                        .for_each(|x| x.copy_from_slice(&0.25f32.to_le_bytes())),
+                    _ => block
+                        .chunks_exact_mut(2)
+                        .for_each(|x| x.copy_from_slice(&[0, 48])),
+                }
+            }
+            let m = Matrix::new(format, 768, 17, packed).unwrap();
+            let resident = gpu.upload(&m).unwrap();
+            for count in [1, 3] {
+                let x: Vec<_> = (0..768 * count).map(|i| (i % 7) as f32 / 8.).collect();
+                assert_eq!(
+                    m.multiply(&x),
+                    gpu.multiply(&resident, &x).unwrap(),
+                    "{}",
+                    format.name
+                );
+            }
+        }
+    }
+}

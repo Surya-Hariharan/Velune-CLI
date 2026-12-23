@@ -1,6 +1,8 @@
 //! The arithmetic of the engine. It knows numbers and matrices, not models or files.
 
 mod decode;
+#[cfg(feature = "gpu")]
+pub mod gpu;
 mod math;
 mod matrix;
 

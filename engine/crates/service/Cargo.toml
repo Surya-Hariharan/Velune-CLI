@@ -18,5 +18,8 @@ serde_json.workspace = true
 [dev-dependencies]
 fixtures.workspace = true
 
+[features]
+gpu = ["executor/gpu", "kernels/gpu"]
+
 [lints]
 workspace = true

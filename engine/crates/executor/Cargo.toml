@@ -17,5 +17,8 @@ rayon.workspace = true
 fixtures.workspace = true
 serde_json.workspace = true
 
+[features]
+gpu = ["kernels/gpu"]
+
 [lints]
 workspace = true

@@ -6,10 +6,16 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+wgpu = {version = "26", default-features=false, features=["std","wgsl","vulkan","dx12"],optional=true}
+pollster = {version="0.4",optional=true}
+bytemuck = {version="1",optional=true}
 artifacts.workspace = true
 contracts.workspace = true
 rayon.workspace = true
 pulp = { version = "0.22.3", default-features = false, features = ["std", "x86-v3"] }
+
+[features]
+gpu=["dep:wgpu","dep:pollster","dep:bytemuck"]
 
 [lints]
 workspace = true
