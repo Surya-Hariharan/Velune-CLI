@@ -417,7 +417,7 @@ class IncrementalIndexer:
         for rel_path, abs_path in current.items():
             stored_entry = stored.get(rel_path)
 
-            # Cheap check first. A stat() is orders of magnitude cheaper than
+            # Cheap check first. A stat() is much cheaper than
             # reading and SHA-256ing the file, and this path runs on every
             # change-detection tick (every 3s while the tree is dirty, which is
             # to say: throughout normal development). Hashing the whole repo each
