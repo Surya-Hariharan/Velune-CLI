@@ -54,6 +54,44 @@ def ollama_fits(arm, size, memory):
     return host >= 512 * MIB and size + (1 << 30) <= host + device
 
 
+def monitor_gpu(stopped, data):
+    """Measure device activity independently of the host pressure guard."""
+    try:
+        import pynvml as nv
+    except ImportError:
+        return
+    try:
+        nv.nvmlInit()
+    except (nv.NVMLError, OSError):
+        return
+    try:
+        devices = [nv.nvmlDeviceGetHandleByIndex(i) for i in range(nv.nvmlDeviceGetCount())]
+        samples = [[] for _ in devices]
+        baseline = [nv.nvmlDeviceGetMemoryInfo(device).used for device in devices]
+        peak = baseline.copy()
+        while not stopped.wait(0.2):
+            for i, device in enumerate(devices):
+                try:
+                    peak[i] = max(peak[i], nv.nvmlDeviceGetMemoryInfo(device).used)
+                    samples[i].append(nv.nvmlDeviceGetUtilizationRates(device).gpu)
+                except (nv.NVMLError, OSError):
+                    continue
+        data["gpu_samples"] = [
+            {
+                "index": i,
+                "samples": len(values),
+                "peak_delta_mib": (peak[i] - baseline[i]) / MIB,
+                "mean_busy_percent": sum(values) / len(values) if values else None,
+                "peak_busy_percent": max(values, default=None),
+            }
+            for i, values in enumerate(samples)
+        ]
+    except (nv.NVMLError, OSError):
+        data["gpu_samples"] = None
+    finally:
+        nv.nvmlShutdown()
+
+
 def benchmark(args, arm, text, ids):
     process = None
     memory = psutil.virtual_memory()
@@ -95,6 +133,10 @@ def benchmark(args, arm, text, ids):
         raise RuntimeError("Ollama is busy. Leave the existing session untouched.")
     watcher = threading.Thread(target=monitor, daemon=True)
     watcher.start()
+    gpu_watcher = None
+    if arm == "ollama_auto" or (not arm.startswith("ollama") and args.gpu_mib):
+        gpu_watcher = threading.Thread(target=monitor_gpu, args=(stopped, data), daemon=True)
+        gpu_watcher.start()
     start = time.monotonic()
     try:
         if arm.startswith("ollama"):
@@ -140,6 +182,8 @@ def benchmark(args, arm, text, ids):
             cmd.append(f"--prefetch={args.prefetch}")
             if args.gpu_mib:
                 cmd.append(f"--gpu-mib={args.gpu_mib}")
+                if args.gpu_shared:
+                    cmd.append("--gpu-shared=on")
             process = psutil.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             stdout, stderr = process.communicate(timeout=420)
             if process.returncode:
@@ -165,11 +209,17 @@ def benchmark(args, arm, text, ids):
         data["error"] = str(error)
     finally:
         stopped.set()
+        elapsed = time.monotonic() - start
         watcher.join()
+        if gpu_watcher is not None:
+            gpu_watcher.join(timeout=2)
         if process and process.poll() is None:
             process.kill()
             process.wait()
-    return dict(arm=arm, total=time.monotonic() - start, **data)
+    if "cpu_seconds" in data and elapsed > 0:
+        data["mean_busy_threads"] = data["cpu_seconds"] / elapsed
+        data["cpu_percent"] = 100 * data["mean_busy_threads"] / (psutil.cpu_count() or 1)
+    return dict(arm=arm, total=elapsed, **data)
 
 
 def main():
@@ -182,6 +232,7 @@ def main():
         "--gpu-sweep", action="store_true", help="Compare CPU and 1, 2, 4, 6 GiB placement"
     )
     p.add_argument("--prefetch", choices=["on", "off"], default="on")
+    p.add_argument("--gpu-shared", action="store_true")
     p.add_argument("--gpu-mib", type=int, default=0, help="Expert weight cap for engine arms")
     args = p.parse_args()
     args.engine = str(Path(args.engine).resolve(strict=True))
@@ -219,6 +270,7 @@ def main():
     metadata = {
         "prompt_sha256": hashlib.sha256(text.encode()).hexdigest(),
         "prefetch": args.prefetch,
+        "gpu_shared": args.gpu_shared,
         "model_bytes": Path(args.model).stat().st_size,
         "engine_sha256": hashlib.sha256(Path(args.engine).read_bytes()).hexdigest(),
         "ollama": ollama("version")["version"],

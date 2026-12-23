@@ -28,3 +28,12 @@ class BenchmarkTest(unittest.TestCase):
             self.assertFalse(bench.ollama_fits("ollama_cpu", 5 << 30, memory))
             memory.available = 2 << 30
             self.assertFalse(bench.ollama_fits("ollama_auto", 5 << 30, memory))
+
+    def test_device_sweep_refuses_to_consume_reserved_space(self):
+        with (
+            patch.object(bench, "usable_vram", return_value=6500 * bench.MIB),
+            patch.object(bench, "ollama") as daemon,
+        ):
+            row = bench.benchmark(SimpleNamespace(gpu_mib=6144), "3000", "", [])
+            self.assertIn("skipped", row)
+            daemon.assert_not_called()
