@@ -15,7 +15,7 @@ Usage: velune-engine <command>
 Commands:
   version --json    Print the version and what this build can do
   inspect <file>    Print what a GGUF model file contains
-  predict <file> --tokens=1,2,3 [--count=<n>] [--memory-mib=<n>] [--reserve-percent=<n>]
+  predict <file> --tokens=1,2,3 [--count=<n>] [--memory-mib=<n>] [--reserve-percent=<n>] [--gpu-mib=<n>]
                     Continue a text given as token numbers, to check and measure the engine.
                     It budgets --memory-mib for the process and checks the system memory
                     reserve periodically (default 15 percent).";

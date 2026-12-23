@@ -16,10 +16,19 @@ use planner::{Limits, Memory};
 
 use crate::feed_forward::Dense;
 
+#[cfg(feature = "gpu")]
+struct DeviceBank {
+    gpu: kernels::gpu::Gpu,
+    budget: u64,
+    entries: HashMap<ExpertId, crate::feed_forward::device::Expert>,
+}
+
 /// An expert's layer and its number in that layer.
 pub type ExpertId = (usize, usize);
 
 pub struct ExpertCache {
+    #[cfg(feature = "gpu")]
+    device: Option<DeviceBank>,
     limit: u64,
     ceiling: u64,
     healthy_samples: u8,
@@ -54,6 +63,9 @@ pub struct ExpertStats {
     pub pressure_recoveries: u64,
     pub resident_bytes: u64,
     pub limit_bytes: u64,
+    pub device_bytes: u64,
+    pub device_hits: u64,
+    pub device_forwards: u64,
 }
 
 impl ExpertCache {
@@ -66,6 +78,8 @@ impl ExpertCache {
             ));
         }
         Ok(Self {
+            #[cfg(feature = "gpu")]
+            device: None,
             limit,
             ceiling: limit,
             healthy_samples: 0,
@@ -85,6 +99,63 @@ impl ExpertCache {
             limit_bytes: self.limit,
             ..self.stats
         }
+    }
+
+    #[cfg(feature = "gpu")]
+    pub fn enable_gpu(&mut self, budget: u64) -> Result<String> {
+        if self.device.is_some() || self.clock != 0 || budget < self.largest || budget == 0 {
+            return Err(EngineError::invalid_request(
+                "GPU bank must be configured once before use, with room for one expert",
+            ));
+        }
+        let gpu = kernels::gpu::Gpu::open()?;
+        let name = gpu.name.clone();
+        self.device = Some(DeviceBank {
+            gpu,
+            budget,
+            entries: HashMap::new(),
+        });
+        Ok(name)
+    }
+
+    pub fn execute(
+        &mut self,
+        id: ExpertId,
+        spec: &ExpertSpec,
+        blob: &Blob,
+        inputs: &[f32],
+    ) -> Result<Vec<f32>> {
+        #[cfg(feature = "gpu")]
+        if self.device.is_some() {
+            self.check_pressure()?;
+            let bank = self.device.as_ref().unwrap();
+            if let Some(expert) = bank.entries.get(&id) {
+                self.stats.hits += 1;
+                self.stats.device_hits += 1;
+                self.stats.device_forwards += 1;
+                return expert.forward(&bank.gpu, inputs);
+            }
+            // Charge packed bytes including four-byte GPU transfer alignment.
+            // Hold each expert in only one tier after the upload completes.
+            let bytes = [&spec.gate, &spec.up, &spec.down]
+                .iter()
+                .map(|m| m.bytes.next_multiple_of(4))
+                .sum::<u64>();
+            if bytes <= bank.budget - self.stats.device_bytes {
+                self.get(id, spec, blob)?;
+                let bank = self.device.as_mut().unwrap();
+                let entry = self.entries.remove(&id).expect("fresh cache entry");
+                self.used -= entry.bytes;
+                let expert = crate::feed_forward::device::Expert::upload(&bank.gpu, &entry.expert)?;
+                drop(entry);
+                let output = expert.forward(&bank.gpu, inputs)?;
+                self.stats.device_bytes += bytes;
+                self.stats.device_forwards += 1;
+                bank.entries.insert(id, expert);
+                return Ok(output);
+            }
+        }
+        Ok(self.get(id, spec, blob)?.forward(inputs))
     }
 
     /// Measure at layer and expert boundaries, never while an expert is borrowed.

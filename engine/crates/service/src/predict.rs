@@ -19,6 +19,7 @@ struct Options {
     tokens: Vec<u32>,
     count: usize,
     limits: Limits,
+    gpu_mib: Option<u32>,
 }
 
 pub fn predict(path: &Path, args: &[&str]) -> Result<String> {
@@ -38,8 +39,15 @@ pub fn predict(path: &Path, args: &[&str]) -> Result<String> {
     )?;
     drop(spec);
     let model = Model::load(file, budget, options.limits)?;
+    let device: Option<String> = match options.gpu_mib {
+        #[cfg(feature = "gpu")]
+        Some(mib) => Some(model.enable_gpu(u64::from(mib) << 20)?),
+        #[cfg(not(feature = "gpu"))]
+        Some(_) => return Err(EngineError::unsupported("rebuild with --features gpu")),
+        None => None,
+    };
     let memory = model.plan();
-    if memory.cache_shortfall() > 0 {
+    if memory.cache_shortfall() > 0 && device.is_none() {
         eprintln!(
             "Heavy streaming likely: the expert cache holds {:.1} MiB, one token can use {:.1} MiB. Allow at least {} MiB more for reuse if your system has room.",
             memory.experts as f64 / 1048576.0,
@@ -84,6 +92,7 @@ pub fn predict(path: &Path, args: &[&str]) -> Result<String> {
     let result = json!({
         "candidates": candidates,
         "generated": generated,
+        "device":device,
         "load_seconds": load_seconds,
         "prompt_seconds": prompt_seconds,
         "generate_seconds": generate_seconds,
@@ -109,6 +118,9 @@ pub fn predict(path: &Path, args: &[&str]) -> Result<String> {
             "peak_bytes": experts.peak_bytes,
             "pressure_trims": experts.pressure_trims,
             "pressure_recoveries": experts.pressure_recoveries,
+            "device_bytes": experts.device_bytes,
+            "device_hits": experts.device_hits,
+            "device_forwards": experts.device_forwards,
             "resident_bytes": experts.resident_bytes,
             "limit_bytes": experts.limit_bytes,
         },
@@ -134,6 +146,7 @@ impl Options {
             tokens: Vec::new(),
             count: 0,
             limits: Limits::default(),
+            gpu_mib: None,
         };
         for arg in args {
             match arg.split_once('=') {
@@ -141,6 +154,7 @@ impl Options {
                     options.tokens = list.split(',').map(number).collect::<Result<_>>()?;
                 }
                 Some(("--count", count)) => options.count = number(count)?,
+                Some(("--gpu-mib", mib)) => options.gpu_mib = Some(number(mib)?),
                 Some(("--memory-mib", mib)) => {
                     options.limits.most = Some(u64::from(number::<u32>(mib)?) << 20);
                 }

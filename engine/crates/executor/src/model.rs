@@ -103,6 +103,11 @@ impl Model {
         self.experts.borrow().stats()
     }
 
+    #[cfg(feature = "gpu")]
+    pub fn enable_gpu(&self, budget: u64) -> Result<String> {
+        self.experts.borrow_mut().enable_gpu(budget)
+    }
+
     /// Starts an empty text of at most `capacity` tokens.
     pub fn new_sequence(&self, capacity: usize) -> Result<Sequence> {
         if Arc::strong_count(&self.owner) != 1 {

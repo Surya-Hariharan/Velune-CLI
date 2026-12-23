@@ -57,9 +57,9 @@ impl Routed {
         let routes = self.choose(x)?;
         report(&routes, layer, observer)?;
         let results = self.run_experts(x, &routes, |expert, inputs| {
-            let mut cache = cache.borrow_mut();
-            let weights = cache.get((layer, expert), &self.experts[expert], blob)?;
-            Ok(weights.forward(inputs))
+            cache
+                .borrow_mut()
+                .execute((layer, expert), &self.experts[expert], blob, inputs)
         })?;
         Ok(self.combine(&routes, &results))
     }

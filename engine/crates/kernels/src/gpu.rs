@@ -70,7 +70,6 @@ impl Gpu {
         let (bytes, encoding) = m.packed_data();
         if cols == 0
             || rows == 0
-            || !cols.is_multiple_of(8)
             || rows > 65535
             || cols.checked_mul(rows).is_none_or(|n| n > u32::MAX as usize)
             || bytes.len() > self.device.limits().max_storage_buffer_binding_size as usize

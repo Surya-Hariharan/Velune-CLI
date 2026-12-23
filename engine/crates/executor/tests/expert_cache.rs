@@ -74,3 +74,27 @@ fn a_cache_smaller_than_one_expert_is_refused() {
     let error = load(EXPERT_BYTES - 1).err().unwrap();
     assert_eq!(error.code, ErrorCode::DoesNotFit);
 }
+
+#[cfg(feature = "gpu")]
+#[test]
+#[ignore = "requires a discrete GPU"]
+fn mixed_device_execution_matches_cpu_and_respects_both_limits() {
+    let (expected, _) = run(ALL_EXPERTS);
+    let model = load(2 * EXPERT_BYTES).unwrap();
+    assert!(model.enable_gpu(EXPERT_BYTES - 1).is_err());
+    model.enable_gpu(2 * EXPERT_BYTES).unwrap();
+    assert!(model.enable_gpu(EXPERT_BYTES).is_err());
+    let mut sequence = model.new_sequence(TOKENS.len()).unwrap();
+    for (&token, scores) in TOKENS.iter().zip(expected) {
+        let actual = model.advance(&mut sequence, &[token], &mut ()).unwrap();
+        for (a, b) in actual.iter().zip(scores) {
+            assert!((a - b).abs() < 1e-4, "{a} vs {b}");
+        }
+    }
+    let stats = model.expert_stats();
+    assert_eq!(stats.device_bytes, 2 * EXPERT_BYTES);
+    assert!(stats.peak_bytes <= 2 * EXPERT_BYTES);
+    assert!(stats.device_hits > 0);
+    assert_eq!(stats.device_forwards, stats.device_hits + 2);
+    assert_eq!(stats.hits + stats.misses, 4 * TOKENS.len() as u64);
+}
