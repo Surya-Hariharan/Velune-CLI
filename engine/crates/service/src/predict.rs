@@ -13,8 +13,9 @@ use kernels::top_k;
 use planner::{Limits, Memory, Workload, plan};
 use serde_json::{Value, json};
 
-/// Tokens the model reads in one step. More at once is faster but needs more memory.
-const TOKENS_PER_STEP: usize = 64;
+/// Tokens the model reads in one step. An expert is read from the file at most once per step, so
+/// more tokens at once mean fewer reads. They also need more working space.
+const TOKENS_PER_STEP: usize = 256;
 const SHOWN_CANDIDATES: usize = 10;
 
 struct Options {
