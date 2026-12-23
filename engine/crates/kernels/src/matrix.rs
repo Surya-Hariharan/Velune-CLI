@@ -7,7 +7,7 @@ use artifacts::Encoding;
 use contracts::{EngineError, Result};
 use rayon::prelude::*;
 
-use crate::decode::{Decoder, decode_q4_k, decode_q6_k, decoder};
+use crate::decode::{Decoder, decoder, dot_q4_k, dot_q6_k};
 use crate::math::dot;
 
 /// Rows one thread takes at a time.
@@ -72,12 +72,12 @@ impl Matrix {
         if count == 0 {
             return Vec::new();
         }
-        // Decode directly into a reusable block for single-token inference.
+        // Accumulate directly from packed blocks for single-token inference.
         // Prefill still unpacks a complete row once across all prompt tokens.
         if count == 1 {
             match self.encoding {
-                Encoding::Q4_K => return self.packed_vector::<144>(inputs, decode_q4_k),
-                Encoding::Q6_K => return self.packed_vector::<210>(inputs, decode_q6_k),
+                Encoding::Q4_K => return self.packed_vector::<144>(inputs, dot_q4_k),
+                Encoding::Q6_K => return self.packed_vector::<210>(inputs, dot_q6_k),
                 _ => {}
             }
         }
@@ -118,7 +118,7 @@ impl Matrix {
     fn packed_vector<const BYTES: usize>(
         &self,
         input: &[f32],
-        decode: impl Fn(&[u8], &mut [f32]) + Sync,
+        accumulate: impl Fn(&[u8; BYTES], &[f32; 256], &mut [f32; 8]) + Sync,
     ) -> Vec<f32> {
         let cpu = pulp::Arch::new();
         self.packed
@@ -127,19 +127,13 @@ impl Matrix {
             .map(|row| {
                 cpu.dispatch(|| {
                     let mut sums = [0.0f32; 8];
-                    let mut values = [0.0f32; 256];
                     for (block, x) in row
                         .as_chunks::<BYTES>()
                         .0
                         .iter()
                         .zip(input.as_chunks::<256>().0)
                     {
-                        decode(block, &mut values);
-                        for (w, x) in values.as_chunks::<8>().0.iter().zip(x.as_chunks::<8>().0) {
-                            for j in 0..8 {
-                                sums[j] += w[j] * x[j];
-                            }
-                        }
+                        accumulate(block, x, &mut sums);
                     }
                     sums.iter().sum()
                 })

@@ -116,6 +116,56 @@ pub(crate) fn decode_q6_k(packed: &[u8], values: &mut [f32]) {
     }
 }
 
+/// Direct packed dot products keep the eight reduction lanes in the same order
+/// as the reference dot, without writing a temporary block of 256 floats.
+#[inline(always)]
+pub(crate) fn dot_q4_k(b: &[u8; 144], x: &[f32; 256], sums: &mut [f32; 8]) {
+    let d = f16_to_f32([b[0], b[1]]);
+    let m = f16_to_f32([b[2], b[3]]);
+    let (scales, mins) = q4_k_groups(b[4..16].try_into().unwrap());
+    for g in 0..8 {
+        let scale = d * f32::from(scales[g]);
+        let offset = m * f32::from(mins[g]);
+        let shift = 4 * (g % 2);
+        let start = 16 + 32 * (g / 2);
+        let packed = &b[start..start + 32];
+        for (bytes, input) in packed
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .zip(x[g * 32..][..32].as_chunks::<8>().0)
+        {
+            for lane in 0..8 {
+                let value = scale * f32::from((bytes[lane] >> shift) & 15) - offset;
+                sums[lane] += value * input[lane];
+            }
+        }
+    }
+}
+
+#[inline(always)]
+pub(crate) fn dot_q6_k(b: &[u8; 210], x: &[f32; 256], sums: &mut [f32; 8]) {
+    let d = f16_to_f32([b[208], b[209]]);
+    for g in 0..16 {
+        let scale = d * f32::from(b[192 + g] as i8);
+        let quarter = (g / 2) % 4;
+        let low_shift = 4 * (quarter / 2);
+        let high_shift = 2 * quarter;
+        let lo = 64 * (g / 8) + 16 * (g % 4);
+        let hi = 128 + 32 * (g / 8) + 16 * (g % 2);
+        let low = &b[lo..lo + 16];
+        let high = &b[hi..hi + 16];
+        let input = &x[16 * g..][..16];
+        for start in [0, 8] {
+            for (lane, sum) in sums.iter_mut().enumerate() {
+                let i = start + lane;
+                let bits = ((low[i] >> low_shift) & 15) | (((high[i] >> high_shift) & 3) << 4);
+                *sum += (scale * f32::from(bits as i8 - 32)) * input[i];
+            }
+        }
+    }
+}
+
 /// Converts a 16-bit fraction: 1 sign bit, 5 exponent bits and 10 mantissa bits.
 fn f16_to_f32(bytes: [u8; 2]) -> f32 {
     let bits = u32::from(u16::from_le_bytes(bytes));
