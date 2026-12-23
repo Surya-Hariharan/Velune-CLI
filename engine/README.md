@@ -361,7 +361,7 @@ A Rust workspace. Each crate has one job and may only use the crates above it in
 | [families](crates/families/src) | Describes a model: layers, sizes and tensors. One file for each model family |
 | [planner](crates/planner/src) | Decides how much memory each part may use, before anything is loaded |
 | [kernels](crates/kernels/src) | Arithmetic: unpacks weights, multiplies matrices, activations |
-| [executor](crates/executor/src) | Runs a model on the processor, one file for each part of a layer |
+| [executor](crates/executor/src) | Runs the CPU model with optional GPU expert projections |
 | [service](crates/service/src) | The `velune-engine` program |
 | [fixtures](crates/fixtures/src) | Writes small model files for tests only |
 
@@ -402,6 +402,41 @@ The reported expert bytes count packed weights. They exclude allocator overhead 
 For reference comparisons, `tools/compare_with_llama.py --max-difference 0.01` adds a strict check to the usual
 model, engine and server arguments. It requires matching generated IDs and top candidate sets as well as the
 specified probability tolerance. Choose the tolerance for the model and numerical precision under test.
+
+When memory falls below the reserve, the cache releases older experts and measures again for up to
+eight passes. The final pass drops all remaining host experts if necessary. Four healthy samples with
+32 MiB of spare headroom allow a gradual increase up to the original plan.
+
+### Optional GPU expert execution
+
+Run `cargo build --release --locked --features gpu`. Add `--gpu-mib=256` to `predict` or `serve-tokens`.
+A discrete adapter and room for a whole expert are required. The budget covers aligned packed expert
+weights. Leave extra VRAM for the driver, temporary buffers and transfers. Host limits still apply.
+
+Slots are distributed across routed layers in rounds. The first experts selected fill their layer's
+slots and stay until the model closes. A successful upload releases the host copy. A failed upload
+stops new promotions and keeps the host copy. Other experts use the host LRU cache backed by the
+original file. The working set warning compares one token's upper bound with both budgets.
+Actual reuse depends on routing. Check `device_hits`, `device_forwards` and `device_fallbacks`.
+The three projections use synchronous GPU dispatch. Activation, routing and attention run on CPU.
+Transfers can cost more than the saved computation.
+
+On a discrete GPU run `cargo test --release --workspace --all-features --locked -- --include-ignored`
+to compare packed projection results and mixed placement with CPU scores.
+
+### Persistent token worker
+
+```powershell
+'{"tokens":[1,2,3],"count":2}', '{"tokens":[1,2,3],"count":2}' |
+    .\target\release\velune-engine.exe serve-tokens crates/fixtures/data/tiny.gguf --context=12
+```
+
+Read the first JSON line for readiness, load time and device. Send one object per line through stdin.
+The nonempty prompt and requested output together must fit the configured context. Responses include
+greedy token IDs, timings and per-request expert counters. The cache peak covers the worker lifetime.
+Each request starts with empty sequence state. Malformed requests return an error code and message.
+The worker exits on EOF, a line over 1 MiB or five minutes of inactivity between requests.
+There is no network listener. The installed chat provider still requires its separate serving API.
 
 ### Comparing local runtimes
 
