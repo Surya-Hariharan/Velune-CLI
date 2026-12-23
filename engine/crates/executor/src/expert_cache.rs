@@ -183,6 +183,68 @@ mod tests {
     use super::*;
     use families::FeedForward;
 
+    fn loaded(count: usize) -> (ExpertCache, u64) {
+        let file = artifacts::ModelFile::open(&fixtures::tiny_model()).unwrap();
+        let model = families::read_model(&file).unwrap();
+        let FeedForward::Routed(layer) = &model.layers[2].feed_forward else {
+            panic!()
+        };
+        let size = expert_bytes(&layer.experts[0]);
+        let mut cache = ExpertCache::new(
+            count as u64 * size,
+            size,
+            Limits {
+                reserve_percent: 10,
+                most: None,
+            },
+        )
+        .unwrap();
+        cache.next_check = Instant::now() + Duration::from_secs(60);
+        for i in 0..count {
+            cache.get((2, i), &layer.experts[0], &file.blob).unwrap();
+        }
+        (cache, size)
+    }
+
+    fn sample(free: u64) -> Result<Memory> {
+        Ok(Memory {
+            total: 1_000_000,
+            free,
+            used_by_engine: 500_000,
+        })
+    }
+
+    #[test]
+    fn second_sample_one_byte_short_releases_another_expert() {
+        let (mut cache, size) = loaded(3);
+        let mut readings = [100_000 - size, 99_999, 100_000].into_iter();
+        cache.reclaim(|| sample(readings.next().unwrap())).unwrap();
+        assert_eq!(readings.len(), 0);
+        assert_eq!(cache.stats().resident_bytes, size);
+        assert!(cache.entries.contains_key(&(2, 2)));
+    }
+
+    #[test]
+    fn sustained_pressure_is_bounded_and_exhausts_reclaimable_bytes() {
+        let (mut cache, _) = loaded(32);
+        let mut calls = 0;
+        let error = cache
+            .reclaim(|| {
+                calls += 1;
+                sample(99_999)
+            })
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::DoesNotFit);
+        assert_eq!(calls, 9);
+        assert_eq!(cache.stats().resident_bytes, 0);
+        for _ in 0..100 {
+            assert_eq!(
+                cache.reclaim(|| sample(99_999)).unwrap_err().code,
+                ErrorCode::DoesNotFit
+            );
+        }
+    }
+
     #[test]
     fn pressure_evicts_and_persistent_pressure_stops_execution() {
         let file = artifacts::ModelFile::open(&fixtures::tiny_model()).unwrap();
