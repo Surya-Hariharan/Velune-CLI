@@ -188,6 +188,8 @@ def setting(value) -> bytes:
         return struct.pack("<I", 8) + text(value)
     if isinstance(value, float):
         return struct.pack("<If", 6, value)
+    if isinstance(value, list) and value and isinstance(value[0], str):
+        return struct.pack("<IIQ", 9, 8, len(value)) + b"".join(map(text, value))
     if isinstance(value, list):
         return struct.pack(f"<IIQ{len(value)}I", 9, 4, len(value), *value)
     return struct.pack("<II", 4, value)
@@ -197,7 +199,7 @@ def pad(data: bytes) -> bytes:
     return data + bytes(-len(data) % 32)
 
 
-def make_file(tensors: dict[str, np.ndarray]) -> bytes:
+def make_file(tensors: dict[str, np.ndarray], more_settings: dict | None = None) -> bytes:
     settings = {
         "attention.head_count": HEADS,
         "attention.head_count_kv": KEY_VALUE_HEADS,
@@ -218,6 +220,7 @@ def make_file(tensors: dict[str, np.ndarray]) -> bytes:
     }
     settings = {f"lfm2moe.{name}": value for name, value in settings.items()}
     settings["general.architecture"] = "lfm2moe"
+    settings.update(more_settings or {})
 
     header = b"GGUF" + struct.pack("<IQQ", 3, len(tensors), len(settings))
     for name, value in settings.items():

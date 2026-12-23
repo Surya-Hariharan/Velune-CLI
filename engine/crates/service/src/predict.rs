@@ -38,13 +38,15 @@ pub fn predict(path: &Path, args: &[&str]) -> Result<String> {
         scores = model.advance(&mut sequence, tokens, &mut ())?;
     }
     let prompt_seconds = started.elapsed().as_secs_f64();
-    let candidates = best_candidates(&scores);
 
     let started = Instant::now();
     let mut generated = Vec::new();
+    // The best candidates for each generated token, to see how close a decision was.
+    let mut candidates = Vec::new();
     for _ in 0..options.count {
         let next = top_k(&scores, 1)[0] as u32;
         generated.push(next);
+        candidates.push(best_candidates(&scores));
         scores = model.advance(&mut sequence, &[next], &mut ())?;
     }
     let generate_seconds = started.elapsed().as_secs_f64();
