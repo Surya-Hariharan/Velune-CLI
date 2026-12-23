@@ -1,0 +1,18 @@
+[package]
+name = "planner"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+artifacts.workspace = true
+contracts.workspace = true
+families.workspace = true
+sysinfo.workspace = true
+
+[dev-dependencies]
+fixtures.workspace = true
+
+[lints]
+workspace = true

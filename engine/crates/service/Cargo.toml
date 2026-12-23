@@ -11,6 +11,7 @@ contracts.workspace = true
 executor.workspace = true
 families.workspace = true
 kernels.workspace = true
+planner.workspace = true
 rayon.workspace = true
 serde_json.workspace = true
 

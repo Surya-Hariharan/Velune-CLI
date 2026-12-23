@@ -15,8 +15,10 @@ executor = { path = "crates/executor" }
 families = { path = "crates/families" }
 fixtures = { path = "crates/fixtures" }
 kernels = { path = "crates/kernels" }
+planner = { path = "crates/planner" }
 rayon = "1"
 serde_json = "1"
+sysinfo = { version = "0.38", default-features = false, features = ["system"] }
 tempfile = "3"
 
 [workspace.lints.rust]

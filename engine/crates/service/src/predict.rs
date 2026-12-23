@@ -10,17 +10,17 @@ use artifacts::ModelFile;
 use contracts::{Context, EngineError, Result};
 use executor::Model;
 use kernels::top_k;
+use planner::{Limits, Memory, Workload, plan};
 use serde_json::{Value, json};
 
 /// Tokens the model reads in one step. More at once is faster but needs more memory.
 const TOKENS_PER_STEP: usize = 64;
 const SHOWN_CANDIDATES: usize = 10;
-const DEFAULT_EXPERT_MIB: u64 = 1024;
 
 struct Options {
     tokens: Vec<u32>,
     count: usize,
-    expert_memory: u64,
+    limits: Limits,
 }
 
 pub fn predict(path: &Path, args: &[&str]) -> Result<String> {
@@ -28,10 +28,18 @@ pub fn predict(path: &Path, args: &[&str]) -> Result<String> {
     let started = Instant::now();
     let file = ModelFile::open(path)?;
     let spec = families::read_model(&file)?;
-    let model = Model::load(file, spec, options.expert_memory)?;
+    let capacity = options.tokens.len().saturating_add(options.count);
+    let workload = Workload {
+        context: capacity as u64,
+        tokens_per_step: TOKENS_PER_STEP as u64,
+        threads: rayon::current_num_threads() as u64,
+    };
+    let available = Memory::measure()?.available(&options.limits)?;
+    let memory = plan(&spec, &workload, available)?;
+    let model = Model::load(file, spec, memory.experts)?;
     let load_seconds = started.elapsed().as_secs_f64();
 
-    let mut sequence = model.new_sequence(options.tokens.len() + options.count)?;
+    let mut sequence = model.new_sequence(capacity)?;
     let started = Instant::now();
     let mut scores = Vec::new();
     for tokens in options.tokens.chunks(TOKENS_PER_STEP) {
@@ -58,6 +66,15 @@ pub fn predict(path: &Path, args: &[&str]) -> Result<String> {
         "load_seconds": load_seconds,
         "prompt_seconds": prompt_seconds,
         "generate_seconds": generate_seconds,
+        "memory": {
+            "available": available,
+            "planned": memory.total(),
+            "weights": memory.weights,
+            "history": memory.history,
+            "working": memory.working,
+            "margin": memory.margin,
+            "experts": memory.experts,
+        },
         "experts": {
             "hits": experts.hits,
             "misses": experts.misses,
@@ -87,7 +104,7 @@ impl Options {
         let mut options = Self {
             tokens: Vec::new(),
             count: 0,
-            expert_memory: DEFAULT_EXPERT_MIB << 20,
+            limits: Limits::default(),
         };
         for arg in args {
             match arg.split_once('=') {
@@ -95,8 +112,11 @@ impl Options {
                     options.tokens = list.split(',').map(number).collect::<Result<_>>()?;
                 }
                 Some(("--count", count)) => options.count = number(count)?,
-                Some(("--expert-mib", mib)) => {
-                    options.expert_memory = u64::from(number::<u32>(mib)?) << 20;
+                Some(("--memory-mib", mib)) => {
+                    options.limits.most = Some(u64::from(number::<u32>(mib)?) << 20);
+                }
+                Some(("--reserve-percent", percent)) => {
+                    options.limits.reserve_percent = number(percent)?;
                 }
                 _ => {
                     return Err(EngineError::invalid_request(format!(
