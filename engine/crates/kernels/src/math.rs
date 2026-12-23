@@ -53,8 +53,12 @@ pub fn softmax(scores: &mut [f32]) {
 /// Positions of the `count` largest scores, best first. Equal scores keep the lower position.
 pub fn top_k(scores: &[f32], count: usize) -> Vec<usize> {
     let mut order: Vec<usize> = (0..scores.len()).collect();
-    order.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]).then(a.cmp(&b)));
-    order.truncate(count);
+    let compare = |&a: &usize, &b: &usize| scores[b].total_cmp(&scores[a]).then(a.cmp(&b));
+    if count < order.len() {
+        order.select_nth_unstable_by(count, compare);
+        order.truncate(count);
+    }
+    order.sort_unstable_by(compare);
     order
 }
 
@@ -132,6 +136,16 @@ mod tests {
     fn top_k_prefers_the_lower_position_on_a_tie() {
         assert_eq!(top_k(&[1.0, 5.0, 5.0, 2.0], 3), [1, 2, 3]);
         assert_eq!(top_k(&[0.0; 4], 2), [0, 1]);
+    }
+
+    #[test]
+    fn partial_selection_matches_a_full_ranking() {
+        let scores: Vec<f32> = (0..257).map(|i| ((i * 17) % 31) as f32).collect();
+        let mut expected: Vec<usize> = (0..scores.len()).collect();
+        expected.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]));
+        for k in [0, 1, 2, 10, 128, 256, 257, 258] {
+            assert_eq!(top_k(&scores, k), expected[..k.min(expected.len())]);
+        }
     }
 
     #[test]

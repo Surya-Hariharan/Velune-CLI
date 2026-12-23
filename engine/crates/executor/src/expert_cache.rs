@@ -7,12 +7,12 @@
 //! The size of the cache changes the speed, never the result.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use artifacts::Blob;
 use contracts::{EngineError, ErrorCode, Result};
 use families::ExpertSpec;
+use planner::{Limits, Memory};
 
 use crate::feed_forward::Dense;
 
@@ -21,6 +21,9 @@ pub type ExpertId = (usize, usize);
 
 pub struct ExpertCache {
     limit: u64,
+    limits: Limits,
+    largest: u64,
+    next_check: Instant,
     used: u64,
     entries: HashMap<ExpertId, Entry>,
     /// Counts lookups. It orders the entries by their last use.
@@ -29,7 +32,7 @@ pub struct ExpertCache {
 }
 
 struct Entry {
-    expert: Arc<Dense>,
+    expert: Dense,
     bytes: u64,
     last_used: u64,
 }
@@ -45,11 +48,14 @@ pub struct ExpertStats {
     pub read_time: Duration,
     /// The most bytes the cache ever held.
     pub peak_bytes: u64,
+    pub pressure_trims: u64,
+    pub resident_bytes: u64,
+    pub limit_bytes: u64,
 }
 
 impl ExpertCache {
     /// `largest` is the size of the largest expert. A cache that cannot hold it would never work.
-    pub fn new(limit: u64, largest: u64) -> Result<Self> {
+    pub fn new(limit: u64, largest: u64, limits: Limits) -> Result<Self> {
         if limit < largest {
             return Err(EngineError::new(
                 ErrorCode::DoesNotFit,
@@ -58,6 +64,9 @@ impl ExpertCache {
         }
         Ok(Self {
             limit,
+            limits,
+            largest,
+            next_check: Instant::now(),
             used: 0,
             entries: HashMap::new(),
             clock: 0,
@@ -66,25 +75,66 @@ impl ExpertCache {
     }
 
     pub fn stats(&self) -> ExpertStats {
-        self.stats
+        ExpertStats {
+            resident_bytes: self.used,
+            limit_bytes: self.limit,
+            ..self.stats
+        }
+    }
+
+    /// Measure at layer and expert boundaries, never while an expert is borrowed.
+    pub fn check_pressure(&mut self) -> Result<()> {
+        if Instant::now() < self.next_check {
+            return Ok(());
+        }
+        self.reclaim(Memory::measure)?;
+        self.next_check = Instant::now() + Duration::from_millis(250);
+        Ok(())
+    }
+
+    fn reclaim(&mut self, mut measure: impl FnMut() -> Result<Memory>) -> Result<()> {
+        let headroom = measure()?.headroom(&self.limits)?;
+        let room = (i128::from(self.used) + headroom).clamp(0, i128::from(self.limit)) as u64;
+        // Never expand past the original plan after an external allocation.
+        if room >= self.limit {
+            return Ok(());
+        }
+        self.limit = room.max(self.largest);
+        self.stats.pressure_trims += 1;
+        if headroom < 0 {
+            self.trim_to(room);
+        }
+        let remaining = if headroom < 0 {
+            measure()?.headroom(&self.limits)?
+        } else {
+            headroom
+        };
+        if remaining < i128::from(self.largest.saturating_sub(self.used)) {
+            return Err(EngineError::new(
+                ErrorCode::DoesNotFit,
+                "memory pressure persists after releasing cached experts",
+            ));
+        }
+        Ok(())
     }
 
     /// The expert, read from the file if it is not in memory.
     ///
-    /// Drop the result before the next call. An evicted expert only frees its memory when nobody
-    /// uses it any more.
-    pub fn get(&mut self, id: ExpertId, spec: &ExpertSpec, blob: &Blob) -> Result<Arc<Dense>> {
+    /// The exclusive borrow prevents eviction while a caller is using the expert.
+    pub fn get(&mut self, id: ExpertId, spec: &ExpertSpec, blob: &Blob) -> Result<&Dense> {
+        self.check_pressure()?;
         self.clock += 1;
-        if let Some(entry) = self.entries.get_mut(&id) {
+        if self.entries.contains_key(&id) {
+            let entry = self.entries.get_mut(&id).unwrap();
             entry.last_used = self.clock;
             self.stats.hits += 1;
-            return Ok(Arc::clone(&entry.expert));
+            return Ok(&entry.expert);
         }
 
         let bytes = expert_bytes(spec);
-        self.make_room(bytes);
+        self.trim_to(self.limit - bytes);
         let started = Instant::now();
-        let expert = Arc::new(Dense::load(blob, spec)?);
+        let expert = Dense::load(blob, spec)?;
         self.stats.read_time += started.elapsed();
         self.stats.misses += 1;
         self.stats.bytes_read += bytes;
@@ -92,20 +142,18 @@ impl ExpertCache {
         self.used += bytes;
         self.stats.peak_bytes = self.stats.peak_bytes.max(self.used);
         let entry = Entry {
-            expert: Arc::clone(&expert),
+            expert,
             bytes,
             last_used: self.clock,
         };
         self.entries.insert(id, entry);
-        Ok(expert)
+        Ok(&self.entries[&id].expert)
     }
 
-    fn make_room(&mut self, bytes: u64) {
-        while self.used + bytes > self.limit {
+    fn trim_to(&mut self, target: u64) {
+        while self.used > target {
             let oldest = self.entries.iter().min_by_key(|(_, entry)| entry.last_used);
-            let Some((&id, _)) = oldest else {
-                return; // The cache is empty, and `new` made sure one expert fits.
-            };
+            let (&id, _) = oldest.expect("nonzero cache usage requires an entry");
             if let Some(entry) = self.entries.remove(&id) {
                 self.used -= entry.bytes;
             }
@@ -115,4 +163,56 @@ impl ExpertCache {
 
 pub fn expert_bytes(spec: &ExpertSpec) -> u64 {
     spec.gate.bytes + spec.up.bytes + spec.down.bytes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use families::FeedForward;
+
+    #[test]
+    fn pressure_evicts_and_persistent_pressure_stops_execution() {
+        let file = artifacts::ModelFile::open(&fixtures::tiny_model()).unwrap();
+        let model = families::read_model(&file).unwrap();
+        let FeedForward::Routed(layer) = &model.layers[2].feed_forward else {
+            panic!()
+        };
+        let size = expert_bytes(&layer.experts[0]);
+        let mut cache = ExpertCache::new(
+            3 * size,
+            size,
+            Limits {
+                reserve_percent: 10,
+                most: None,
+            },
+        )
+        .unwrap();
+        cache.next_check = Instant::now() + Duration::from_secs(60);
+        for i in 0..3 {
+            cache.get((2, i), &layer.experts[i], &file.blob).unwrap();
+        }
+        let sample = |free| {
+            Ok(Memory {
+                total: 100 * size,
+                free,
+                used_by_engine: 5 * size,
+            })
+        };
+        let mut readings = [9 * size, 10 * size].into_iter();
+        cache.reclaim(|| sample(readings.next().unwrap())).unwrap();
+        assert_eq!(cache.stats().resident_bytes, 2 * size);
+        assert_eq!(cache.stats().limit_bytes, 2 * size);
+        assert!(!cache.entries.contains_key(&(2, 0)));
+        cache.get((2, 0), &layer.experts[0], &file.blob).unwrap();
+        assert_eq!(cache.stats().resident_bytes, 2 * size);
+        assert_eq!(
+            cache.reclaim(|| sample(0)).unwrap_err().code,
+            ErrorCode::DoesNotFit
+        );
+        assert_eq!(cache.stats().resident_bytes, 0);
+        assert_eq!(
+            cache.reclaim(|| sample(10 * size)).unwrap_err().code,
+            ErrorCode::DoesNotFit
+        );
+    }
 }

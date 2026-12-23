@@ -1,5 +1,7 @@
 //! What the model remembers about one text.
 
+use std::sync::Arc;
+
 use contracts::{EngineError, ErrorCode, Result};
 
 pub struct Sequence {
@@ -8,6 +10,8 @@ pub struct Sequence {
     /// The most tokens it can read. The memory for all of them is reserved at the start.
     capacity: usize,
     pub(crate) layers: Vec<LayerState>,
+    // Drop the lease after the allocated history.
+    pub(crate) owner: Arc<()>,
 }
 
 pub(crate) enum LayerState {
@@ -26,8 +30,9 @@ enum SavedLayer {
 }
 
 impl Sequence {
-    pub(crate) fn new(capacity: usize, layers: Vec<LayerState>) -> Self {
+    pub(crate) fn new(owner: Arc<()>, capacity: usize, layers: Vec<LayerState>) -> Self {
         Self {
+            owner,
             length: 0,
             capacity,
             layers,

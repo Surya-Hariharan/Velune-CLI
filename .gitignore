@@ -1,3 +1,6 @@
+# Local engine design notes. Keep the public overview visible.
+/engine/docs/
+
 # Secrets and credentials. Never commit these.
 .env
 .env.*

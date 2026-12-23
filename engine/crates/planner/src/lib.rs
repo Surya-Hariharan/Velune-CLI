@@ -6,7 +6,7 @@ mod memory;
 mod plan;
 
 pub use memory::{Limits, Memory};
-pub use plan::{Plan, Workload, plan};
+pub use plan::{Plan, Workload, plan, plan_prompt};
 
 /// Bytes as whole MiB, for messages.
 fn mib(bytes: u64) -> u64 {

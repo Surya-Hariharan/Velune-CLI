@@ -10,12 +10,9 @@ use artifacts::ModelFile;
 use contracts::{Context, EngineError, Result};
 use executor::Model;
 use kernels::top_k;
-use planner::{Limits, Memory, Workload, plan};
+use planner::{Limits, Memory, plan_prompt};
 use serde_json::{Value, json};
 
-/// Tokens the model reads in one step. An expert is read from the file at most once per step, so
-/// more tokens at once mean fewer reads. They also need more working space.
-const TOKENS_PER_STEP: usize = 256;
 const SHOWN_CANDIDATES: usize = 10;
 
 struct Options {
@@ -30,20 +27,27 @@ pub fn predict(path: &Path, args: &[&str]) -> Result<String> {
     let file = ModelFile::open(path)?;
     let spec = families::read_model(&file)?;
     let capacity = options.tokens.len().saturating_add(options.count);
-    let workload = Workload {
-        context: capacity as u64,
-        tokens_per_step: TOKENS_PER_STEP as u64,
-        threads: rayon::current_num_threads() as u64,
-    };
+
     let available = Memory::measure()?.available(&options.limits)?;
-    let memory = plan(&spec, &workload, available)?;
-    let model = Model::load(file, spec, memory.experts)?;
+    let budget = plan_prompt(
+        &spec,
+        capacity as u64,
+        options.tokens.len() as u64,
+        rayon::current_num_threads() as u64,
+        available,
+    )?;
+    drop(spec);
+    let model = Model::load(file, budget, options.limits)?;
+    let memory = model.plan();
     let load_seconds = started.elapsed().as_secs_f64();
 
     let mut sequence = model.new_sequence(capacity)?;
     let started = Instant::now();
     let mut scores = Vec::new();
-    for tokens in options.tokens.chunks(TOKENS_PER_STEP) {
+    for tokens in options
+        .tokens
+        .chunks(memory.workload.tokens_per_step as usize)
+    {
         scores = model.advance(&mut sequence, tokens, &mut ())?;
     }
     let prompt_seconds = started.elapsed().as_secs_f64();
@@ -52,24 +56,35 @@ pub fn predict(path: &Path, args: &[&str]) -> Result<String> {
     let mut generated = Vec::new();
     // The best candidates for each generated token, to see how close a decision was.
     let mut candidates = Vec::new();
-    for _ in 0..options.count {
-        let next = top_k(&scores, 1)[0] as u32;
+    let mut decode_seconds = 0.0;
+    for index in 0..options.count {
+        let best = top_k(&scores, SHOWN_CANDIDATES);
+        let next = best[0] as u32;
         generated.push(next);
-        candidates.push(best_candidates(&scores));
-        scores = model.advance(&mut sequence, &[next], &mut ())?;
+        candidates.push(best_candidates(&scores, best));
+        if index + 1 < options.count {
+            let decode_start = Instant::now();
+            scores = model.advance(&mut sequence, &[next], &mut ())?;
+            decode_seconds += decode_start.elapsed().as_secs_f64();
+        }
     }
     let generate_seconds = started.elapsed().as_secs_f64();
 
     let experts = model.expert_stats();
+    drop(sequence);
+    drop(model);
     let result = json!({
         "candidates": candidates,
         "generated": generated,
         "load_seconds": load_seconds,
         "prompt_seconds": prompt_seconds,
         "generate_seconds": generate_seconds,
+        "decode_seconds": decode_seconds,
+        "decode_steps": options.count.saturating_sub(1),
         "memory": {
             "available": available,
             "planned": memory.total(),
+            "tokens_per_step": memory.workload.tokens_per_step,
             "weights": memory.weights,
             "history": memory.history,
             "working": memory.working,
@@ -82,17 +97,19 @@ pub fn predict(path: &Path, args: &[&str]) -> Result<String> {
             "bytes_read": experts.bytes_read,
             "read_seconds": experts.read_time.as_secs_f64(),
             "peak_bytes": experts.peak_bytes,
+            "pressure_trims": experts.pressure_trims,
+            "resident_bytes": experts.resident_bytes,
+            "limit_bytes": experts.limit_bytes,
         },
     });
     Ok(result.to_string())
 }
 
 /// The most likely next tokens, with the natural logarithm of their probability.
-fn best_candidates(scores: &[f32]) -> Vec<Value> {
-    let largest = scores.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+fn best_candidates(scores: &[f32], best: Vec<usize>) -> Vec<Value> {
+    let largest = scores[best[0]];
     let sum: f64 = scores.iter().map(|s| f64::from(s - largest).exp()).sum();
-    top_k(scores, SHOWN_CANDIDATES)
-        .into_iter()
+    best.into_iter()
         .map(|token| {
             let log_probability = f64::from(scores[token] - largest) - sum.ln();
             json!({"token": token, "log_probability": log_probability})

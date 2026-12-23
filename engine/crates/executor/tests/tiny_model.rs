@@ -37,10 +37,69 @@ fn expected() -> Expected {
     }
 }
 
+#[test]
+fn a_sequence_belongs_to_one_model_instance() {
+    let first = load();
+    let second = load();
+    let mut sequence = first.new_sequence(8).unwrap();
+    first.advance(&mut sequence, &[1, 2], &mut ()).unwrap();
+    let err = second.advance(&mut sequence, &[3], &mut ()).unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidRequest);
+    assert_eq!(sequence.length(), 2);
+    assert!(first.new_sequence(1).is_err());
+    let mut clean = second.new_sequence(8).unwrap();
+    let expected = second.advance(&mut clean, &[1, 2, 3], &mut ()).unwrap();
+    assert_eq!(
+        first.advance(&mut sequence, &[3], &mut ()).unwrap(),
+        expected
+    );
+    drop(sequence);
+    assert!(first.new_sequence(1).is_ok());
+}
+
+#[test]
+fn executor_enforces_planned_context_and_step_size() {
+    let file = ModelFile::open(&fixtures::tiny_model()).unwrap();
+    let spec = families::read_model(&file).unwrap();
+    let budget =
+        planner::plan_prompt(&spec, 4, 1, rayon::current_num_threads() as u64, 1 << 30).unwrap();
+    let limits = planner::Limits {
+        reserve_percent: 0,
+        most: None,
+    };
+    let mut inconsistent = budget;
+    inconsistent.working -= 1;
+    assert!(
+        Model::load(
+            ModelFile::open(&fixtures::tiny_model()).unwrap(),
+            inconsistent,
+            limits
+        )
+        .is_err()
+    );
+    let model = Model::load(file, budget, limits).unwrap();
+    assert!(model.new_sequence(8).is_err());
+    let mut seq = model.new_sequence(4).unwrap();
+    assert!(model.advance(&mut seq, &[1, 2, 3], &mut ()).is_err());
+    assert_eq!(seq.length(), 0);
+    assert_eq!(model.expert_stats().misses, 0);
+    model.advance(&mut seq, &[1], &mut ()).unwrap();
+}
+
 fn load() -> Model {
     let file = ModelFile::open(&fixtures::tiny_model()).unwrap();
     let spec = families::read_model(&file).unwrap();
-    Model::load(file, spec, 1 << 20).unwrap()
+    let plan =
+        planner::plan_prompt(&spec, 64, 16, rayon::current_num_threads() as u64, 1 << 30).unwrap();
+    Model::load(
+        file,
+        plan,
+        planner::Limits {
+            reserve_percent: 0,
+            most: None,
+        },
+    )
+    .unwrap()
 }
 
 fn assert_close(name: &str, actual: &[f32], expected: &[f64]) {

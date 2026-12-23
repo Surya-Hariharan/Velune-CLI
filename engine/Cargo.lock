@@ -76,6 +76,7 @@ dependencies = [
  "families",
  "fixtures",
  "kernels",
+ "planner",
  "rayon",
  "serde_json",
 ]
@@ -353,6 +354,7 @@ dependencies = [
  "contracts",
  "executor",
  "families",
+ "fixtures",
  "kernels",
  "planner",
  "rayon",

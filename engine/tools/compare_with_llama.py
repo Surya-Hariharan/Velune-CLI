@@ -122,12 +122,22 @@ def main() -> None:
     parser.add_argument("--server-log", default="llama-server.log")
     parser.add_argument("--gpu-layers", type=int, default=99)
     parser.add_argument("--count", type=int, default=16)
+    parser.add_argument(
+        "--max-difference",
+        type=float,
+        help="Fail on a token or candidate-set mismatch, or a larger probability error.",
+    )
     parser.add_argument("--prompt", action="append", choices=PROMPTS, help="default: all")
     parser.add_argument("--engine-option", action="append", default=[])
     parser.add_argument("--server-option", action="append", default=[])
     args = parser.parse_args()
+    if args.count < 1:
+        parser.error("--count must be positive")
+    if args.max_difference is not None and not 0 <= args.max_difference <= 1:
+        parser.error("--max-difference must be in [0, 1]")
 
     worst = 0.0
+    mismatch = False
     for name, expected in ask_server(args).items():
         actual = ask_engine(args, expected["tokens"])
         print(f"{name}: {len(expected['tokens'])} tokens, server continues {expected['text']!r}")
@@ -140,11 +150,15 @@ def main() -> None:
             }
             wanted = expected["candidates"][step]
             shared = found.keys() & wanted.keys()
+            missing = sum(wanted[t] for t in wanted.keys() - shared)
+            extra = sum(found[t] for t in found.keys() - shared)
+            mismatch |= not shared or found.keys() != wanted.keys() or ours != theirs
             difference = max((abs(found[t] - wanted[t]) for t in shared), default=1.0)
             worst = max(worst, difference)
             print(
                 f"  token {step + 1}: {len(shared)} of 10 candidates shared,"
-                f" probability differs by {difference:.4f}"
+                f" shared probability difference {difference:.4f},"
+                f" unmatched mass server {missing:.4f}, engine {extra:.4f}"
             )
             if ours != theirs:
                 # From here on the two texts differ, so later steps cannot be compared.
@@ -154,11 +168,16 @@ def main() -> None:
                         f" server {wanted.get(token, 0):.4f}"
                     )
                 break
+        seconds = actual["decode_seconds"]
+        steps = actual["decode_steps"]
+        speed = f"{steps / seconds:.2f} decode steps/s" if seconds and steps else "no decode steps"
         print(
             f"  engine: load {actual['load_seconds']:.1f} s, prompt {actual['prompt_seconds']:.1f} s,"
-            f" {args.count / actual['generate_seconds']:.2f} tokens/s"
+            f" {speed}"
         )
-    print(f"largest probability difference: {worst:.4f}")
+    print(f"largest shared probability difference: {worst:.4f}")
+    if args.max_difference is not None and (mismatch or worst > args.max_difference):
+        sys.exit("Comparison failed the requested tolerance or candidate agreement.")
 
 
 if __name__ == "__main__":

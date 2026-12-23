@@ -1,0 +1,40 @@
+use serde_json::Value;
+use std::process::Command;
+
+fn predict(count: u32) -> Value {
+    let result = Command::new(env!("CARGO_BIN_EXE_velune-engine"))
+        .arg("predict")
+        .arg(fixtures::tiny_model())
+        .args([
+            "--tokens=1,2,3",
+            "--reserve-percent=0",
+            &format!("--count={count}"),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    serde_json::from_slice(&result.stdout).unwrap()
+}
+
+#[test]
+fn final_token_needs_no_extra_expert_reads() {
+    let prompt = predict(0);
+    let one = predict(1);
+    let two = predict(2);
+    assert_eq!(one["generated"], serde_json::json!([6]));
+    assert_eq!(two["generated"], serde_json::json!([6, 30]));
+    assert_eq!(one["memory"]["tokens_per_step"], 3);
+    assert_eq!(one["decode_steps"], 0);
+    assert_eq!(two["decode_steps"], 1);
+    for key in ["hits", "misses", "bytes_read"] {
+        assert_eq!(prompt["experts"][key], one["experts"][key]);
+    }
+    let lookups = |r: &Value| {
+        r["experts"]["hits"].as_u64().unwrap() + r["experts"]["misses"].as_u64().unwrap()
+    };
+    assert_eq!(lookups(&two), lookups(&one) + 4);
+}

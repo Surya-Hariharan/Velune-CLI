@@ -55,22 +55,24 @@ impl Memory {
         })
     }
 
+    /// Negative when the resident process exceeds its cap or the system reserve is gone.
+    pub fn headroom(&self, limits: &Limits) -> Result<i128> {
+        if limits.reserve_percent >= 100 {
+            return Err(EngineError::invalid_request(
+                "memory reserve must be below 100 percent",
+            ));
+        }
+        let keep = i128::from(self.total) * i128::from(limits.reserve_percent) / 100;
+        let host = i128::from(self.free.min(self.total)) - keep;
+        let process = i128::from(limits.most.unwrap_or(u64::MAX)) - i128::from(self.used_by_engine);
+        Ok(host.min(process))
+    }
+
     /// Bytes the engine may still allocate.
     pub fn available(&self, limits: &Limits) -> Result<u64> {
-        if limits.reserve_percent >= 100 {
-            return Err(EngineError::invalid_request(format!(
-                "a reserve of {} percent leaves nothing",
-                limits.reserve_percent
-            )));
-        }
-        let keep = (u128::from(self.total) * u128::from(limits.reserve_percent) / 100) as u64;
-        let from_computer = self.free.min(self.total).saturating_sub(keep);
-        let from_user = match limits.most {
-            Some(most) => most.saturating_sub(self.used_by_engine),
-            None => u64::MAX,
-        };
-        let available = from_computer.min(from_user);
-        if available == 0 {
+        let available = self.headroom(limits)?;
+        if available <= 0 {
+            let keep = (u128::from(self.total) * u128::from(limits.reserve_percent) / 100) as u64;
             return Err(EngineError::new(
                 ErrorCode::DoesNotFit,
                 format!(
@@ -82,6 +84,6 @@ impl Memory {
                 ),
             ));
         }
-        Ok(available)
+        Ok(available as u64)
     }
 }

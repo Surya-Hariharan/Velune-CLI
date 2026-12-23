@@ -10,6 +10,7 @@ artifacts.workspace = true
 contracts.workspace = true
 families.workspace = true
 kernels.workspace = true
+planner.workspace = true
 rayon.workspace = true
 
 [dev-dependencies]

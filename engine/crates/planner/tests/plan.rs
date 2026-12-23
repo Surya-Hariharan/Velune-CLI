@@ -32,6 +32,24 @@ fn smallest(spec: &ModelSpec) -> Plan {
 }
 
 #[test]
+fn small_prompts_and_tight_budgets_use_smaller_steps() {
+    let (spec, _) = tiny();
+    let available = smallest(&spec).total();
+    let fit = planner::plan_prompt(&spec, 20, 16, 2, available).unwrap();
+    assert_eq!(fit.workload.tokens_per_step, 4);
+    assert_eq!(fit.experts, EXPERT);
+    let short = planner::plan_prompt(&spec, 20, 3, 2, GIB).unwrap();
+    assert_eq!(short.workload.tokens_per_step, 3);
+    for (prompt, threads) in [(0, 2), (21, 2), (1, 0)] {
+        assert!(planner::plan_prompt(&spec, 20, prompt, threads, GIB).is_err());
+    }
+    assert_eq!(
+        planner::plan_prompt(&spec, 20, 16, 2, 1).unwrap_err().code,
+        ErrorCode::DoesNotFit
+    );
+}
+
+#[test]
 fn sizes_match_a_calculation_by_hand() {
     let (spec, all_tensors) = tiny();
     let plan = plan(&spec, &WORKLOAD, GIB).unwrap();

@@ -10,11 +10,30 @@ const EXPERT_BYTES: u64 = 3 * 12 * 16 * 4;
 /// Two layers with five experts each.
 const ALL_EXPERTS: u64 = 10 * EXPERT_BYTES;
 
+fn load(bytes: u64) -> contracts::Result<Model> {
+    let file = ModelFile::open(&fixtures::tiny_model())?;
+    let spec = families::read_model(&file)?;
+    let mut plan = planner::plan_prompt(
+        &spec,
+        TOKENS.len() as u64,
+        1,
+        rayon::current_num_threads() as u64,
+        1 << 30,
+    )?;
+    plan.experts = bytes;
+    Model::load(
+        file,
+        plan,
+        planner::Limits {
+            reserve_percent: 0,
+            most: None,
+        },
+    )
+}
+
 /// The scores after every token, read one at a time.
 fn run(expert_memory: u64) -> (Vec<Vec<f32>>, ExpertStats) {
-    let file = ModelFile::open(&fixtures::tiny_model()).unwrap();
-    let spec = families::read_model(&file).unwrap();
-    let model = Model::load(file, spec, expert_memory).unwrap();
+    let model = load(expert_memory).unwrap();
     let mut sequence = model.new_sequence(TOKENS.len()).unwrap();
     let scores = TOKENS
         .iter()
@@ -52,8 +71,6 @@ fn a_partly_used_expert_place_stays_empty() {
 
 #[test]
 fn a_cache_smaller_than_one_expert_is_refused() {
-    let file = ModelFile::open(&fixtures::tiny_model()).unwrap();
-    let spec = families::read_model(&file).unwrap();
-    let error = Model::load(file, spec, EXPERT_BYTES - 1).err().unwrap();
+    let error = load(EXPERT_BYTES - 1).err().unwrap();
     assert_eq!(error.code, ErrorCode::DoesNotFit);
 }

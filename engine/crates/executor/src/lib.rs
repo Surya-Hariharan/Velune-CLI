@@ -2,7 +2,7 @@
 //!
 //! [`Model::load`] reads the weights every token needs. [`Model::advance`] feeds tokens to the
 //! model and returns the scores of the next one. What the model remembers about a text is in a
-//! [`Sequence`], so one model can serve several texts.
+//! [`Sequence`], with one active sequence per loaded model.
 //!
 //! Follow one token through these files:
 //!

@@ -14,7 +14,7 @@ const NUMBER: u64 = size_of::<f32>() as u64;
 const MARGIN: u64 = 64 << 20;
 
 /// What the engine is asked to do.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Workload {
     /// The longest text, in tokens.
     pub context: u64,
@@ -26,6 +26,7 @@ pub struct Workload {
 /// Bytes for each part of the engine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Plan {
+    pub workload: Workload,
     /// Every weight except the experts.
     pub weights: u64,
     /// What the model remembers about the text.
@@ -38,6 +39,11 @@ pub struct Plan {
 }
 
 pub fn plan(spec: &ModelSpec, workload: &Workload, available: u64) -> Result<Plan> {
+    if !(1..=256).contains(&workload.tokens_per_step) || !(1..=65536).contains(&workload.threads) {
+        return Err(EngineError::invalid_request(
+            "invalid step size or thread count",
+        ));
+    }
     // The second limit keeps the sizes below far away from the largest u64.
     let longest = (spec.context as u64).min(u64::from(u32::MAX));
     if workload.context == 0 || workload.context > longest {
@@ -47,6 +53,7 @@ pub fn plan(spec: &ModelSpec, workload: &Workload, available: u64) -> Result<Pla
         )));
     }
     let mut plan = Plan {
+        workload: *workload,
         weights: weights(spec),
         history: spec.layers.iter().map(|l| history(l, workload)).sum(),
         working: working(spec, workload),
@@ -74,6 +81,33 @@ pub fn plan(spec: &ModelSpec, workload: &Workload, available: u64) -> Result<Pla
     }
     plan.experts = all.min(available - plan.total());
     Ok(plan)
+}
+
+/// Prefer the largest useful prompt step. Reduce scratch space if one expert would not fit.
+pub fn plan_prompt(
+    spec: &ModelSpec,
+    context: u64,
+    prompt: u64,
+    threads: u64,
+    available: u64,
+) -> Result<Plan> {
+    if prompt == 0 || prompt > context {
+        return Err(EngineError::invalid_request("invalid prompt length"));
+    }
+    let mut tokens_per_step = prompt.min(256);
+    loop {
+        let workload = Workload {
+            context,
+            tokens_per_step,
+            threads,
+        };
+        match plan(spec, &workload, available) {
+            Err(error) if error.code == ErrorCode::DoesNotFit && tokens_per_step > 1 => {
+                tokens_per_step = tokens_per_step.div_ceil(2);
+            }
+            result => return result,
+        }
+    }
 }
 
 impl Plan {

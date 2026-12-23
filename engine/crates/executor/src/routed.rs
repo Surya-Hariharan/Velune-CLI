@@ -1,7 +1,7 @@
 //! A mixture of experts: a router picks a few experts for each token, and only those run.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
 
 use artifacts::Blob;
 use contracts::{EngineError, ErrorCode, Result};
@@ -9,7 +9,6 @@ use families::{ExpertSpec, RoutedSpec};
 use kernels::{Matrix, all_finite, sigmoid, top_k};
 
 use crate::expert_cache::{ExpertCache, expert_bytes};
-use crate::feed_forward::Dense;
 use crate::observer::Observer;
 use crate::weights::{load_matrix, load_values};
 
@@ -51,15 +50,16 @@ impl Routed {
         &self,
         x: &[f32],
         blob: &Blob,
-        cache: &Mutex<ExpertCache>,
+        cache: &RefCell<ExpertCache>,
         layer: usize,
         observer: &mut dyn Observer,
     ) -> Result<Vec<f32>> {
         let routes = self.choose(x)?;
         report(&routes, layer, observer)?;
-        let results = self.run_experts(x, &routes, |expert| {
-            let mut cache = cache.lock().expect("no thread panicked with the cache");
-            cache.get((layer, expert), &self.experts[expert], blob)
+        let results = self.run_experts(x, &routes, |expert, inputs| {
+            let mut cache = cache.borrow_mut();
+            let weights = cache.get((layer, expert), &self.experts[expert], blob)?;
+            Ok(weights.forward(inputs))
         })?;
         Ok(self.combine(&routes, &results))
     }
@@ -103,7 +103,7 @@ impl Routed {
         &self,
         x: &[f32],
         routes: &[Route],
-        get_expert: impl Fn(usize) -> Result<Arc<Dense>>,
+        execute: impl Fn(usize, &[f32]) -> Result<Vec<f32>>,
     ) -> Result<Vec<f32>> {
         let width = self.router.columns();
         let mut users: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
@@ -120,7 +120,7 @@ impl Routed {
                 .flat_map(|&(token, _)| &x[token * width..][..width])
                 .copied()
                 .collect();
-            let outputs = get_expert(expert)?.forward(&inputs);
+            let outputs = execute(expert, &inputs)?;
             for (&(token, rank), output) in users.iter().zip(outputs.chunks_exact(width)) {
                 let place = (token * self.used + rank) * width;
                 results[place..place + width].copy_from_slice(output);

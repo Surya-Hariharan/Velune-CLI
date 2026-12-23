@@ -376,9 +376,32 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 cargo run --locked --bin velune-engine -- version --json
 cargo run --locked --bin velune-engine -- inspect <model file>
+cargo run --release --locked --bin velune-engine -- predict crates/fixtures/data/tiny.gguf --tokens=1,2,3 --count=2
 ```
 
 If this checkout is inside a synced folder such as OneDrive, set `CARGO_TARGET_DIR` to a folder outside it first.
+
+### CPU prediction and memory limits
+
+The fixture command should return generated token IDs `[6, 30]`. The first prediction comes from the last prompt
+logits. Two output tokens therefore require one additional decode step. Use `decode_steps / decode_seconds` for
+compute throughput when both values are positive. `generate_seconds` also includes candidate selection and reporting
+work in the loop. Older runs performed an extra forward pass, so remeasure before comparing speeds.
+
+The planner starts at the shorter of the prompt length and 256 tokens, then tries smaller steps if necessary.
+The executor checks the model's plan on load and enforces its context, step and thread limits. Each loaded model
+owns one active sequence. Drop that sequence before creating another. Separate loaded instances cannot exchange
+sequence state, even when they use the same file.
+
+`--memory-mib` sets a process budget and `--reserve-percent` requests free host memory (default 15%).
+The CPU engine samples memory at layer and expert boundaries, at most once per 250 ms during normal execution.
+It can reduce the expert cache and return `DOES_NOT_FIT` if there is insufficient headroom after eviction.
+These are sampled controls. A large allocation, slow read or other process can still cause temporary overruns.
+The reported expert bytes count packed weights. They exclude allocator overhead and the operating system's file cache.
+
+For reference comparisons, `tools/compare_with_llama.py --max-difference 0.01` adds a strict check to the usual
+model, engine and server arguments. It requires matching generated IDs and top candidate sets as well as the
+specified probability tolerance. Choose the tolerance for the model and numerical precision under test.
 
 ### Finding the cause of an error
 

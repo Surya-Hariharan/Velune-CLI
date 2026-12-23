@@ -1,10 +1,12 @@
 //! The whole model: from tokens to the scores of the next token.
 
-use std::sync::Mutex;
+use planner::{Limits, Plan, plan};
+use std::cell::RefCell;
+use std::sync::Arc;
 
 use artifacts::ModelFile;
 use contracts::{Context, EngineError, ErrorCode, Result};
-use families::{LayerSpec, ModelSpec};
+use families::LayerSpec;
 use kernels::{Matrix, all_finite, rms_norm};
 
 use crate::attention::Attention;
@@ -19,13 +21,14 @@ use crate::weights::{load_matrix, load_values};
 pub struct Model {
     file: ModelFile,
     width: usize,
-    context: usize,
+    plan: Plan,
+    owner: Arc<()>,
     norm_epsilon: f32,
     embedding: Matrix,
     output_norm: Vec<f32>,
     output: Option<Matrix>,
     layers: Vec<Layer>,
-    experts: Mutex<ExpertCache>,
+    experts: RefCell<ExpertCache>,
 }
 
 struct Layer {
@@ -48,8 +51,26 @@ enum FeedForward {
 
 impl Model {
     /// Reads every weight except the experts. Those are read when a token needs them, and at
-    /// most `expert_memory` bytes of them stay in memory.
-    pub fn load(file: ModelFile, spec: ModelSpec, expert_memory: u64) -> Result<Self> {
+    /// most the planned number of bytes stay in the cache.
+    pub fn load(file: ModelFile, budget: Plan, limits: Limits) -> Result<Self> {
+        let spec = families::read_model(&file)?;
+        let available = planner::Memory::measure()?.available(&limits)?;
+        let required = [
+            budget.weights,
+            budget.history,
+            budget.working,
+            budget.margin,
+            budget.experts,
+        ]
+        .into_iter()
+        .try_fold(0u64, u64::checked_add)
+        .ok_or_else(|| EngineError::invalid_request("invalid plan size"))?;
+        if plan(&spec, &budget.workload, required)? != budget {
+            return Err(EngineError::invalid_request(
+                "plan does not match the model",
+            ));
+        }
+        let budget = plan(&spec, &budget.workload, required.min(available))?;
         let blob = &file.blob;
         let layers = spec
             .layers
@@ -58,9 +79,10 @@ impl Model {
             .collect::<Result<Vec<_>>>()?;
         let largest_expert = layers.iter().map(Layer::largest_expert).max().unwrap_or(0);
         Ok(Self {
-            experts: Mutex::new(ExpertCache::new(expert_memory, largest_expert)?),
+            experts: RefCell::new(ExpertCache::new(budget.experts, largest_expert, limits)?),
             width: spec.width,
-            context: spec.context,
+            plan: budget,
+            owner: Arc::new(()),
             norm_epsilon: spec.norm_epsilon,
             embedding: load_matrix(blob, &spec.embedding)?,
             output_norm: load_values(blob, &spec.output_norm)?,
@@ -73,25 +95,34 @@ impl Model {
         })
     }
 
+    pub fn plan(&self) -> Plan {
+        self.plan
+    }
+
     pub fn expert_stats(&self) -> ExpertStats {
-        let experts = self.experts.lock();
-        experts.expect("no thread panicked with the cache").stats()
+        self.experts.borrow().stats()
     }
 
     /// Starts an empty text of at most `capacity` tokens.
     pub fn new_sequence(&self, capacity: usize) -> Result<Sequence> {
-        if capacity == 0 || capacity > self.context {
+        if Arc::strong_count(&self.owner) != 1 {
+            return Err(EngineError::invalid_request(
+                "drop the active sequence before starting another",
+            ));
+        }
+        if capacity == 0 || capacity as u64 > self.plan.workload.context {
             return Err(EngineError::invalid_request(format!(
-                "a text of {capacity} tokens, this model allows 1 to {}",
-                self.context
+                "a text of {capacity} tokens, the plan allows 1 to {}",
+                self.plan.workload.context
             )));
         }
+        self.experts.borrow_mut().check_pressure()?;
         let new_state = |layer: &Layer| match &layer.mixer {
             Mixer::Attention(attention) => attention.new_state(capacity),
             Mixer::ShortConv(conv) => Ok(conv.new_state()),
         };
         let layers = self.layers.iter().map(new_state).collect::<Result<_>>()?;
-        Ok(Sequence::new(capacity, layers))
+        Ok(Sequence::new(Arc::clone(&self.owner), capacity, layers))
     }
 
     /// Feeds `tokens` to the model and returns one score per possible next token.
@@ -103,8 +134,20 @@ impl Model {
         tokens: &[u32],
         observer: &mut dyn Observer,
     ) -> Result<Vec<f32>> {
+        if !Arc::ptr_eq(&sequence.owner, &self.owner) {
+            return Err(EngineError::invalid_request(
+                "sequence belongs to a different model instance",
+            ));
+        }
         self.check_tokens(tokens)?;
         sequence.check_room(tokens.len())?;
+        if tokens.len() as u64 > self.plan.workload.tokens_per_step
+            || rayon::current_num_threads() as u64 > self.plan.workload.threads
+        {
+            return Err(EngineError::invalid_request(
+                "step exceeds the planned token or thread limit",
+            ));
+        }
         let checkpoint = sequence.checkpoint();
         let result = self.run(sequence, tokens, observer);
         match &result {
@@ -139,11 +182,14 @@ impl Model {
             .flat_map(|&token| self.embedding.row(token as usize))
             .collect();
         for (index, layer) in self.layers.iter().enumerate() {
+            self.experts.borrow_mut().check_pressure()?;
             let state = &mut sequence.layers[index];
             self.run_layer(layer, index, &mut x, position, state, observer)
                 .at(format_args!("layer {index}"))?;
         }
-        self.score_last_token(&x)
+        let logits = self.score_last_token(&x)?;
+        self.experts.borrow_mut().check_pressure()?;
+        Ok(logits)
     }
 
     fn run_layer(
