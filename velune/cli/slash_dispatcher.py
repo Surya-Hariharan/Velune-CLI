@@ -243,7 +243,18 @@ _BUILTIN_SUBCOMMANDS: dict[str, tuple[Subcommand, ...]] = {
         _S("<path>", "Uncommitted changes in a file or folder", args_hint="<path>"),
     ),
     "init": (_S("--force", "Replace an existing VELUNE.md with a fresh draft"),),
-    "skills": (_S("show", "Show one skill or permission profile", args_hint="<name>"),),
+    # create, view and delete work with nothing after them (they open a box or a picker), so
+    # they have no args_hint: Enter in the palette runs them at once.
+    "skills": (
+        _S(
+            "create",
+            "Add a skill: paste its contents or give a file path",
+            search_terms=("add skill", "new skill", "import skill"),
+        ),
+        _S("view", "Show one skill or permission profile"),
+        _S("delete", "Delete one of your skills (asks first)", search_terms=("remove skill",)),
+        _S("use", "Run a skill's team on a task", args_hint="<name> <task>"),
+    ),
     "jobs": (
         _S("task", "Only task jobs"),
         _S("cognition", "Only indexing jobs"),
@@ -619,10 +630,16 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
         SlashCommand(
             name="skills",
             aliases=["skill"],
-            description="List the council's skills and permission profiles, or show one",
-            usage="/skills [show <name>]",
+            description="List skills and permission profiles, or create, view, delete or use one",
+            usage="/skills [create [path or contents]|view [name]|delete [name]|use <name> <task>]",
             handler=repl._cmd_skills,
-            examples=("/skills", "/skills show coding", "/skills show read-only"),
+            examples=(
+                "/skills",
+                "/skills create ~/notes/house-style.md",
+                "/skills view coding",
+                "/skills use house-style tidy up the README",
+                "/skills delete house-style",
+            ),
             search_terms=("skill", "skills", "permission profile", "agent team", "swarm"),
         )
     )
@@ -630,7 +647,7 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
         SlashCommand(
             name="jobs",
             aliases=["job"],
-            description="List background jobs (optionally filtered by kind) or cancel one",
+            description="Show how many background jobs are running, list them, or cancel one",
             usage="/jobs [task|cognition|shell] [cancel <id>]",
             handler=repl._cmd_jobs,
             examples=("/jobs", "/jobs cognition", "/jobs shell", "/jobs cancel abc123"),

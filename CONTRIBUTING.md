@@ -433,7 +433,7 @@ usually needs no Python at all.
   a tool-call limit.
 
 The frontmatter is flat `key: value` YAML. `velune/swarm/library.py` parses and checks
-both, and `/skills show <name>` prints what it loaded. A skill's body is shared by the
+both, and `/skills view <name>` prints what it loaded. A skill's body is shared by the
 whole team, and each `## <role>` section is that role's own instructions:
 
 ```markdown
@@ -458,7 +458,10 @@ Read the code and list what the documentation must cover.
 Write the documentation as proposed edits.
 ```
 
-Users can add their own in `~/.velune/skills/` and `~/.velune/permissions/`, and a trusted
+`team` is optional: without it, one read-only agent works from the whole body.
+
+Users can add their own in `~/.velune/skills/` (`/skills create` does it for them) and
+`~/.velune/permissions/`, and a trusted
 repository in `.velune/`. These may add new names but never replace a built-in one, and
 the router only picks a project's profile when the user names it with `--permission`.
 Whatever a profile says, every write and command still goes through the permission gate,

@@ -22,7 +22,7 @@ directory name alone.
 | `state` | home: `repl_history`, `palette_favorites.json`, `onboarding_progress.json`, `active_model.json` | prompt history | no | yes |
 | `config` | home: `velune.toml`, `workspaces.json`, `council_roles.json`, `hooks.json`, `local_models.json` (`council_roles.json` is legacy) | user settings | no | yes |
 | `sessions` | home: `sessions/` | **user content** | no | **protected** |
-| `skills` | home: `commands/`, `plugins/` (not `skills/`, see below) | **user-created** | no | **protected** |
+| `skills` | home: `commands/`, `plugins/`, `skills/` | **user-created** | no | **protected** |
 | `credentials` | config: `credentials.json`, `credentials.json.bak`, `master.key`, `master.passphrase` | **secret** (never printed) | no | **protected** |
 | `memory` | data: `user_memory.db` (+`-wal`/`-shm`); `workspaces/<name>-<10 hex>/` → cognitive DB (+`-wal`/`-shm`), `qdrant_local_store/`, `lancedb_semantic_store/`, `.migrated_from_workspace` | **user content** | no | **protected** |
 
@@ -44,7 +44,7 @@ you want them gone.
 
 | Location | Data |
 | --- | --- |
-| home: `skills/`, `permissions/` | **user-created** council skills and permission profiles |
+| home: `permissions/` | **user-created** council permission profiles |
 | home: `telemetry/usage.db` | local usage and cost records |
 | home: `hardware.json`, `model_locations.json`, `openrouter_models_cache.json`, `model_paths.json` | detected hardware, model locations and caches |
 | data: `trusted_dirs.json` | the workspace trust list |

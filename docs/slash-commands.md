@@ -50,14 +50,16 @@ it runs.
 
 | Command | Aliases | Usage | Description |
 | --- | --- | --- | --- |
-| `skills` | `skill` | `/skills [show <name>]` | List the council's skills and permission profiles, or show one |
-| `jobs` | `job` | `/jobs [task\|cognition\|shell] [cancel <id>]` | List background jobs (optionally filtered by kind) or cancel one |
+| `skills` | `skill` | `/skills [create [path or contents]\|view [name]\|delete [name]\|use <name> <task>]` | List skills and permission profiles, or create, view, delete or use one |
+| `jobs` | `job` | `/jobs [task\|cognition\|shell] [cancel <id>]` | Show how many background jobs are running, list them, or cancel one |
 | `dashboard` | `dash`, `status` | `/dashboard` | System dashboard: session, state, jobs, alerts, health |
 | `mode` | *(none)* | `/mode [manual\|plan\|auto\|fast\|max\|normal\|status]` | Show or switch modes: manual \| plan \| auto, or fast \| max \| normal |
 | `retry` | *(none)* | `/retry [model]` | Regenerate the last response, optionally on a different model |
 
 > `/review` runs a team of agents over your changes,
-> and `/skills` lists the skills and permission profiles teams use. One
+> and `/skills use <name> <task>` runs one on any other task. `/skills create` takes pasted
+> contents or a path to a `.md` file or skill folder, and saves it in `~/.velune/skills/`.
+> `/skills delete` removes only skills in that folder, after asking. One
 > `/rewind` undoes everything a run changed.
 > `/mode fast`, `/mode max` and `/mode normal` set the model, context budget
 > and retrieval depth for the session. `/mode manual`, `/mode plan` and `/mode auto`

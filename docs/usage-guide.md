@@ -219,7 +219,7 @@ to a team of agents instead:
    work at the same time; agents that change files never do.
 4. One agent, the lead, delivers the result. Changes go through your approval.
 
-`/skills` lists the skills and profiles, and `/skills show <name>` prints one. Name them
+`/skills` lists the skills and profiles, and `/skills view <name>` prints one. Name them
 yourself when you know better:
 
 ```text
@@ -229,14 +229,27 @@ velune run --skill coding --permission read-only "add input validation to signup
 
 `--dry-run` changes nothing, whatever the profile says, and `--force` allows changes without asking. A run
 stops at the time, model-call and token limits in the `[swarm]` section of `velune.toml`. You
-can add your own skills and profiles; see [CONTRIBUTING.md](../CONTRIBUTING.md).
+can add your own skills and profiles; see [CONTRIBUTING.md](../CONTRIBUTING.md) for the file format.
+
+To add a skill from inside the REPL, paste its contents or give its path:
+
+```text
+/skills create ~/notes/house-style.md
+/skills use house-style tidy up the README
+/skills delete house-style
+```
+
+`/skills create` with nothing after it opens a box that takes either form. Plain instructions are
+enough: a skill that names no team runs as one read-only agent. Skills are saved in
+`~/.velune/skills/`, and an existing one is never overwritten. With `--plain` the prompt takes one
+line, so give a path there.
 
 `/mode fast`, `/mode max` and `/mode normal` are separate: they set the model and context
 size for the session.
 
 Inside the REPL, `/review` uses a team too. `/review --bg` runs as a background job and
-returns your prompt immediately. A background job only reads and answers. `/jobs` and
-`/dashboard` track progress, and the status bar shows a live `bg:N` counter.
+returns your prompt immediately. A background job only reads and answers. `/jobs` shows how
+many jobs are running and lists them, `/dashboard` tracks progress, and the status bar shows a live `bg:N` counter.
 
 ---
 

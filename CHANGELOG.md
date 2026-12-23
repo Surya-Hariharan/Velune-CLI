@@ -16,6 +16,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- `/skills create` adds a skill from pasted contents or a path, `/skills view` and `/skills delete` show or remove one,
+  and `/skills use <name> <task>` runs one inside the REPL. `/skills show` still works.
+- A skill file needs no `team`: without one, a single read-only agent follows its instructions.
+- `/jobs` says how many jobs are running, waiting and finished.
 - Diagrams in replies are drawn instead of shown as source code. Lists such as `[A] --(feeds)--> [B]` and Mermaid
   flowcharts become a tree, and boxes drawn with `+---+` get straight borders. A drawing Velune does not fully understand
   is shown as written, in the same frame.
@@ -31,6 +35,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- `/jobs cancel` and `/index cancel` no longer report success for a job that had already finished, or relabel it as
+  cancelled. A job name containing square brackets no longer breaks the `/jobs` table.
+- `velune purge-data -c skills` also removes `~/.velune/skills/`, which it left behind.
+- A skill or permission file saved with a byte-order mark (some Windows editors add one) loads.
 - **A plan is marked complete only if the turn finished and changed or ran something.** Otherwise it is paused, with the
   reason. A plan interrupted with Ctrl+C or by an error is paused too; it stayed unlocked, so the next message could
   change files without a new approval.

@@ -25,6 +25,19 @@ _log = logging.getLogger("velune.cli.handlers.council")
 _JOB_KINDS = ("task", "cognition", "shell")
 
 
+def _job_counts(jobs: list[Any]) -> str:
+    """How many jobs are running, waiting and finished, e.g. ``2 running · 5 finished``."""
+    states = [job.status.value for job in jobs]
+    running, waiting = states.count("running"), states.count("pending")
+    finished = len(states) - running - waiting
+    parts = [f"[bold]{running} running[/bold]"]
+    if waiting:
+        parts.append(f"{waiting} waiting")
+    if finished:
+        parts.append(f"{finished} finished")
+    return " · ".join(parts)
+
+
 async def cmd_jobs(repl: VeluneREPL, args: str) -> None:
     """List background jobs, filter by kind, or cancel one with /jobs cancel <id>.
 
@@ -49,9 +62,9 @@ async def cmd_jobs(repl: VeluneREPL, args: str) -> None:
             repl.console.print("[red]Job registry unavailable.[/red]")
             return
         if repl._job_registry.cancel(job_id):
-            repl.console.print(f"[yellow]Cancelled:[/yellow] {job_id}")
+            repl.console.print(f"[yellow]Cancelled:[/yellow] {escape(job_id)}")
         else:
-            repl.console.print(f"[red]Job not found or already finished:[/red] {job_id}")
+            repl.console.print(f"[red]Job not found or already finished:[/red] {escape(job_id)}")
         return
 
     kind_filter: str | None = None
@@ -59,7 +72,7 @@ async def cmd_jobs(repl: VeluneREPL, args: str) -> None:
         kind_filter = sub
     elif sub:
         repl.console.print(
-            f"[red]Unknown /jobs filter: {sub!r}[/red]  "
+            f"[red]Unknown /jobs filter: {escape(repr(sub))}[/red]  "
             f"[dim]Try: {' | '.join(_JOB_KINDS)} | cancel <id>[/dim]"
         )
         return
@@ -72,6 +85,7 @@ async def cmd_jobs(repl: VeluneREPL, args: str) -> None:
     if kind_filter:
         jobs = [j for j in jobs if getattr(j, "kind", "task") == kind_filter]
 
+    repl.console.print(_job_counts(jobs))
     if not jobs:
         if kind_filter:
             repl.console.print(f"[dim]No {kind_filter} jobs.[/dim]")
@@ -100,11 +114,11 @@ async def cmd_jobs(repl: VeluneREPL, args: str) -> None:
         table.add_row(
             job.job_id,
             getattr(job, "kind", "task"),
-            job.name,
+            escape(job.name),
             f"[{color}]{st}[/{color}]",
-            job.current_phase or "—",
+            escape(job.current_phase or "—"),
             f"{elapsed_s:.0f}s",
-            preview[:32],
+            escape(preview[:32]),
         )
     repl.console.print(table)
 

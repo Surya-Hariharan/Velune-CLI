@@ -161,7 +161,8 @@ team) and a *permission profile* (what the agents may do, from answering only to
 its own part. Agents in the same stage run at the same time, a later stage sees what the earlier ones found, and the
 last agent writes the result. Every change still passes the approval rules of your execution mode, and one `/rewind`
 undoes the whole run. `--skill` and `--permission` choose for you, `/review --bg` runs read-only in the background, and
-`/skills` lists skills and profiles; your own go in `~/.velune/skills/` and `~/.velune/permissions/`. A council costs
+`/skills` lists skills and profiles, and creates, views, deletes or runs a skill; your own go in `~/.velune/skills/`
+and `~/.velune/permissions/`. A council costs
 more calls and time than a single model and does not guarantee a good answer. Read diffs before accepting them.
 
 ```mermaid

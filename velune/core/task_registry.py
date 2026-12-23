@@ -361,10 +361,10 @@ class JobRegistry:
         ]
 
     def cancel(self, job_id: str) -> bool:
-        """Cancel the asyncio task for *job_id*; return True if cancelled."""
+        """Cancel a waiting or running job; False when it is unknown or already finished."""
         with self._lock:
             job = self._jobs.get(job_id)
-        if job is None:
+        if job is None or job.status not in (JobStatus.PENDING, JobStatus.RUNNING):
             return False
         if job.task is not None and not job.task.done():
             job.task.cancel()

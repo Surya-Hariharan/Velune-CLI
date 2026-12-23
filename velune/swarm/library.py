@@ -79,18 +79,23 @@ class PermissionProfile:
 # ── parsing ─────────────────────────────────────────────────────────────────
 
 
-def _split_frontmatter(path: Path) -> tuple[dict[str, Any], str]:
+def read_text(path: Path) -> str:
+    """The file's text, without the byte-order mark some Windows editors add."""
     try:
-        raw = path.read_text(encoding="utf-8")
+        return path.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError) as exc:
         raise LibraryError(f"cannot read {path.name}: {exc}") from exc
+
+
+def split_frontmatter(raw: str, label: str) -> tuple[dict[str, Any], str]:
+    """Split *raw* into its frontmatter and body. *label* names it in errors."""
     match = _FRONTMATTER_RE.match(raw)
     if not match:
-        raise LibraryError(f"{path.name} has no '---' frontmatter block")
+        raise LibraryError(f"{label} has no '---' frontmatter block")
     try:
         meta = _parse_simple_yaml(match.group(1))
     except ValueError as exc:
-        raise LibraryError(f"{path.name}: invalid frontmatter ({exc})") from exc
+        raise LibraryError(f"{label}: invalid frontmatter ({exc})") from exc
     return meta, raw[match.end() :].strip()
 
 
@@ -164,12 +169,45 @@ def _role_sections(body: str, team: tuple[str, ...]) -> tuple[str, dict[str, str
     return "\n".join(shared).strip(), {k: "\n".join(v).strip() for k, v in roles.items()}
 
 
+def _single_agent_skill(slug: str, body: str, **fields: Any) -> Skill:
+    """A skill with no team of its own: one agent works from *body*."""
+    return Skill(
+        slug=slug,
+        team=("worker",),
+        flow=(("worker",),),
+        lead="worker",
+        writers=(),
+        max_agents=1,
+        body=body,
+        roles={"worker": "Complete the task using the knowledge above."},
+        **fields,
+    )
+
+
 def parse_skill(path: Path, source: str) -> Skill:
     """Parse one ``SKILL.md``; the folder name is the slug."""
-    meta, body = _split_frontmatter(path)
-    slug = path.parent.name.lower()
+    return parse_skill_text(read_text(path), path.parent.name.lower(), source, path)
+
+
+def parse_skill_text(raw: str, slug: str, source: str, path: Path | None = None) -> Skill:
+    """Parse the text of a ``SKILL.md``. Without a ``team`` it is a one-agent skill."""
+    meta, body = split_frontmatter(raw, path.name if path else "the skill")
     if not _NAME_RE.match(slug):
         raise LibraryError(f"skill folder '{slug}' must be lowercase letters, digits and '-'")
+    if not {"team", "flow", "lead", "writers"} & meta.keys():
+        if not body:
+            raise LibraryError("the skill has no instructions after the frontmatter")
+        return _single_agent_skill(
+            slug,
+            body,
+            name=_text(meta, "name", slug),
+            description=_text(meta, "description"),
+            triggers=_names(meta, "triggers"),
+            default_permission=_text(meta, "default_permission", "read-only").lower(),
+            output=_choice(meta, "output", OUTPUTS, "text"),
+            source=source,
+            path=path,
+        )
     team = _names(meta, "team")
     if not team:
         raise LibraryError("'team' lists no roles")
@@ -208,7 +246,7 @@ def parse_skill(path: Path, source: str) -> Skill:
 
 def parse_profile(path: Path, source: str) -> PermissionProfile:
     """Parse one ``permissions/<slug>.md``; the file name is the slug."""
-    meta, body = _split_frontmatter(path)
+    meta, body = split_frontmatter(read_text(path), path.name)
     slug = path.stem.lower()
     if not _NAME_RE.match(slug):
         raise LibraryError(f"profile '{slug}' must be lowercase letters, digits and '-'")
@@ -317,20 +355,14 @@ class SkillLibrary:
                 self._warn(None, f"plugin skill '{slug}' clashes with an existing skill")
             return
         body = str(getattr(plugin_skill, "body", "") or "")
-        self.skills[slug] = Skill(
-            slug=slug,
+        self.skills[slug] = _single_agent_skill(
+            slug,
+            body,
             name=str(getattr(plugin_skill, "name", "") or slug),
             description=str(getattr(plugin_skill, "description", "") or ""),
             triggers=tuple(str(t).lower() for t in getattr(plugin_skill, "triggers", []) or []),
-            team=("worker",),
-            flow=(("worker",),),
-            lead="worker",
-            writers=(),
             default_permission="read-only",
             output="text",
-            max_agents=1,
-            body=body,
-            roles={"worker": "Complete the task using the knowledge above."},
             source="plugin",
             path=getattr(plugin_skill, "source_file", None),
         )

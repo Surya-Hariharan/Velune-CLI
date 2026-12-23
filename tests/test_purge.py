@@ -61,6 +61,7 @@ def env(tmp_path):
         home / "sessions" / "s1.json": "chat",
         home / "commands" / "mine.md": "cmd",
         home / "plugins" / "p" / "plugin.json": "{}",
+        home / "skills" / "mine" / "SKILL.md": "skill",
         cfg / "credentials.json": SECRET,
         cfg / "credentials.json.bak": SECRET,
         cfg / "master.passphrase": SECRET,
@@ -183,6 +184,11 @@ def test_protected_categories_are_preserved_unless_named(env, cat):
     run(env, ["cache", "logs", "state", "config"], execute=True, confirm_phrase=PHRASE)
     after = purge.build_plan((cat,), env.roots)
     assert after.deletable, f"{cat} should still exist"
+
+
+def test_user_skills_are_deleted_when_named(env):
+    run(env, ["skills"], execute=True, confirm_phrase=PHRASE)
+    assert not (env.home / "skills" / "mine").exists()
 
 
 def test_credentials_deleted_when_named_and_nothing_else(env):

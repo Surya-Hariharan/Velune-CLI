@@ -111,7 +111,7 @@ CATEGORIES: tuple[Category, ...] = (
     Category(
         "skills",
         HOME,
-        ("commands", "plugins"),
+        ("commands", "plugins", "skills"),
         True,
         False,
         "User-created custom commands and user-installed plugins/skills.",
