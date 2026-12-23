@@ -73,8 +73,15 @@ def complete(port: int, tokens: list[int], count: int, shown: int = 10) -> dict:
     reply = call(
         port,
         "/completion",
-        {"prompt": tokens, "n_predict": count, "temperature": 0, "n_probs": shown,
-         "cache_prompt": False, "return_tokens": True, "ignore_eos": True},
+        {
+            "prompt": tokens,
+            "n_predict": count,
+            "temperature": 0,
+            "n_probs": shown,
+            "cache_prompt": False,
+            "return_tokens": True,
+            "ignore_eos": True,
+        },
     )
     return {
         "tokens": tokens,
@@ -124,7 +131,9 @@ def main() -> None:
     for name, expected in ask_server(args).items():
         actual = ask_engine(args, expected["tokens"])
         print(f"{name}: {len(expected['tokens'])} tokens, server continues {expected['text']!r}")
-        for step, (ours, theirs) in enumerate(zip(actual["generated"], expected["generated"])):
+        for step, (ours, theirs) in enumerate(
+            zip(actual["generated"], expected["generated"], strict=True)
+        ):
             found = {
                 item["token"]: math.exp(item["log_probability"])
                 for item in actual["candidates"][step]

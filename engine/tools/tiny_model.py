@@ -38,7 +38,10 @@ def make_tensors() -> dict[str, np.ndarray]:
     def norm(size: int) -> np.ndarray:
         return rng.uniform(0.5, 1.5, size).astype(np.float32)
 
-    tensors = {"token_embd.weight": weights(VOCABULARY, WIDTH), "token_embd_norm.weight": norm(WIDTH)}
+    tensors = {
+        "token_embd.weight": weights(VOCABULARY, WIDTH),
+        "token_embd_norm.weight": norm(WIDTH),
+    }
     for layer, kv_heads in enumerate(KEY_VALUE_HEADS):
         parts = {"attn_norm.weight": norm(WIDTH), "ffn_norm.weight": norm(WIDTH)}
         if kv_heads == 0:
@@ -137,7 +140,12 @@ def routed(x, w):
         best = sorted(range(EXPERTS), key=lambda e: (-ranked[e], e))[:EXPERTS_USED]
         weights = scores[best] / scores[best].sum() * EXPERT_SCALE
         parts = [w[f"ffn_{part}_exps.weight"] for part in ("gate", "up", "down")]
-        out.append(sum(s * feed_forward(row, *(p[e] for p in parts)) for e, s in zip(best, weights)))
+        out.append(
+            sum(
+                s * feed_forward(row, *(p[e] for p in parts))
+                for e, s in zip(best, weights, strict=True)
+            )
+        )
         chosen.append(best)
         shares.append(weights)
     return np.array(out), chosen, shares

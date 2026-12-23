@@ -58,7 +58,7 @@ def main() -> None:
             answers = [llama.complete(port, p, 1, tiny_model.VOCABULARY) for p in prompts]
 
     worst = 0.0
-    for prompt, answer in zip(prompts, answers):
+    for prompt, answer in zip(prompts, answers, strict=True):
         expected = reference(tensors, prompt)
         found = answer["candidates"][0]
         difference = max(abs(found.get(t, 0.0) - p) for t, p in enumerate(expected))
