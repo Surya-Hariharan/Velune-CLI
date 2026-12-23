@@ -9,9 +9,11 @@ license = "Apache-2.0"
 publish = false
 
 [workspace.dependencies]
+artifacts = { path = "crates/artifacts" }
 contracts = { path = "crates/contracts" }
-serde = { version = "1", features = ["derive"] }
+fixtures = { path = "crates/fixtures" }
 serde_json = "1"
+tempfile = "3"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

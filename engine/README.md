@@ -357,7 +357,9 @@ A Rust workspace. Each crate has one job and may only use the crates above it in
 | Crate | Job |
 |---|---|
 | [contracts](crates/contracts/src) | The error type every other crate returns |
+| [artifacts](crates/artifacts/src) | Reads model files: header, tensor positions, encodings |
 | [service](crates/service/src) | The `velune-engine` program |
+| [fixtures](crates/fixtures/src) | Writes small model files for tests only |
 
 ### Build and test
 
@@ -369,6 +371,7 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 cargo run --locked --bin velune-engine -- version --json
+cargo run --locked --bin velune-engine -- inspect <model file>
 ```
 
 If this checkout is inside a synced folder such as OneDrive, set `CARGO_TARGET_DIR` to a folder outside it first.

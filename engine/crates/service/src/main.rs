@@ -1,5 +1,8 @@
 //! The `velune-engine` program. This file only reads the command line and prints results.
 
+mod inspect;
+
+use std::path::Path;
 use std::process::ExitCode;
 
 use contracts::{EngineError, Result};
@@ -9,7 +12,8 @@ const USAGE: &str = "\
 Usage: velune-engine <command>
 
 Commands:
-  version --json    Print the version and what this build can do";
+  version --json    Print the version and what this build can do
+  inspect <file>    Print what a GGUF model file contains";
 
 /// What this build can do. Velune trusts this list, so a name is added only when the feature works.
 const CAPABILITIES: &[&str] = &[];
@@ -32,6 +36,7 @@ fn main() -> ExitCode {
 fn run(args: &[&str]) -> Result<String> {
     match args {
         ["version", "--json"] => Ok(version()),
+        ["inspect", file] => inspect::inspect(Path::new(file)),
         _ => Err(EngineError::invalid_request(format!(
             "unknown command\n\n{USAGE}"
         ))),
