@@ -30,6 +30,22 @@ struct Route {
 }
 
 impl Routed {
+    #[cfg(feature = "gpu")]
+    pub fn device_slots(&self) -> (u64, usize) {
+        let bytes = self
+            .experts
+            .iter()
+            .map(|spec| {
+                [&spec.gate, &spec.up, &spec.down]
+                    .iter()
+                    .map(|m| m.bytes.next_multiple_of(4))
+                    .sum()
+            })
+            .max()
+            .unwrap_or(0);
+        (bytes, self.experts.len())
+    }
+
     /// Size of the largest expert in bytes.
     pub fn largest_expert(&self) -> u64 {
         self.experts.iter().map(expert_bytes).max().unwrap_or(0)

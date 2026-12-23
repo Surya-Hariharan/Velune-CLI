@@ -47,12 +47,15 @@ pub fn predict(path: &Path, args: &[&str]) -> Result<String> {
         None => None,
     };
     let memory = model.plan();
-    if memory.cache_shortfall() > 0 && device.is_none() {
+    let shortfall = memory
+        .cache_shortfall()
+        .saturating_sub(model.expert_stats().device_budget);
+    if shortfall > 0 {
         eprintln!(
-            "Heavy streaming likely: the expert cache holds {:.1} MiB, one token can use {:.1} MiB. Allow at least {} MiB more for reuse if your system has room.",
-            memory.experts as f64 / 1048576.0,
+            "Heavy streaming likely: expert budgets total {:.1} MiB, one token can use {:.1} MiB. Allow at least {} MiB more for reuse if your system has room.",
+            (memory.experts + model.expert_stats().device_budget) as f64 / 1048576.0,
             memory.expert_working_set as f64 / 1048576.0,
-            memory.cache_shortfall().div_ceil(1 << 20)
+            shortfall.div_ceil(1 << 20)
         );
     }
     let load_seconds = started.elapsed().as_secs_f64();
@@ -109,6 +112,7 @@ pub fn predict(path: &Path, args: &[&str]) -> Result<String> {
             "experts": memory.experts,
             "expert_working_set": memory.expert_working_set,
             "cache_shortfall": memory.cache_shortfall(),
+            "combined_shortfall": shortfall,
         },
         "experts": {
             "hits": experts.hits,
@@ -121,6 +125,9 @@ pub fn predict(path: &Path, args: &[&str]) -> Result<String> {
             "device_bytes": experts.device_bytes,
             "device_hits": experts.device_hits,
             "device_forwards": experts.device_forwards,
+            "device_slots": experts.device_slots,
+            "device_budget": experts.device_budget,
+            "device_fallbacks": experts.device_fallbacks,
             "resident_bytes": experts.resident_bytes,
             "limit_bytes": experts.limit_bytes,
         },

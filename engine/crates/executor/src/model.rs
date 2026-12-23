@@ -105,7 +105,15 @@ impl Model {
 
     #[cfg(feature = "gpu")]
     pub fn enable_gpu(&self, budget: u64) -> Result<String> {
-        self.experts.borrow_mut().enable_gpu(budget)
+        let layers = self
+            .layers
+            .iter()
+            .map(|layer| match &layer.feed_forward {
+                FeedForward::Dense(_) => (0, 0),
+                FeedForward::Routed(routed) => routed.device_slots(),
+            })
+            .collect::<Vec<_>>();
+        self.experts.borrow_mut().enable_gpu(budget, &layers)
     }
 
     /// Starts an empty text of at most `capacity` tokens.

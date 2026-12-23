@@ -19,8 +19,27 @@ use crate::feed_forward::Dense;
 #[cfg(feature = "gpu")]
 struct DeviceBank {
     gpu: kernels::gpu::Gpu,
-    budget: u64,
+    remaining: Vec<usize>,
     entries: HashMap<ExpertId, crate::feed_forward::device::Expert>,
+}
+
+/// Reserve whole slots across routed layers before admitting a second expert
+/// from any layer. A long first prompt cannot monopolize VRAM in layer zero.
+#[cfg(any(feature = "gpu", test))]
+fn distribute(mut budget: u64, layers: &[(u64, usize)]) -> Vec<usize> {
+    let mut slots = vec![0; layers.len()];
+    loop {
+        let before = budget;
+        for (count, &(size, capacity)) in slots.iter_mut().zip(layers) {
+            if size != 0 && size <= budget && *count < capacity {
+                budget -= size;
+                *count += 1;
+            }
+        }
+        if before == budget {
+            return slots;
+        }
+    }
 }
 
 /// An expert's layer and its number in that layer.
@@ -66,6 +85,9 @@ pub struct ExpertStats {
     pub device_bytes: u64,
     pub device_hits: u64,
     pub device_forwards: u64,
+    pub device_slots: usize,
+    pub device_budget: u64,
+    pub device_fallbacks: u64,
 }
 
 impl ExpertCache {
@@ -102,17 +124,20 @@ impl ExpertCache {
     }
 
     #[cfg(feature = "gpu")]
-    pub fn enable_gpu(&mut self, budget: u64) -> Result<String> {
-        if self.device.is_some() || self.clock != 0 || budget < self.largest || budget == 0 {
+    pub fn enable_gpu(&mut self, budget: u64, layers: &[(u64, usize)]) -> Result<String> {
+        let remaining = distribute(budget, layers);
+        if self.device.is_some() || self.clock != 0 || remaining.iter().all(|&n| n == 0) {
             return Err(EngineError::invalid_request(
                 "GPU bank must be configured once before use, with room for one expert",
             ));
         }
         let gpu = kernels::gpu::Gpu::open()?;
+        self.stats.device_slots = remaining.iter().sum();
+        self.stats.device_budget = budget;
         let name = gpu.name.clone();
         self.device = Some(DeviceBank {
             gpu,
-            budget,
+            remaining,
             entries: HashMap::new(),
         });
         Ok(name)
@@ -141,12 +166,26 @@ impl ExpertCache {
                 .iter()
                 .map(|m| m.bytes.next_multiple_of(4))
                 .sum::<u64>();
-            if bytes <= bank.budget - self.stats.device_bytes {
+            if bank.remaining[id.0] > 0
+                && bytes <= self.stats.device_budget - self.stats.device_bytes
+            {
                 self.get(id, spec, blob)?;
                 let bank = self.device.as_mut().unwrap();
+                let expert = match crate::feed_forward::device::Expert::upload(
+                    &bank.gpu,
+                    &self.entries[&id].expert,
+                ) {
+                    Ok(expert) => expert,
+                    Err(_) => {
+                        // Keep the host copy and avoid retrying a failed allocation on every token.
+                        bank.remaining.fill(0);
+                        self.stats.device_fallbacks += 1;
+                        return Ok(self.entries[&id].expert.forward(inputs));
+                    }
+                };
+                bank.remaining[id.0] -= 1;
                 let entry = self.entries.remove(&id).expect("fresh cache entry");
                 self.used -= entry.bytes;
-                let expert = crate::feed_forward::device::Expert::upload(&bank.gpu, &entry.expert)?;
                 drop(entry);
                 let output = expert.forward(&bank.gpu, inputs)?;
                 self.stats.device_bytes += bytes;
@@ -272,6 +311,16 @@ pub fn expert_bytes(spec: &ExpertSpec) -> u64 {
 mod tests {
     use super::*;
     use families::FeedForward;
+
+    #[test]
+    fn placement_spreads_whole_experts_and_skips_dense_layers() {
+        let layers = [(0, 0), (12, 2), (16, 3), (12, 1)];
+        assert_eq!(distribute(11, &layers), [0, 0, 0, 0]);
+        assert_eq!(distribute(40, &layers), [0, 1, 1, 1]);
+        assert_eq!(distribute(51, &layers), [0, 1, 1, 1]);
+        assert_eq!(distribute(52, &layers), [0, 2, 1, 1]);
+        assert_eq!(distribute(u64::MAX, &layers), [0, 2, 3, 1]);
+    }
 
     fn loaded(count: usize) -> (ExpertCache, u64) {
         let file = artifacts::ModelFile::open(&fixtures::tiny_model()).unwrap();
