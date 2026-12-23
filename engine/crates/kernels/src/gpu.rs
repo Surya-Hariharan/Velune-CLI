@@ -277,6 +277,26 @@ mod tests {
                 &input,
             )
             .unwrap();
+        let gate = gpu.upload(&gate).unwrap();
+        let up = gpu.upload(&up).unwrap();
+        let down = gpu.upload(&down).unwrap();
+        let grouped = gpu
+            .experts(&[
+                ExpertInput {
+                    gate: &gate,
+                    up: &up,
+                    down: &down,
+                    x: &input[..12],
+                },
+                ExpertInput {
+                    gate: &gate,
+                    up: &up,
+                    down: &down,
+                    x: &input[12..],
+                },
+            ])
+            .unwrap();
+        assert_eq!(actual, grouped);
         assert_eq!(actual.len(), expected.len());
         for (a, b) in actual.iter().zip(expected) {
             assert!((a - b).abs() < 1e-5, "{a} vs {b}");

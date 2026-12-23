@@ -83,6 +83,7 @@ pub struct ExpertStats {
     pub read_time: Duration,
     pub prefetch_wait: Duration,
     pub prefetch_reads: u64,
+    pub prefetch_discards: u64,
     pub evictions: u64,
     /// The most bytes the cache ever held.
     pub peak_bytes: u64,
@@ -405,7 +406,9 @@ impl ExpertCache {
         self.clock += 1;
         if self.entries.contains_key(&id) {
             let entry = self.entries.get_mut(&id).unwrap();
-            if entry.last_used != 0 {
+            if entry.last_used == 0 {
+                self.stats.misses += 1;
+            } else {
                 self.stats.hits += 1;
                 entry.reuse = (entry.reuse + 1).min(4);
             }
@@ -418,13 +421,13 @@ impl ExpertCache {
         let started = Instant::now();
         let expert = Dense::load(blob, spec)?;
         self.stats.read_time += started.elapsed();
+        self.stats.misses += 1;
         self.insert(id, expert, bytes);
         self.entries.get_mut(&id).unwrap().last_used = self.clock;
         Ok(&self.entries[&id].expert)
     }
 
     fn insert(&mut self, id: ExpertId, expert: Dense, bytes: u64) {
-        self.stats.misses += 1;
         self.stats.bytes_read += bytes;
 
         self.used += bytes;
@@ -463,6 +466,9 @@ impl ExpertCache {
             if let Some(entry) = self.entries.remove(&id) {
                 self.used -= entry.bytes;
                 self.stats.evictions += 1;
+                if entry.last_used == 0 {
+                    self.stats.prefetch_discards += 1;
+                }
             }
         }
     }
@@ -521,6 +527,18 @@ mod tests {
         cache.entries.get_mut(&(2, 3)).unwrap().last_used = 13;
         cache.trim_to(2 * size);
         assert!(!cache.entries.contains_key(&(2, 0)));
+    }
+
+    #[test]
+    fn pressure_can_discard_an_unconsumed_read_without_counting_an_extra_lookup() {
+        let (mut cache, size) = loaded(2);
+        cache.entries.get_mut(&(2, 1)).unwrap().last_used = 0;
+        let before = cache.stats().misses;
+        cache.trim_to(size);
+        assert!(cache.entries.contains_key(&(2, 1)));
+        cache.trim_to(0);
+        assert_eq!(cache.stats().prefetch_discards, 1);
+        assert_eq!(cache.stats().misses, before);
     }
 
     fn sample(free: u64) -> Result<Memory> {

@@ -170,8 +170,8 @@ impl Tokenizer {
                 queue.push(Reverse((rank, i, j, ids[i], ids[j], id)));
             }
         };
-        for i in 0..n {
-            offer(&mut queue, &ids, i, next[i]);
+        for (i, &j) in next.iter().enumerate() {
+            offer(&mut queue, &ids, i, j);
         }
         while let Some(Reverse((_, i, j, left, right, id))) = queue.pop() {
             if next[i] != j || ids[i] != left || ids[j] != right {
@@ -199,6 +199,27 @@ impl Tokenizer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn overlapping_merges_skip_stale_candidates() {
+        let tokenizer = Tokenizer {
+            alphabet: alphabet(),
+            split: Regex::new(r"^.+").unwrap(),
+            vocab: [("a", 0), ("b", 1), ("c", 2), ("ab", 3), ("bc", 4)]
+                .into_iter()
+                .map(|(token, id)| (token.to_owned(), id))
+                .collect(),
+            pieces: Vec::new(),
+            merges: HashMap::from([((0, 1), (1, 3)), ((1, 2), (0, 4))]),
+            bos: 5,
+            eos: 6,
+            start: 7,
+            end: 8,
+        };
+        let mut out = Vec::new();
+        tokenizer.encode("abc", &mut out).unwrap();
+        assert_eq!(out, [0, 4]);
+    }
+
     #[test]
     fn byte_alphabet_is_reversible() {
         let a = alphabet();
