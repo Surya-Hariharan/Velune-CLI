@@ -1,11 +1,14 @@
 //! The whole model: from tokens to the scores of the next token.
 
+use std::sync::Mutex;
+
 use artifacts::ModelFile;
 use contracts::{Context, EngineError, ErrorCode, Result};
 use families::{LayerSpec, ModelSpec};
 use kernels::{Matrix, all_finite, rms_norm};
 
 use crate::attention::Attention;
+use crate::expert_cache::{ExpertCache, ExpertStats};
 use crate::feed_forward::Dense;
 use crate::observer::Observer;
 use crate::routed::Routed;
@@ -22,6 +25,7 @@ pub struct Model {
     output_norm: Vec<f32>,
     output: Option<Matrix>,
     layers: Vec<Layer>,
+    experts: Mutex<ExpertCache>,
 }
 
 struct Layer {
@@ -43,15 +47,18 @@ enum FeedForward {
 }
 
 impl Model {
-    /// Reads every weight except the experts.
-    pub fn load(file: ModelFile, spec: ModelSpec) -> Result<Self> {
+    /// Reads every weight except the experts. Those are read when a token needs them, and at
+    /// most `expert_memory` bytes of them stay in memory.
+    pub fn load(file: ModelFile, spec: ModelSpec, expert_memory: u64) -> Result<Self> {
         let blob = &file.blob;
         let layers = spec
             .layers
             .into_iter()
             .map(|layer| Layer::load(&file, layer))
-            .collect::<Result<_>>()?;
+            .collect::<Result<Vec<_>>>()?;
+        let largest_expert = layers.iter().map(Layer::largest_expert).max().unwrap_or(0);
         Ok(Self {
+            experts: Mutex::new(ExpertCache::new(expert_memory, largest_expert)?),
             width: spec.width,
             context: spec.context,
             norm_epsilon: spec.norm_epsilon,
@@ -64,6 +71,11 @@ impl Model {
             layers,
             file,
         })
+    }
+
+    pub fn expert_stats(&self) -> ExpertStats {
+        let experts = self.experts.lock();
+        experts.expect("no thread panicked with the cache").stats()
     }
 
     /// Starts an empty text of at most `capacity` tokens.
@@ -163,7 +175,7 @@ impl Model {
         let result = match &layer.feed_forward {
             FeedForward::Dense(dense) => dense.forward(&normed),
             FeedForward::Routed(routed) => {
-                routed.forward(&normed, &self.file.blob, index, observer)?
+                routed.forward(&normed, &self.file.blob, &self.experts, index, observer)?
             }
         };
         finish_stage(x, &result, index, "feed_forward", observer)
@@ -190,6 +202,13 @@ impl Model {
 }
 
 impl Layer {
+    fn largest_expert(&self) -> u64 {
+        match &self.feed_forward {
+            FeedForward::Dense(_) => 0,
+            FeedForward::Routed(routed) => routed.largest_expert(),
+        }
+    }
+
     fn load(file: &ModelFile, spec: LayerSpec) -> Result<Self> {
         let blob = &file.blob;
         Ok(Self {

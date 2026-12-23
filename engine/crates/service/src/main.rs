@@ -15,7 +15,7 @@ Usage: velune-engine <command>
 Commands:
   version --json    Print the version and what this build can do
   inspect <file>    Print what a GGUF model file contains
-  predict <file> --tokens=1,2,3 [--count=<n>]
+  predict <file> --tokens=1,2,3 [--count=<n>] [--expert-mib=<n>]
                     Continue a text given as token numbers, to check and measure the engine";
 
 /// What this build can do. Velune trusts this list, so a name is added only when the feature works.

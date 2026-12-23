@@ -12,9 +12,11 @@
 //! short_conv.rs    at the last few tokens only
 //! feed_forward.rs  a layer's work on the token itself, or
 //! routed.rs        the same work, done by a few chosen experts
+//! expert_cache.rs  which experts are in memory and which are read from the file
 //! ```
 
 mod attention;
+mod expert_cache;
 mod feed_forward;
 mod model;
 mod observer;
@@ -23,6 +25,7 @@ mod sequence;
 mod short_conv;
 mod weights;
 
+pub use expert_cache::ExpertStats;
 pub use model::Model;
 pub use observer::Observer;
 pub use sequence::Sequence;

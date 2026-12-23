@@ -15,10 +15,12 @@ use serde_json::{Value, json};
 /// Tokens the model reads in one step. More at once is faster but needs more memory.
 const TOKENS_PER_STEP: usize = 64;
 const SHOWN_CANDIDATES: usize = 10;
+const DEFAULT_EXPERT_MIB: u64 = 1024;
 
 struct Options {
     tokens: Vec<u32>,
     count: usize,
+    expert_memory: u64,
 }
 
 pub fn predict(path: &Path, args: &[&str]) -> Result<String> {
@@ -26,7 +28,7 @@ pub fn predict(path: &Path, args: &[&str]) -> Result<String> {
     let started = Instant::now();
     let file = ModelFile::open(path)?;
     let spec = families::read_model(&file)?;
-    let model = Model::load(file, spec)?;
+    let model = Model::load(file, spec, options.expert_memory)?;
     let load_seconds = started.elapsed().as_secs_f64();
 
     let mut sequence = model.new_sequence(options.tokens.len() + options.count)?;
@@ -47,12 +49,20 @@ pub fn predict(path: &Path, args: &[&str]) -> Result<String> {
     }
     let generate_seconds = started.elapsed().as_secs_f64();
 
+    let experts = model.expert_stats();
     let result = json!({
         "candidates": candidates,
         "generated": generated,
         "load_seconds": load_seconds,
         "prompt_seconds": prompt_seconds,
         "generate_seconds": generate_seconds,
+        "experts": {
+            "hits": experts.hits,
+            "misses": experts.misses,
+            "bytes_read": experts.bytes_read,
+            "read_seconds": experts.read_time.as_secs_f64(),
+            "peak_bytes": experts.peak_bytes,
+        },
     });
     Ok(result.to_string())
 }
@@ -75,6 +85,7 @@ impl Options {
         let mut options = Self {
             tokens: Vec::new(),
             count: 0,
+            expert_memory: DEFAULT_EXPERT_MIB << 20,
         };
         for arg in args {
             match arg.split_once('=') {
@@ -82,6 +93,9 @@ impl Options {
                     options.tokens = list.split(',').map(number).collect::<Result<_>>()?;
                 }
                 Some(("--count", count)) => options.count = number(count)?,
+                Some(("--expert-mib", mib)) => {
+                    options.expert_memory = u64::from(number::<u32>(mib)?) << 20;
+                }
                 _ => {
                     return Err(EngineError::invalid_request(format!(
                         "option {arg} is not known"

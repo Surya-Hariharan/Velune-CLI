@@ -40,7 +40,7 @@ fn expected() -> Expected {
 fn load() -> Model {
     let file = ModelFile::open(&fixtures::tiny_model()).unwrap();
     let spec = families::read_model(&file).unwrap();
-    Model::load(file, spec).unwrap()
+    Model::load(file, spec, 1 << 20).unwrap()
 }
 
 fn assert_close(name: &str, actual: &[f32], expected: &[f64]) {

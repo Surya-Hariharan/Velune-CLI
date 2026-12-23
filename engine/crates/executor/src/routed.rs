@@ -1,12 +1,14 @@
 //! A mixture of experts: a router picks a few experts for each token, and only those run.
 
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
 use artifacts::Blob;
 use contracts::{EngineError, ErrorCode, Result};
 use families::{ExpertSpec, RoutedSpec};
 use kernels::{Matrix, all_finite, sigmoid, top_k};
 
+use crate::expert_cache::{ExpertCache, expert_bytes};
 use crate::feed_forward::Dense;
 use crate::observer::Observer;
 use crate::weights::{load_matrix, load_values};
@@ -29,6 +31,11 @@ struct Route {
 }
 
 impl Routed {
+    /// Size of the largest expert in bytes.
+    pub fn largest_expert(&self) -> u64 {
+        self.experts.iter().map(expert_bytes).max().unwrap_or(0)
+    }
+
     /// Loads the router. Experts are read when a token needs them.
     pub fn load(blob: &Blob, spec: RoutedSpec) -> Result<Self> {
         Ok(Self {
@@ -44,12 +51,16 @@ impl Routed {
         &self,
         x: &[f32],
         blob: &Blob,
+        cache: &Mutex<ExpertCache>,
         layer: usize,
         observer: &mut dyn Observer,
     ) -> Result<Vec<f32>> {
         let routes = self.choose(x)?;
         report(&routes, layer, observer)?;
-        let results = self.run_experts(x, &routes, blob)?;
+        let results = self.run_experts(x, &routes, |expert| {
+            let mut cache = cache.lock().expect("no thread panicked with the cache");
+            cache.get((layer, expert), &self.experts[expert], blob)
+        })?;
         Ok(self.combine(&routes, &results))
     }
 
@@ -88,7 +99,12 @@ impl Routed {
     ///
     /// The result has a place for every (token, rank), where rank is the expert's place in the
     /// token's route.
-    fn run_experts(&self, x: &[f32], routes: &[Route], blob: &Blob) -> Result<Vec<f32>> {
+    fn run_experts(
+        &self,
+        x: &[f32],
+        routes: &[Route],
+        get_expert: impl Fn(usize) -> Result<Arc<Dense>>,
+    ) -> Result<Vec<f32>> {
         let width = self.router.columns();
         let mut users: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
         for (token, route) in routes.iter().enumerate() {
@@ -104,7 +120,7 @@ impl Routed {
                 .flat_map(|&(token, _)| &x[token * width..][..width])
                 .copied()
                 .collect();
-            let outputs = Dense::load(blob, &self.experts[expert])?.forward(&inputs);
+            let outputs = get_expert(expert)?.forward(&inputs);
             for (&(token, rank), output) in users.iter().zip(outputs.chunks_exact(width)) {
                 let place = (token * self.used + rank) * width;
                 results[place..place + width].copy_from_slice(output);
