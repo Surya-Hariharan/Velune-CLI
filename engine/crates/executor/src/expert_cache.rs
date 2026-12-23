@@ -21,6 +21,8 @@ pub type ExpertId = (usize, usize);
 
 pub struct ExpertCache {
     limit: u64,
+    ceiling: u64,
+    healthy_samples: u8,
     limits: Limits,
     largest: u64,
     next_check: Instant,
@@ -49,6 +51,7 @@ pub struct ExpertStats {
     /// The most bytes the cache ever held.
     pub peak_bytes: u64,
     pub pressure_trims: u64,
+    pub pressure_recoveries: u64,
     pub resident_bytes: u64,
     pub limit_bytes: u64,
 }
@@ -64,6 +67,8 @@ impl ExpertCache {
         }
         Ok(Self {
             limit,
+            ceiling: limit,
+            healthy_samples: 0,
             limits,
             largest,
             next_check: Instant::now(),
@@ -94,11 +99,25 @@ impl ExpertCache {
 
     fn reclaim(&mut self, mut measure: impl FnMut() -> Result<Memory>) -> Result<()> {
         let mut headroom = measure()?.headroom(&self.limits)?;
-        let room = (i128::from(self.used) + headroom).clamp(0, i128::from(self.limit)) as u64;
-        // Never expand past the original plan after an external allocation.
+        let room = (i128::from(self.used) + headroom).clamp(0, i128::from(u64::MAX)) as u64;
         if room >= self.limit {
+            // Require a full second of healthy samples and leave spare room for
+            // transient allocations. Changing the limit does not preload weights.
+            let spare = room.saturating_sub(self.limit).saturating_sub(32 << 20);
+            if self.limit < self.ceiling && spare >= self.largest.max(1) {
+                self.healthy_samples += 1;
+                if self.healthy_samples == 4 {
+                    let increase = spare.min(self.largest.max(64 << 20));
+                    self.limit = self.ceiling.min(self.limit.saturating_add(increase));
+                    self.stats.pressure_recoveries += 1;
+                    self.healthy_samples = 0;
+                }
+            } else {
+                self.healthy_samples = 0;
+            }
             return Ok(());
         }
+        self.healthy_samples = 0;
         self.limit = room.max(self.largest);
         self.stats.pressure_trims += 1;
         // OS accounting can lag eviction. Every pass must free an entry. On the
@@ -222,6 +241,34 @@ mod tests {
         assert_eq!(readings.len(), 0);
         assert_eq!(cache.stats().resident_bytes, size);
         assert!(cache.entries.contains_key(&(2, 2)));
+    }
+
+    #[test]
+    fn recovery_requires_stable_headroom_and_stays_within_plan() {
+        let (mut cache, size) = loaded(3);
+        let mut readings = [99_999, 100_000].into_iter();
+        cache.reclaim(|| sample(readings.next().unwrap())).unwrap();
+        let healthy = || {
+            Ok(Memory {
+                total: 1 << 30,
+                free: 1 << 29,
+                used_by_engine: 500_000,
+            })
+        };
+        for _ in 0..3 {
+            cache.reclaim(healthy).unwrap();
+        }
+        cache.reclaim(|| sample(100_000)).unwrap();
+        for _ in 0..3 {
+            cache.reclaim(healthy).unwrap();
+        }
+        assert_eq!(cache.stats().limit_bytes, 2 * size);
+        for _ in 0..10 {
+            cache.reclaim(healthy).unwrap();
+        }
+        assert_eq!(cache.stats().limit_bytes, 3 * size);
+        assert_eq!(cache.stats().resident_bytes, 2 * size);
+        assert_eq!(cache.stats().pressure_recoveries, 1);
     }
 
     #[test]

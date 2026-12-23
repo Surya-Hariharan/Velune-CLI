@@ -98,6 +98,7 @@ pub fn predict(path: &Path, args: &[&str]) -> Result<String> {
             "read_seconds": experts.read_time.as_secs_f64(),
             "peak_bytes": experts.peak_bytes,
             "pressure_trims": experts.pressure_trims,
+            "pressure_recoveries": experts.pressure_recoveries,
             "resident_bytes": experts.resident_bytes,
             "limit_bytes": experts.limit_bytes,
         },
