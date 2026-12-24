@@ -273,6 +273,7 @@ fn device_memory(stats: &executor::ExpertStats) -> Value {
     json!({
         "weight_limit":plan.weights,
         "overhead_allowance":plan.allowance,
+        "pooled_workspace_bytes":stats.pooled_bytes,
         "packed_bytes": stats.device_bytes+stats.shared_bytes,
         "total":plan.initial.map(|r|r.total),
         "reserve":plan.initial.map(|r|r.reserve()),

@@ -1,10 +1,14 @@
-//! Optional synchronous compute path for packed expert projections.
+//! Optional compute path for packed expert projections and deferred readback.
 mod monitor;
+mod workspace;
 use crate::{GpuStats, Matrix};
 use contracts::{EngineError, ErrorCode, Result};
 use std::{cell::Cell, time::Instant};
+use std::{cell::RefCell, collections::HashMap};
 use wgpu::util::DeviceExt;
 use wgpu::{Buffer, BufferUsages as Usage};
+pub use workspace::Pending;
+use workspace::Workspace;
 
 pub struct Gpu {
     device: wgpu::Device,
@@ -13,6 +17,8 @@ pub struct Gpu {
     pub name: String,
     monitor: Option<monitor::Monitor>,
     stats: Cell<GpuStats>,
+    pool: RefCell<Vec<Workspace>>,
+    dimensions: RefCell<HashMap<[u32; 4], Buffer>>,
 }
 
 pub struct ExpertInput<'a> {
@@ -72,6 +78,8 @@ impl Gpu {
             monitor: monitor::Monitor::open(&info),
             name: info.name,
             stats: Cell::default(),
+            pool: RefCell::default(),
+            dimensions: RefCell::default(),
         })
     }
 
@@ -138,11 +146,15 @@ impl Gpu {
     pub fn multiply(&self, m: &Resident, x: &[f32]) -> Result<Vec<f32>> {
         let count = self.batch(m, x)?;
         let mut encoder = self.device.create_command_encoder(&Default::default());
-        self.record(|s| s.activation_upload_bytes += std::mem::size_of_val(x) as u64);
-        let input = self.buffer(bytemuck::cast_slice(x), Usage::STORAGE);
-        let output = self.output(m, count);
-        self.project(&mut encoder, m, &input, &output, false);
-        self.finish(encoder, output)
+        let mut work = self.checkout();
+        let len = u64::from(count) * u64::from(m.shape[1]) * 4;
+        let slot = &mut work.slots[0];
+        let input = self.input(&mut slot.input, x);
+        let output = self.reserve(&mut slot.output, len, Usage::STORAGE | Usage::COPY_SRC);
+        self.project(&mut encoder, m, input, output, false, count);
+        let readback = self.reserve(&mut work.readback, len, Usage::MAP_READ | Usage::COPY_DST);
+        encoder.copy_buffer_to_buffer(output, 0, readback, 0, len);
+        self.complete(self.submit(encoder, work, len))
     }
 
     /// Keep the intermediate activations on the device. Each compute pass
@@ -160,6 +172,10 @@ impl Gpu {
     /// Outputs are concatenated in input order. Share one submission and mapping
     /// across the layer without padding ragged token groups.
     pub fn experts(&self, jobs: &[ExpertInput<'_>]) -> Result<Vec<f32>> {
+        self.complete(self.start_experts(jobs)?)
+    }
+
+    pub fn start_experts(&self, jobs: &[ExpertInput<'_>]) -> Result<Pending> {
         if jobs.is_empty() || jobs.len() > 8 {
             return Err(EngineError::invalid_request("invalid expert group"));
         }
@@ -182,22 +198,28 @@ impl Gpu {
                 "GPU group exceeds staging limits",
             ));
         }
-        self.record(|s| s.activation_upload_bytes += total);
+        let mut work = self.checkout();
         let mut encoder = self.device.create_command_encoder(&Default::default());
-        let readback = self.readback(total);
+        let readback = self.reserve(&mut work.readback, total, Usage::MAP_READ | Usage::COPY_DST);
         let mut offset = 0;
-        for job in jobs {
-            let count = self.batch(job.gate, job.x)?;
-            let input = self.buffer(bytemuck::cast_slice(job.x), Usage::STORAGE);
-            let hidden = self.output(job.gate, count);
-            let output = self.output(job.down, count);
-            self.project(&mut encoder, job.gate, &input, &hidden, false);
-            self.project(&mut encoder, job.up, &input, &hidden, true);
-            self.project(&mut encoder, job.down, &hidden, &output, false);
-            encoder.copy_buffer_to_buffer(&output, 0, &readback, offset, output.size());
-            offset += output.size();
+        for (job, slot) in jobs.iter().zip(&mut work.slots) {
+            // Buffers can be larger than this batch. Dispatch and copy exactly the live rows.
+            let count = job.rows() as u32;
+            let len = std::mem::size_of_val(job.x) as u64;
+            let input = self.input(&mut slot.input, job.x);
+            let hidden = self.reserve(
+                &mut slot.hidden,
+                u64::from(count) * u64::from(job.gate.shape[1]) * 4,
+                Usage::STORAGE,
+            );
+            let output = self.reserve(&mut slot.output, len, Usage::STORAGE | Usage::COPY_SRC);
+            self.project(&mut encoder, job.gate, input, hidden, false, count);
+            self.project(&mut encoder, job.up, input, hidden, true, count);
+            self.project(&mut encoder, job.down, hidden, output, false, count);
+            encoder.copy_buffer_to_buffer(output, 0, readback, offset, len);
+            offset += len;
         }
-        self.submit(encoder, readback)
+        Ok(self.submit(encoder, work, total))
     }
 
     fn batch(&self, m: &Resident, x: &[f32]) -> Result<u32> {
@@ -214,16 +236,6 @@ impl Gpu {
         Ok(count as u32)
     }
 
-    fn output(&self, m: &Resident, count: u32) -> Buffer {
-        self.record(|s| s.buffer_creations += 1);
-        self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: None,
-            size: u64::from(count) * u64::from(m.shape[1]) * 4,
-            usage: Usage::STORAGE | Usage::COPY_SRC,
-            mapped_at_creation: false,
-        })
-    }
-
     fn project(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -231,11 +243,11 @@ impl Gpu {
         input: &Buffer,
         output: &Buffer,
         gated: bool,
+        count: u32,
     ) {
         let mut dimensions = m.shape;
         dimensions[3] = u32::from(gated);
-        let shape = self.buffer(bytemuck::cast_slice(&dimensions), Usage::UNIFORM);
-        let count = output.size() / (u64::from(m.shape[1]) * 4);
+        let shape = self.dimensions(dimensions);
         let buffers = [&m.weights, input, output, &shape];
         let entries: Vec<_> = buffers
             .iter()
@@ -253,45 +265,49 @@ impl Gpu {
         let mut pass = encoder.begin_compute_pass(&Default::default());
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &group, &[]);
-        pass.dispatch_workgroups(m.shape[1], count as u32, 1);
+        pass.dispatch_workgroups(m.shape[1], count, 1);
     }
 
-    fn finish(&self, mut encoder: wgpu::CommandEncoder, output: Buffer) -> Result<Vec<f32>> {
-        let len = output.size();
-        let readback = self.readback(len);
-        encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, len);
-        self.submit(encoder, readback)
-    }
-
-    fn readback(&self, len: u64) -> Buffer {
-        self.record(|s| s.buffer_creations += 1);
-        self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: None,
-            size: len,
-            usage: Usage::MAP_READ | Usage::COPY_DST,
-            mapped_at_creation: false,
-        })
-    }
-
-    fn submit(&self, encoder: wgpu::CommandEncoder, readback: Buffer) -> Result<Vec<f32>> {
+    fn submit(&self, encoder: wgpu::CommandEncoder, work: Workspace, len: u64) -> Pending {
         let start = Instant::now();
         self.queue.submit([encoder.finish()]);
         self.record(|s| {
             s.submissions += 1;
             s.submit += start.elapsed();
-            s.readback_bytes += readback.size();
+            s.readback_bytes += len;
         });
-        let wait = Instant::now();
         let (tx, rx) = std::sync::mpsc::channel();
-        readback.slice(..).map_async(wgpu::MapMode::Read, move |r| {
-            let _ = tx.send(r);
-        });
+        work.readback
+            .as_ref()
+            .unwrap()
+            .slice(..len)
+            .map_async(wgpu::MapMode::Read, move |r| {
+                let _ = tx.send(r);
+            });
+        Pending {
+            owner: self.device.clone(),
+            work,
+            len,
+            rx,
+        }
+    }
+
+    pub fn complete(&self, pending: Pending) -> Result<Vec<f32>> {
+        if self.device != pending.owner {
+            return Err(EngineError::invalid_request(
+                "GPU completion belongs to another device",
+            ));
+        }
+        let wait = Instant::now();
         self.device.poll(wgpu::PollType::Wait).map_err(failure)?;
-        rx.recv().map_err(failure)?.map_err(failure)?;
+        pending.rx.recv().map_err(failure)?.map_err(failure)?;
         self.record(|s| s.wait += wait.elapsed());
+        let readback = pending.work.readback.as_ref().unwrap();
         let values =
-            bytemuck::cast_slice::<u8, f32>(&readback.slice(..).get_mapped_range()).to_vec();
+            bytemuck::cast_slice::<u8, f32>(&readback.slice(..pending.len).get_mapped_range())
+                .to_vec();
         readback.unmap();
+        self.recycle(pending.work);
         Ok(values)
     }
 }
@@ -348,6 +364,33 @@ mod tests {
             ])
             .unwrap();
         assert_eq!(actual, grouped);
+        // Grow slot zero once, then shrink the live range without reallocating.
+        assert_eq!(gpu.expert(&gate, &up, &down, &input).unwrap(), actual);
+        let before = gpu.stats().buffer_creations;
+        assert_eq!(
+            gpu.expert(&gate, &up, &down, &input[..12]).unwrap(),
+            actual[..12]
+        );
+        assert_eq!(gpu.stats().buffer_creations, before);
+        let first = gpu
+            .start_experts(&[ExpertInput {
+                gate: &gate,
+                up: &up,
+                down: &down,
+                x: &input[..12],
+            }])
+            .unwrap();
+        let second = gpu
+            .start_experts(&[ExpertInput {
+                gate: &gate,
+                up: &up,
+                down: &down,
+                x: &input[12..],
+            }])
+            .unwrap();
+        assert_eq!(gpu.complete(second).unwrap(), actual[12..]);
+        assert_eq!(gpu.complete(first).unwrap(), actual[..12]);
+        assert!(gpu.pooled_bytes() > 0);
         assert_eq!(actual.len(), expected.len());
         for (a, b) in actual.iter().zip(expected) {
             assert!((a - b).abs() < 1e-5, "{a} vs {b}");

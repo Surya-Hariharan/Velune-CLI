@@ -100,6 +100,7 @@ pub struct ExpertStats {
     pub device_plan: planner::DevicePlan,
     pub device_free: Option<u64>,
     pub device_free_low: Option<u64>,
+    pub pooled_bytes: u64,
     pub allocator_bytes: Option<(u64, u64)>,
     pub device_releases: u64,
     pub device_bytes: u64,
@@ -145,6 +146,8 @@ impl ExpertCache {
         ExpertStats {
             #[cfg(feature = "gpu")]
             allocator_bytes: self.device.as_ref().and_then(|bank| bank.gpu.allocations()),
+            #[cfg(feature = "gpu")]
+            pooled_bytes: self.device.as_ref().map_or(0, |b| b.gpu.pooled_bytes()),
             #[cfg(feature = "gpu")]
             gpu: self
                 .device
@@ -319,18 +322,18 @@ impl ExpertCache {
     }
 
     #[cfg(feature = "gpu")]
-    pub fn execute_resident(
+    pub fn start_resident(
         &mut self,
         layer: usize,
         group: &[(usize, Vec<f32>)],
-    ) -> Result<Vec<f32>> {
+    ) -> Result<kernels::gpu::Pending> {
         self.check_pressure()?;
         let bank = self.device.as_ref().expect("resident work requires a bank");
         let jobs = group
             .iter()
             .map(|(id, x)| bank.entries[&(layer, *id)].job(x))
             .collect::<Vec<_>>();
-        let result = bank.gpu.experts(&jobs)?;
+        let result = bank.gpu.start_experts(&jobs)?;
         let count = jobs.len() as u64;
         self.stats.gpu_expert_rows += jobs.iter().map(|job| job.rows()).sum::<u64>();
         self.stats.device_submissions += 1;
@@ -338,6 +341,15 @@ impl ExpertCache {
         self.stats.device_hits += count;
         self.stats.hits += count;
         Ok(result)
+    }
+
+    #[cfg(feature = "gpu")]
+    pub fn complete_resident(&self, pending: kernels::gpu::Pending) -> Result<Vec<f32>> {
+        self.device
+            .as_ref()
+            .expect("bank is held for the layer")
+            .gpu
+            .complete(pending)
     }
 
     pub fn execute(

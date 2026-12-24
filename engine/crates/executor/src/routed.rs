@@ -150,6 +150,8 @@ impl Routed {
             }
         };
         #[cfg(feature = "gpu")]
+        let mut pending = None;
+        #[cfg(feature = "gpu")]
         {
             let mut resident = users
                 .keys()
@@ -170,12 +172,18 @@ impl Routed {
                     rows += size;
                     resident.next();
                 }
-                let outputs = cache.execute_resident(layer, &group)?;
-                let mut offset = 0;
-                for (id, input) in group {
-                    let end = offset + input.len();
-                    scatter(&users.remove(&id).unwrap(), &outputs[offset..end]);
-                    offset = end;
+                let submission = cache.start_resident(layer, &group)?;
+                let destinations = group
+                    .into_iter()
+                    .map(|(id, _)| users.remove(&id).unwrap())
+                    .collect::<Vec<_>>();
+                if resident.peek().is_none() {
+                    // Only the final resident group overlaps the remaining work.
+                    // A cold expert may use one additional workspace synchronously.
+                    pending = Some((submission, destinations));
+                } else {
+                    let outputs = cache.complete_resident(submission)?;
+                    scatter_group(&destinations, &outputs, width, &mut scatter);
                 }
             }
         }
@@ -188,8 +196,20 @@ impl Routed {
                 blob,
                 &gather(&uses),
                 next,
-            )?;
-            scatter(&uses, &outputs);
+            );
+            #[cfg(feature = "gpu")]
+            if outputs.is_err()
+                && let Some((submission, _)) = pending.take()
+            {
+                // Drain the independent submission even if a file read failed.
+                let _ = cache.complete_resident(submission);
+            }
+            scatter(&uses, &outputs?);
+        }
+        #[cfg(feature = "gpu")]
+        if let Some((submission, destinations)) = pending {
+            let outputs = cache.complete_resident(submission)?;
+            scatter_group(&destinations, &outputs, width, &mut scatter);
         }
         Ok(results)
     }
@@ -211,6 +231,21 @@ impl Routed {
         }
         output
     }
+}
+
+#[cfg(feature = "gpu")]
+fn scatter_group(
+    destinations: &[Vec<(usize, usize)>],
+    mut output: &[f32],
+    width: usize,
+    scatter: &mut impl FnMut(&[(usize, usize)], &[f32]),
+) {
+    for uses in destinations {
+        let (rows, tail) = output.split_at(uses.len() * width);
+        scatter(uses, rows);
+        output = tail;
+    }
+    debug_assert!(output.is_empty());
 }
 
 fn report(routes: &[Route], layer: usize, observer: &mut dyn Observer) -> Result<()> {

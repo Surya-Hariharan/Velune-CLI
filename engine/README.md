@@ -443,6 +443,9 @@ slots and stay until the model closes. A successful upload releases the host cop
 stops new promotions and keeps the host copy. Other experts use the frequency-aware host cache backed by the
 original file. The working set warning compares one token's upper bound with both budgets.
 Actual reuse depends on routing. Check `device_hits`, `device_forwards` and `device_fallbacks`.
+GPU scratch buffers return to a per-device pool after readback and unmapping. At most two
+idle workspaces totaling 128 MiB are retained. The final resident group can run while the
+host computes or loads other experts in that layer. Results are combined in router rank order.
 Resident experts from a layer share a GPU submission and readback in groups of up to eight experts
 and 256 routed rows. Compare `device_submissions` with `device_forwards`. Each newly promoted
 expert runs separately on its first use. Routing and attention run on CPU.
