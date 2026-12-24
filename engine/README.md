@@ -503,7 +503,9 @@ Use `device_uploads` to count promotions even when the first computation is on C
 
 Experimental `--gpu-placement=adaptive` starts with the `prompt-cpu` policy. Every
 eight single-token steps, each full layer can exchange one GPU entry for an expert
-already in RAM that was used at least twice more often in that window. This adds
+already in RAM. A candidate needs at least two more hits than the victim in the current
+window and a lead of four points when current hits count twice and previous hits once.
+It needs four current hits or two hits in both consecutive windows. This adds
 no immediate file reads. A future request for an evicted expert may require one.
 The window resets on a new sequence. `device_evictions` and `device_uploads` track churn.
 A failed upload disables further promotions for that bank.

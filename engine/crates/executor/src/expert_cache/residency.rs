@@ -4,12 +4,15 @@
 #[derive(Default)]
 pub(super) struct Window {
     counts: Vec<u8>,
+    previous: Vec<u8>,
     steps: u8,
 }
 
 impl Window {
     fn observe(&mut self, n: usize, choices: &[usize]) -> bool {
         if self.steps == 0 {
+            std::mem::swap(&mut self.counts, &mut self.previous);
+            self.previous.resize(n, 0);
             self.counts.resize(n, 0);
             self.counts.fill(0);
         }
@@ -25,15 +28,22 @@ impl Window {
         device: impl Fn(usize) -> bool,
         host: impl Fn(usize) -> bool,
     ) -> Option<(usize, usize)> {
+        // One extra window of history prevents isolated pairs of hits
+        // from repeatedly displacing weights that were recently useful.
+        let score = |i: usize| 2 * self.counts[i] + self.previous[i];
         let ids = 0..self.counts.len();
         let old = ids
             .clone()
             .filter(|&i| device(i))
-            .min_by_key(|&i| (self.counts[i], i))?;
+            .min_by_key(|&i| (score(i), i))?;
         let new = ids
-            .filter(|&i| host(i) && !device(i))
-            .min_by_key(|&i| (std::cmp::Reverse(self.counts[i]), i))?;
-        (self.counts[new] >= self.counts[old] + 2).then_some((old, new))
+            .filter(|&i| {
+                let recent = self.counts[i];
+                recent >= 2 && (recent >= 4 || self.previous[i] >= 2) && host(i) && !device(i)
+            })
+            .min_by_key(|&i| (std::cmp::Reverse(score(i)), i))?;
+        (self.counts[new] >= self.counts[old] + 2 && score(new) >= score(old) + 4)
+            .then_some((old, new))
     }
 }
 
@@ -90,6 +100,23 @@ impl super::ExpertCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn isolated_pairs_do_not_trigger_transfers() {
+        let mut window = Window::default();
+        let decision = |w: &Window| w.replacement(|i| i == 0, |i| i == 1);
+        for step in 0..16 {
+            window.observe(3, &[if step % 8 < 2 { 1 } else { 2 }]);
+            if step == 7 {
+                assert_eq!(decision(&window), None);
+            }
+        }
+        assert_eq!(decision(&window), Some((0, 1)));
+        for _ in 0..8 {
+            window.observe(3, &[2]);
+        }
+        assert_eq!(decision(&window), None);
+    }
+
     #[test]
     fn replacement_needs_a_real_host_copy_and_a_clear_reuse_advantage() {
         let mut w = Window::default();
