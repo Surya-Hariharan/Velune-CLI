@@ -554,6 +554,11 @@ Use an Authorization bearer header with the same credential on `GET /v1/models` 
 worker after idle expiry. It does not implement the installed provider's management endpoints.
 Keep the installed provider in place while evaluating this separate bridge.
 
+The bridge forwards optional `--threads 4` and `--prefetch 2` to the worker.
+For a GPU build, `--gpu-mib 2048 --gpu-placement prompt-cpu` selects a packed
+weight budget and admission policy. These settings apply at worker startup
+and cannot be changed by individual chat requests.
+
 ### Comparing local runtimes
 
 Use a release build and a local Ollama tag that points to the same model file. Close other inference sessions

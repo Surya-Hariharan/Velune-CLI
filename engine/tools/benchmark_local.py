@@ -265,6 +265,8 @@ def main():
         p.error("Choose --gpu-sweep or --gpu-mib")
     if not 0 <= args.gpu_mib < 2**32:
         p.error("GPU budget must be a nonnegative 32-bit integer")
+    if (args.gpu_placement != "first" or args.gpu_shared) and not (args.gpu_sweep or args.gpu_mib):
+        p.error("GPU placement and shared weights require --gpu-mib or --gpu-sweep")
     if args.rounds < 1:
         p.error("Choose a positive round count")
     for arm in args.arms:

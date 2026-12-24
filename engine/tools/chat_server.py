@@ -239,14 +239,21 @@ def main():
     parser.add_argument("--memory-mib", type=int, default=3000)
     parser.add_argument("--gpu-mib", type=int, default=0)
     parser.add_argument("--gpu-shared", action="store_true")
+    parser.add_argument("--gpu-placement", choices=["first", "prompt", "prompt-cpu", "adaptive"])
+    parser.add_argument("--threads", type=int)
+    parser.add_argument("--prefetch", choices=["off", "on", "1", "2", "3", "4"])
     args = parser.parse_args()
     secret = os.environ.pop("VELUNE_CHAT_TOKEN", "")
     if not secret.isascii() or len(secret) < 32 or any(ord(c) < 33 or ord(c) > 126 for c in secret):
         parser.error(
             "Set VELUNE_CHAT_TOKEN to a random printable ASCII bearer token of at least 32 characters"
         )
-    if args.gpu_shared and not args.gpu_mib:
-        parser.error("--gpu-shared requires --gpu-mib")
+    if not 0 <= args.gpu_mib < 2**32:
+        parser.error("GPU budget must be a nonnegative 32-bit integer")
+    if (args.gpu_shared or args.gpu_placement) and not args.gpu_mib:
+        parser.error("--gpu-shared and --gpu-placement require --gpu-mib")
+    if args.threads is not None and args.threads < 1:
+        parser.error("--threads must be positive")
     command = [
         str(args.engine.resolve(strict=True)),
         "serve-chat",
@@ -258,6 +265,12 @@ def main():
         command.append(f"--gpu-mib={args.gpu_mib}")
     if args.gpu_shared:
         command.append("--gpu-shared=on")
+    if args.gpu_placement:
+        command.append(f"--gpu-placement={args.gpu_placement}")
+    if args.threads is not None:
+        command.append(f"--threads={args.threads}")
+    if args.prefetch:
+        command.append(f"--prefetch={args.prefetch}")
     worker = Worker(command)
     try:
         with HTTPServer(
