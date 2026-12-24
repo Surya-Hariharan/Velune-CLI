@@ -464,6 +464,16 @@ Transfers can cost more than the saved computation.
 On a discrete GPU run `cargo test --release --workspace --all-features --locked -- --include-ignored`
 to compare packed projection results and mixed placement with CPU scores.
 
+### Reading the phase profile
+
+`predict` and `serve-tokens` return request-local `phases.prompt` and `phases.decode`.
+One request is a distinct expert in one layer of a step. Row counters include all tokens using
+that expert. Host hits, device hits and misses sum to requests. Read bytes are logical file reads.
+`device_submissions` counts routed groups while `gpu_submissions` includes dense GPU passes.
+GPU wait measures host time waiting for mapped results. Weight upload time measures host-side
+buffer setup. Neither is shader duration. CPU expert time excludes the router, attention and
+dense layers. Overlapping timers must not be added to estimate wall time.
+
 ### Persistent token worker
 
 ```powershell

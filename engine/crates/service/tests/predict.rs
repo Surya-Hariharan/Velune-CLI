@@ -37,4 +37,22 @@ fn final_token_needs_no_extra_expert_reads() {
         r["experts"]["hits"].as_u64().unwrap() + r["experts"]["misses"].as_u64().unwrap()
     };
     assert_eq!(lookups(&two), lookups(&one) + 4);
+    assert_eq!(one["phases"]["decode"]["requests"], 0);
+    assert_eq!(two["phases"]["decode"]["requests"], 4);
+    assert_eq!(two["phases"]["prompt"]["cpu_expert_rows"], 12);
+    for phase in ["prompt", "decode"] {
+        let s = &two["phases"][phase];
+        assert_eq!(
+            s["requests"].as_u64().unwrap(),
+            s["host_hits"].as_u64().unwrap() + s["misses"].as_u64().unwrap()
+        );
+        assert_eq!(s["gpu_submissions"], 0);
+    }
+    for key in ["bytes_read", "misses", "device_hits"] {
+        assert_eq!(
+            two["experts"][key].as_u64().unwrap(),
+            two["phases"]["prompt"][key].as_u64().unwrap()
+                + two["phases"]["decode"][key].as_u64().unwrap()
+        );
+    }
 }

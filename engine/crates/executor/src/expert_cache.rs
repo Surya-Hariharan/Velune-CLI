@@ -93,6 +93,10 @@ pub struct ExpertStats {
     pub pressure_recoveries: u64,
     pub resident_bytes: u64,
     pub limit_bytes: u64,
+    pub gpu: kernels::GpuStats,
+    pub cpu_expert_time: Duration,
+    pub cpu_expert_rows: u64,
+    pub gpu_expert_rows: u64,
     pub device_plan: planner::DevicePlan,
     pub device_free: Option<u64>,
     pub device_free_low: Option<u64>,
@@ -141,6 +145,11 @@ impl ExpertCache {
         ExpertStats {
             #[cfg(feature = "gpu")]
             allocator_bytes: self.device.as_ref().and_then(|bank| bank.gpu.allocations()),
+            #[cfg(feature = "gpu")]
+            gpu: self
+                .device
+                .as_ref()
+                .map_or(self.stats.gpu, |b| b.gpu.stats()),
             resident_bytes: self.used,
             limit_bytes: self.limit,
             ..self.stats
@@ -225,6 +234,7 @@ impl ExpertCache {
         // Once live protection is lost or the reserve is breached, drop
         // the whole bank (including allocator pools). The file remains
         // authoritative and the host plan already fits one streamed expert.
+        self.stats.gpu = bank.gpu.stats();
         self.device = None;
         self.stats.device_releases += 1;
         self.stats.device_fallbacks += 1;
@@ -322,6 +332,7 @@ impl ExpertCache {
             .collect::<Vec<_>>();
         let result = bank.gpu.experts(&jobs)?;
         let count = jobs.len() as u64;
+        self.stats.gpu_expert_rows += jobs.iter().map(|job| job.rows()).sum::<u64>();
         self.stats.device_submissions += 1;
         self.stats.device_forwards += count;
         self.stats.device_hits += count;
@@ -356,13 +367,18 @@ impl ExpertCache {
         {
             self.stats.device_forwards += 1;
             self.stats.device_submissions += 1;
+            self.stats.gpu_expert_rows += expert.job(inputs).rows();
             let result = expert.forward(&bank.gpu, inputs);
             if result.is_err() {
                 let _ = self.collect();
             }
             return result;
         }
-        Ok(self.entries[&id].expert.forward(inputs))
+        let started = Instant::now();
+        let result = self.entries[&id].expert.forward(inputs);
+        self.stats.cpu_expert_time += started.elapsed();
+        self.stats.cpu_expert_rows += (inputs.len() / spec.gate.dims[0] as usize) as u64;
+        Ok(result)
     }
 
     #[cfg(feature = "gpu")]

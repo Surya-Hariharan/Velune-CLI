@@ -1,7 +1,8 @@
 //! Optional synchronous compute path for packed expert projections.
 mod monitor;
-use crate::Matrix;
+use crate::{GpuStats, Matrix};
 use contracts::{EngineError, ErrorCode, Result};
+use std::{cell::Cell, time::Instant};
 use wgpu::util::DeviceExt;
 use wgpu::{Buffer, BufferUsages as Usage};
 
@@ -11,6 +12,7 @@ pub struct Gpu {
     pipeline: wgpu::ComputePipeline,
     pub name: String,
     monitor: Option<monitor::Monitor>,
+    stats: Cell<GpuStats>,
 }
 
 pub struct ExpertInput<'a> {
@@ -18,6 +20,12 @@ pub struct ExpertInput<'a> {
     pub up: &'a Resident,
     pub down: &'a Resident,
     pub x: &'a [f32],
+}
+
+impl ExpertInput<'_> {
+    pub fn rows(&self) -> u64 {
+        self.x.len() as u64 / u64::from(self.gate.shape[0])
+    }
 }
 
 pub struct Resident {
@@ -63,6 +71,7 @@ impl Gpu {
             pipeline,
             monitor: monitor::Monitor::open(&info),
             name: info.name,
+            stats: Cell::default(),
         })
     }
 
@@ -78,7 +87,17 @@ impl Gpu {
             .map(|r| (r.total_allocated_bytes, r.total_reserved_bytes))
     }
 
+    pub fn stats(&self) -> GpuStats {
+        self.stats.get()
+    }
+    fn record(&self, f: impl FnOnce(&mut GpuStats)) {
+        let mut stats = self.stats.get();
+        f(&mut stats);
+        self.stats.set(stats);
+    }
+
     fn buffer(&self, bytes: &[u8], usage: Usage) -> Buffer {
+        self.record(|s| s.buffer_creations += 1);
         self.device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: None,
@@ -101,7 +120,12 @@ impl Gpu {
             ));
         }
         self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let started = Instant::now();
         let weights = self.buffer(bytes, Usage::STORAGE);
+        self.record(|s| {
+            s.weight_upload_bytes += bytes.len() as u64;
+            s.weight_upload += started.elapsed();
+        });
         if let Some(err) = pollster::block_on(self.device.pop_error_scope()) {
             return Err(failure(err));
         }
@@ -114,6 +138,7 @@ impl Gpu {
     pub fn multiply(&self, m: &Resident, x: &[f32]) -> Result<Vec<f32>> {
         let count = self.batch(m, x)?;
         let mut encoder = self.device.create_command_encoder(&Default::default());
+        self.record(|s| s.activation_upload_bytes += std::mem::size_of_val(x) as u64);
         let input = self.buffer(bytemuck::cast_slice(x), Usage::STORAGE);
         let output = self.output(m, count);
         self.project(&mut encoder, m, &input, &output, false);
@@ -157,6 +182,7 @@ impl Gpu {
                 "GPU group exceeds staging limits",
             ));
         }
+        self.record(|s| s.activation_upload_bytes += total);
         let mut encoder = self.device.create_command_encoder(&Default::default());
         let readback = self.readback(total);
         let mut offset = 0;
@@ -189,6 +215,7 @@ impl Gpu {
     }
 
     fn output(&self, m: &Resident, count: u32) -> Buffer {
+        self.record(|s| s.buffer_creations += 1);
         self.device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size: u64::from(count) * u64::from(m.shape[1]) * 4,
@@ -237,6 +264,7 @@ impl Gpu {
     }
 
     fn readback(&self, len: u64) -> Buffer {
+        self.record(|s| s.buffer_creations += 1);
         self.device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size: len,
@@ -246,13 +274,21 @@ impl Gpu {
     }
 
     fn submit(&self, encoder: wgpu::CommandEncoder, readback: Buffer) -> Result<Vec<f32>> {
+        let start = Instant::now();
         self.queue.submit([encoder.finish()]);
+        self.record(|s| {
+            s.submissions += 1;
+            s.submit += start.elapsed();
+            s.readback_bytes += readback.size();
+        });
+        let wait = Instant::now();
         let (tx, rx) = std::sync::mpsc::channel();
         readback.slice(..).map_async(wgpu::MapMode::Read, move |r| {
             let _ = tx.send(r);
         });
         self.device.poll(wgpu::PollType::Wait).map_err(failure)?;
         rx.recv().map_err(failure)?.map_err(failure)?;
+        self.record(|s| s.wait += wait.elapsed());
         let values =
             bytemuck::cast_slice::<u8, f32>(&readback.slice(..).get_mapped_range()).to_vec();
         readback.unmap();

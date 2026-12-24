@@ -208,6 +208,7 @@ def benchmark(args, arm, text, ids):
                 ids=r["generated"],
                 device=r.get("device"),
                 device_memory=r.get("device_memory"),
+                phases=r.get("phases"),
                 gpu_mib=args.gpu_mib,
                 memory=r["memory"],
                 experts=r["experts"],

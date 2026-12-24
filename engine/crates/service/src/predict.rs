@@ -154,6 +154,7 @@ impl Runtime {
             scores = model.advance(&mut sequence, tokens, &mut ())?;
         }
         let prompt_seconds = started.elapsed().as_secs_f64();
+        let after_prompt = model.expert_stats();
 
         let started = Instant::now();
         let mut generated = Vec::new();
@@ -191,6 +192,10 @@ impl Runtime {
             "decode_seconds": decode_seconds,
             "decode_steps": count.saturating_sub(1),
             "device_memory": device_memory(&experts),
+            "phases": {
+                "prompt":profile(&before,&after_prompt),
+                "decode":profile(&after_prompt,&experts)
+            },
             "memory": {
                 "available": self.available,
                 "planned": memory.total(),
@@ -231,6 +236,33 @@ impl Runtime {
         });
         Ok(result.to_string())
     }
+}
+
+fn profile(a: &executor::ExpertStats, b: &executor::ExpertStats) -> Value {
+    let hits = b.hits - a.hits;
+    let gpu_hits = b.device_hits - a.device_hits;
+    let misses = b.misses - a.misses;
+    json!({
+        "requests":hits+misses,
+        "host_hits":hits-gpu_hits,
+        "device_hits":gpu_hits,
+        "misses":misses,
+        "bytes_read":b.bytes_read-a.bytes_read,
+        "read_seconds":(b.read_time-a.read_time).as_secs_f64(),
+        "prefetch_wait_seconds":(b.prefetch_wait-a.prefetch_wait).as_secs_f64(),
+        "cpu_expert_rows":b.cpu_expert_rows-a.cpu_expert_rows,
+        "cpu_expert_seconds":(b.cpu_expert_time-a.cpu_expert_time).as_secs_f64(),
+        "gpu_expert_rows":b.gpu_expert_rows-a.gpu_expert_rows,
+        "device_submissions":b.device_submissions-a.device_submissions,
+        "gpu_submissions":b.gpu.submissions-a.gpu.submissions,
+        "gpu_buffer_creations":b.gpu.buffer_creations-a.gpu.buffer_creations,
+        "gpu_weight_upload_bytes":b.gpu.weight_upload_bytes-a.gpu.weight_upload_bytes,
+        "gpu_weight_upload_seconds":(b.gpu.weight_upload-a.gpu.weight_upload).as_secs_f64(),
+        "gpu_activation_upload_bytes":b.gpu.activation_upload_bytes-a.gpu.activation_upload_bytes,
+        "gpu_readback_bytes":b.gpu.readback_bytes-a.gpu.readback_bytes,
+        "gpu_submit_seconds":(b.gpu.submit-a.gpu.submit).as_secs_f64(),
+        "gpu_wait_seconds":(b.gpu.wait-a.gpu.wait).as_secs_f64()
+    })
 }
 
 fn device_memory(stats: &executor::ExpertStats) -> Value {
