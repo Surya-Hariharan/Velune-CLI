@@ -8,7 +8,7 @@
 
 #[cfg(any(test, feature = "gpu"))]
 mod residency;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use artifacts::Blob;
@@ -72,9 +72,10 @@ pub struct ExpertCache {
     pub placement: Placement,
     #[cfg(feature = "gpu")]
     device: Option<DeviceBank>,
-    reader: Option<crate::prefetch::Reader>,
-    pending: Option<(ExpertId, u64)>,
-    prefetch_enabled: bool,
+    // Pending jobs occupy the first slots, ordered by their next consumer.
+    readers: VecDeque<crate::prefetch::Reader>,
+    pending: VecDeque<(ExpertId, u64)>,
+    depth: usize,
     limit: u64,
     ceiling: u64,
     healthy_samples: u8,
@@ -106,6 +107,8 @@ pub struct ExpertStats {
     pub read_time: Duration,
     pub prefetch_wait: Duration,
     pub prefetch_reads: u64,
+    pub prefetch_failures: u64,
+    pub prefetch_peak: usize,
     pub prefetch_discards: u64,
     pub evictions: u64,
     /// The most bytes the cache ever held.
@@ -150,9 +153,9 @@ impl ExpertCache {
             placement: Placement::First,
             #[cfg(feature = "gpu")]
             device: None,
-            reader: None,
-            pending: None,
-            prefetch_enabled: true,
+            readers: VecDeque::new(),
+            pending: VecDeque::new(),
+            depth: 1,
             limit,
             ceiling: limit,
             healthy_samples: 0,
@@ -285,8 +288,16 @@ impl ExpertCache {
         Ok(dense.forward(input))
     }
 
-    pub fn set_prefetch(&mut self, enabled: bool) {
-        self.prefetch_enabled = enabled;
+    pub fn set_prefetch_depth(&mut self, depth: usize) -> Result<()> {
+        if depth > 4 {
+            return Err(EngineError::invalid_request(
+                "read-ahead supports at most four readers",
+            ));
+        }
+        self.drain_reads();
+        self.readers.truncate(depth);
+        self.depth = depth;
+        Ok(())
     }
 
     pub fn free_slots(&self, layer: usize) -> usize {
@@ -307,53 +318,72 @@ impl ExpertCache {
         false
     }
 
-    fn schedule(&mut self, current: ExpertId, next: ExpertId, spec: &ExpertSpec, blob: &Blob) {
-        if !self.prefetch_enabled
-            || self.pending.is_some()
-            || self.entries.contains_key(&next)
-            || self.on_device(next)
-        {
-            return;
-        }
-        let bytes = expert_bytes(spec);
-        let pinned = self.entries.get(&current).map_or(0, |entry| entry.bytes);
-        if bytes + pinned > self.limit {
-            return;
-        }
-        if self.reader.is_none() {
-            self.reader = crate::prefetch::Reader::start().ok();
-        }
-        if self.reader.is_none() {
-            self.prefetch_enabled = false;
-            return;
-        }
-        self.trim_except(self.limit - bytes, Some(current));
-        self.used += bytes;
-        if self
-            .reader
-            .as_ref()
-            .is_some_and(|reader| reader.submit(blob, spec))
-        {
-            self.pending = Some((next, bytes));
+    // The router supplies unique jobs in exact consumption order. Stop at the
+    // first hit, so a speculative read never jumps ahead of a nearer miss.
+    fn schedule<'a>(
+        &mut self,
+        current: ExpertId,
+        next: impl Iterator<Item = (ExpertId, &'a ExpertSpec)>,
+        blob: &Blob,
+    ) {
+        let mut reserved = self.entries.get(&current).map_or(0, |entry| entry.bytes);
+        for (index, (id, spec)) in next.take(self.depth).enumerate() {
+            if let Some(&(queued, bytes)) = self.pending.get(index) {
+                debug_assert_eq!(queued, id);
+                reserved += bytes;
+                continue;
+            }
+            let bytes = expert_bytes(spec);
+            if self.entries.contains_key(&id)
+                || self.on_device(id)
+                || bytes > self.limit.saturating_sub(reserved)
+            {
+                break;
+            }
+            if index == self.readers.len() {
+                let Ok(reader) = crate::prefetch::Reader::start() else {
+                    self.depth = index;
+                    break;
+                };
+                self.readers.push_back(reader);
+            }
+            self.trim_except(self.limit - bytes, Some(current));
+            self.used += bytes;
+            if !self.readers[index].submit(blob, spec) {
+                self.used -= bytes;
+                self.depth = index;
+                self.readers.truncate(index);
+                break;
+            }
+            reserved += bytes;
+            self.pending.push_back((id, bytes));
+            self.stats.prefetch_peak = self.stats.prefetch_peak.max(self.pending.len());
             self.stats.peak_bytes = self.stats.peak_bytes.max(self.used);
-        } else {
-            self.used -= bytes;
-            self.prefetch_enabled = false;
         }
     }
 
-    fn collect(&mut self) -> Result<()> {
-        if let Some((id, bytes)) = self.pending.take() {
-            let started = Instant::now();
-            let result = self.reader.as_ref().expect("active reader").finish();
-            self.stats.prefetch_wait += started.elapsed();
-            self.used -= bytes;
-            let (expert, elapsed) = result?;
-            self.stats.read_time += elapsed;
-            self.stats.prefetch_reads += 1;
-            self.insert(id, expert, bytes);
+    fn finish_read(&mut self) {
+        let (id, bytes) = self.pending.pop_front().expect("pending read");
+        let started = Instant::now();
+        let result = self.readers[0].finish();
+        self.readers.rotate_left(1);
+        self.stats.prefetch_wait += started.elapsed();
+        self.used -= bytes;
+        match result {
+            Ok((expert, elapsed)) => {
+                self.stats.read_time += elapsed;
+                self.stats.prefetch_reads += 1;
+                self.insert(id, expert, bytes);
+            }
+            // Demand retries the read and reports any persistent file error.
+            Err(_) => self.stats.prefetch_failures += 1,
         }
-        Ok(())
+    }
+
+    fn drain_reads(&mut self) {
+        while !self.pending.is_empty() {
+            self.finish_read();
+        }
     }
 
     #[cfg(feature = "gpu")]
@@ -387,18 +417,24 @@ impl ExpertCache {
             .complete(pending)
     }
 
-    pub fn execute(
+    pub fn execute<'a>(
         &mut self,
         id: ExpertId,
         spec: &ExpertSpec,
         blob: &Blob,
         inputs: &[f32],
-        next: Option<(ExpertId, &ExpertSpec)>,
+        next: impl Iterator<Item = (ExpertId, &'a ExpertSpec)>,
         admission: Admission,
     ) -> Result<Vec<f32>> {
         #[cfg(not(feature = "gpu"))]
         let _ = admission;
-        self.collect()?;
+        if self
+            .pending
+            .front()
+            .is_some_and(|&(queued, _)| queued == id)
+        {
+            self.finish_read();
+        }
         if self.on_device(id) {
             self.check_pressure()?;
             self.stats.hits += 1;
@@ -410,9 +446,7 @@ impl ExpertCache {
                 self.promote(id, spec);
             }
         }
-        if let Some((next_id, next_spec)) = next {
-            self.schedule(id, next_id, next_spec, blob);
-        }
+        self.schedule(id, next, blob);
         #[cfg(feature = "gpu")]
         if let Some(bank) = &self.device
             && let Some(expert) = bank.entries.get(&id)
@@ -422,7 +456,7 @@ impl ExpertCache {
             self.stats.gpu_expert_rows += expert.job(inputs).rows();
             let result = expert.forward(&bank.gpu, inputs);
             if result.is_err() {
-                let _ = self.collect();
+                self.drain_reads();
             }
             return result;
         }
@@ -466,6 +500,8 @@ impl ExpertCache {
         if Instant::now() < self.next_check {
             return Ok(());
         }
+        // Convert all reservations to evictable entries before measuring.
+        self.drain_reads();
         self.reclaim(Memory::measure)?;
         self.next_check = Instant::now() + Duration::from_millis(250);
         Ok(())
@@ -542,6 +578,9 @@ impl ExpertCache {
             return Ok(&entry.expert);
         }
 
+        // A failed speculative read gets a synchronous retry. Settle other
+        // reservations first, including on an error path out of this layer.
+        self.drain_reads();
         let bytes = expert_bytes(spec);
         self.trim_to(self.limit - bytes);
         let started = Instant::now();
@@ -582,8 +621,7 @@ impl ExpertCache {
                 .filter(|(id, _)| Some(**id) != pinned)
                 .min_by_key(|(id, entry)| {
                     let credit = window * u64::from(entry.reuse) / 4;
-                    // The only unconsumed entry is the one about to run.
-                    // It remains evictable if pressure exhausts older entries.
+                    // Unconsumed entries remain evictable under pressure.
                     (
                         entry.last_used == 0,
                         entry.last_used.saturating_add(credit),
@@ -643,6 +681,35 @@ mod tests {
             cache.get((2, i), &layer.experts[0], &file.blob).unwrap();
         }
         (cache, size)
+    }
+
+    #[test]
+    fn failed_read_returns_its_credit_and_allows_demand_retry() {
+        let (mut cache, size) = loaded(3);
+        let file = artifacts::ModelFile::open(&fixtures::tiny_model()).unwrap();
+        let model = families::read_model(&file).unwrap();
+        let FeedForward::Routed(layer) = &model.layers[2].feed_forward else {
+            panic!()
+        };
+        let mut invalid = layer.experts[3].clone();
+        invalid.gate.offset = 1 << 60;
+        cache.set_prefetch_depth(4).unwrap();
+        cache.schedule(
+            (2, 0),
+            [((2, 3), &invalid), ((2, 4), &layer.experts[4])].into_iter(),
+            &file.blob,
+        );
+        assert_eq!(cache.pending.len(), 2);
+        assert_eq!(cache.used, 3 * size);
+        cache.finish_read();
+        assert_eq!(cache.used, 2 * size);
+        assert_eq!(cache.stats.prefetch_failures, 1);
+        cache.get((2, 3), &layer.experts[3], &file.blob).unwrap();
+        assert!(cache.pending.is_empty());
+        assert!(cache.entries.contains_key(&(2, 4)));
+        assert_eq!(cache.used, 3 * size);
+        cache.trim_to(0);
+        assert_eq!(cache.used, 0);
     }
 
     #[test]

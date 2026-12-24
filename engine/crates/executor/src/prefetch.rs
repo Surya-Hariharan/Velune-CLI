@@ -1,4 +1,4 @@
-//! One blocking reader per active model. All jobs use the pinned artifact handle.
+//! One blocking reader per active read-ahead slot. All jobs use the pinned artifact handle.
 //! Only the cache owner may submit, and only after reserving the full packed size.
 use crate::feed_forward::Dense;
 use artifacts::Blob;

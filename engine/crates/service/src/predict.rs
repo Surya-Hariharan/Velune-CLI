@@ -20,7 +20,7 @@ struct Options {
     count: usize,
     limits: Limits,
     gpu_mib: Option<u32>,
-    prefetch: bool,
+    prefetch: usize,
     shared: bool,
     placement: Option<executor::Placement>,
 }
@@ -29,7 +29,7 @@ pub fn predict(path: &Path, args: &[&str]) -> Result<String> {
     let options = Options::read(args, false)?;
     let capacity = options.tokens.len().saturating_add(options.count);
     let runtime = Runtime::load(path, &options, false, capacity, options.tokens.len())?;
-    runtime.model.set_prefetch(options.prefetch);
+    runtime.model.set_prefetch_depth(options.prefetch)?;
     runtime.generate(&options.tokens, options.count, true)
 }
 
@@ -45,7 +45,7 @@ impl Runtime {
     pub fn server(path: &Path, args: &[&str], capacity: usize, chat: bool) -> Result<Self> {
         let options = Options::read(args, true)?;
         let runtime = Self::load(path, &options, chat, capacity, capacity)?;
-        runtime.model.set_prefetch(options.prefetch);
+        runtime.model.set_prefetch_depth(options.prefetch)?;
         Ok(runtime)
     }
 
@@ -204,6 +204,8 @@ impl Runtime {
                 "evictions": experts.evictions - before.evictions,
                 "prefetch_discards": experts.prefetch_discards - before.prefetch_discards,
                 "prefetch_reads": experts.prefetch_reads - before.prefetch_reads,
+                "prefetch_failures": experts.prefetch_failures - before.prefetch_failures,
+                "prefetch_peak_since_load": experts.prefetch_peak,
                 "prefetch_wait_seconds": (experts.prefetch_wait - before.prefetch_wait).as_secs_f64(),
                 "peak_bytes": experts.peak_bytes,
                 "pressure_trims": experts.pressure_trims - before.pressure_trims,
@@ -298,7 +300,7 @@ impl Options {
             count: 0,
             limits: Limits::default(),
             gpu_mib: None,
-            prefetch: true,
+            prefetch: 1,
             shared: false,
             placement: None,
         };
@@ -322,8 +324,18 @@ impl Options {
                     });
                 }
                 Some(("--gpu-shared", "on")) => options.shared = true,
-                Some(("--prefetch", "off")) => options.prefetch = false,
-                Some(("--prefetch", "on")) => options.prefetch = true,
+                Some(("--prefetch", value)) => {
+                    options.prefetch = match value {
+                        "off" => 0,
+                        "on" | "1" => 1,
+                        "2" | "3" | "4" => number(value)?,
+                        _ => {
+                            return Err(EngineError::invalid_request(
+                                "expected --prefetch=off, on or 1..4",
+                            ));
+                        }
+                    }
+                }
                 Some(("--gpu-mib", mib)) => options.gpu_mib = Some(number(mib)?),
                 Some(("--memory-mib", mib)) => {
                     options.limits.most = Some(u64::from(number::<u32>(mib)?) << 20);

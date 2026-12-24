@@ -103,6 +103,30 @@ fn mixed_device_execution_matches_cpu_and_respects_both_limits() {
 }
 
 #[test]
+fn bounded_parallel_reads_preserve_prompt_scores() {
+    let prompt = |model: &Model| {
+        let mut seq = model.new_sequence(TOKENS.len()).unwrap();
+        model.advance(&mut seq, TOKENS, &mut ()).unwrap()
+    };
+    let reference = load_batch(ALL_EXPERTS, TOKENS.len() as u64).unwrap();
+    reference.set_prefetch(false);
+    let expected = prompt(&reference);
+    for slots in [1, 2, 3, 5] {
+        let model = load_batch(slots * EXPERT_BYTES, TOKENS.len() as u64).unwrap();
+        assert!(model.set_prefetch_depth(5).is_err());
+        model.set_prefetch_depth(4).unwrap();
+        assert_eq!(prompt(&model), expected);
+        let stats = model.expert_stats();
+        assert!(stats.peak_bytes <= slots * EXPERT_BYTES);
+        assert!(stats.prefetch_peak < slots as usize);
+        assert_eq!(stats.prefetch_failures, 0);
+        if slots == 5 {
+            assert!(stats.prefetch_peak >= 2);
+        }
+    }
+}
+
+#[test]
 fn read_ahead_uses_cache_space_and_preserves_scores() {
     let (expected, single) = run(EXPERT_BYTES);
     assert_eq!(single.prefetch_reads, 0);

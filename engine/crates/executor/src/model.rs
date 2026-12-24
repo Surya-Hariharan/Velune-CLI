@@ -105,7 +105,13 @@ impl Model {
     }
 
     pub fn set_prefetch(&self, enabled: bool) {
-        self.experts.borrow_mut().set_prefetch(enabled);
+        self.set_prefetch_depth(usize::from(enabled))
+            .expect("zero or one reader");
+    }
+
+    /// Concurrent known misses, capped at four and charged to the host cache.
+    pub fn set_prefetch_depth(&self, depth: usize) -> Result<()> {
+        self.experts.borrow_mut().set_prefetch_depth(depth)
     }
 
     pub fn expert_stats(&self) -> ExpertStats {

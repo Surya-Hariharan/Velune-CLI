@@ -195,9 +195,8 @@ impl Routed {
         } else {
             Vec::new()
         };
-        let mut jobs = users.into_iter().peekable();
-        while let Some((expert, uses)) = jobs.next() {
-            let next = jobs.peek().map(|(i, _)| ((layer, *i), &self.experts[*i]));
+        while let Some((expert, uses)) = users.pop_first() {
+            let next = users.keys().map(|&i| ((layer, i), &self.experts[i]));
             let outputs = cache.execute(
                 (layer, expert),
                 &self.experts[expert],

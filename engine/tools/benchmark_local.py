@@ -247,7 +247,7 @@ def main():
     p.add_argument(
         "--gpu-sweep", action="store_true", help="Compare CPU and 1, 2, 4, 6 GiB placement"
     )
-    p.add_argument("--prefetch", choices=["on", "off"], default="on")
+    p.add_argument("--prefetch", choices=["on", "off", "1", "2", "3", "4"], default="on")
     p.add_argument(
         "--gpu-placement", choices=["first", "prompt", "prompt-cpu", "adaptive"], default="first"
     )

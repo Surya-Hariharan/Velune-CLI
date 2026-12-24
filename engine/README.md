@@ -421,10 +421,13 @@ When memory falls below the reserve, the cache releases older experts and measur
 eight passes. The final pass drops all remaining host experts if necessary. Four healthy samples with
 32 MiB of spare headroom allow a gradual increase up to the original plan.
 
-The decoder accumulates Q4_K and Q6_K dot products from packed bytes. During routed computation a
-single background reader can fetch the next selected expert in the same layer. The engine reserves
-the incoming weights before reading. When the current and next expert cannot both fit it reads
-synchronously. Use `--prefetch=off` for a comparison. The eviction order gives reused weights a
+The decoder accumulates Q4_K and Q6_K dot products from packed bytes. By default one
+background reader fetches the next selected expert. Use `--prefetch=off` to disable this
+or `--prefetch=2`, `3` or `4` to try more readers. Only known misses in the same layer
+are queued, in execution order. The cache reserves their full weight bytes before submission
+and falls back to demand reads when space runs out. A failed background read releases
+its reservation and gets a synchronous retry on demand. `prefetch_failures` counts failed
+reads and `prefetch_peak_since_load` records the most simultaneous reservations. The eviction order gives reused weights a
 bounded priority bonus. The memory pressure controls can still release every host expert.
 
 `read_seconds` includes background reads that overlap with computation. Avoid adding it to decode
