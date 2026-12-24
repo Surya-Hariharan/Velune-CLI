@@ -6,6 +6,8 @@
 //!
 //! The size of the cache changes the speed, never the result.
 
+#[cfg(any(test, feature = "gpu"))]
+mod residency;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -22,6 +24,8 @@ struct DeviceBank {
     remaining: Vec<usize>,
     next_sample: Instant,
     sampled_bytes: u64,
+    reuse: HashMap<usize, residency::Window>,
+    uploads_disabled: bool,
     shared: HashMap<usize, crate::feed_forward::device::Expert>,
     entries: HashMap<ExpertId, crate::feed_forward::device::Expert>,
 }
@@ -54,6 +58,7 @@ pub enum Placement {
     First,
     Prompt,
     PromptCpu,
+    Adaptive,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -125,6 +130,7 @@ pub struct ExpertStats {
     pub device_hits: u64,
     pub device_forwards: u64,
     pub device_uploads: u64,
+    pub device_evictions: u64,
     pub device_submissions: u64,
     pub device_slots: usize,
     pub device_budget: u64,
@@ -221,6 +227,8 @@ impl ExpertCache {
             remaining,
             next_sample: Instant::now(),
             sampled_bytes: 0,
+            reuse: HashMap::new(),
+            uploads_disabled: false,
             shared: resident,
             entries: HashMap::new(),
         });
@@ -433,10 +441,7 @@ impl ExpertCache {
     #[cfg(feature = "gpu")]
     fn promote(&mut self, id: ExpertId, spec: &ExpertSpec) {
         let Some(bank) = &mut self.device else { return };
-        let bytes = [&spec.gate, &spec.up, &spec.down]
-            .iter()
-            .map(|m| m.bytes.next_multiple_of(4))
-            .sum::<u64>();
+        let bytes = residency::device_bytes(spec);
         if bank.remaining[id.0] == 0 || bytes > self.stats.device_budget - self.stats.device_bytes {
             return;
         }
@@ -449,6 +454,7 @@ impl ExpertCache {
                 bank.entries.insert(id, expert);
             }
             Err(_) => {
+                bank.uploads_disabled = true;
                 bank.remaining.fill(0);
                 self.stats.device_fallbacks += 1;
             }

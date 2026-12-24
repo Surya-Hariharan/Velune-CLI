@@ -152,6 +152,8 @@ impl Model {
             )));
         }
         self.experts.borrow_mut().check_pressure()?;
+        #[cfg(feature = "gpu")]
+        self.experts.borrow_mut().reset_reuse();
         let new_state = |layer: &Layer| match &layer.mixer {
             Mixer::Attention(attention) => attention.new_state(capacity),
             Mixer::ShortConv(conv) => Ok(conv.new_state()),

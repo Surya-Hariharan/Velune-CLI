@@ -248,7 +248,9 @@ def main():
         "--gpu-sweep", action="store_true", help="Compare CPU and 1, 2, 4, 6 GiB placement"
     )
     p.add_argument("--prefetch", choices=["on", "off"], default="on")
-    p.add_argument("--gpu-placement", choices=["first", "prompt", "prompt-cpu"], default="first")
+    p.add_argument(
+        "--gpu-placement", choices=["first", "prompt", "prompt-cpu", "adaptive"], default="first"
+    )
     p.add_argument("--gpu-shared", action="store_true")
     p.add_argument("--gpu-mib", type=int, default=0, help="Expert weight cap for engine arms")
     args = p.parse_args()

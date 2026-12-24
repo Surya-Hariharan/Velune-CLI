@@ -482,6 +482,13 @@ slots. These policies change admission only, leaving router scores and reduction
 order intact. Use the same option on `tools/benchmark_local.py` to compare them.
 Use `device_uploads` to count promotions even when the first computation is on CPU.
 
+Experimental `--gpu-placement=adaptive` starts with the `prompt-cpu` policy. Every
+eight single-token steps, each full layer can exchange one GPU entry for an expert
+already in RAM that was used at least twice more often in that window. This adds
+no immediate file reads. A future request for an evicted expert may require one.
+The window resets on a new sequence. `device_evictions` and `device_uploads` track churn.
+A failed upload disables further promotions for that bank.
+
 ### Reading the phase profile
 
 `predict` and `serve-tokens` return request-local `phases.prompt` and `phases.decode`.

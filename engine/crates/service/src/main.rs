@@ -22,7 +22,7 @@ Commands:
                     Stream greedy LFM2 text responses on private JSON lines.
   serve-tokens <file> --context=<n> [memory and GPU options]
                     Serve a sequence of JSON requests on private standard input and output.
-  predict <file> --tokens=1,2,3 [--count=<n>] [--memory-mib=<n>] [--reserve-percent=<n>] [--gpu-mib=<n>] [--gpu-placement=first|prompt|prompt-cpu]
+  predict <file> --tokens=1,2,3 [--count=<n>] [--memory-mib=<n>] [--reserve-percent=<n>] [--gpu-mib=<n>] [--gpu-placement=first|prompt|prompt-cpu|adaptive]
                     Continue a text given as token numbers, to check and measure the engine.
                     It budgets --memory-mib for the process and checks the system memory
                     reserve periodically (default 15 percent).";

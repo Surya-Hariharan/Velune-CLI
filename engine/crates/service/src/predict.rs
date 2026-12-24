@@ -213,6 +213,7 @@ impl Runtime {
                 "device_bytes": experts.device_bytes,
                 "device_hits": experts.device_hits - before.device_hits,
                 "device_submissions": experts.device_submissions - before.device_submissions,
+                "device_evictions":experts.device_evictions-before.device_evictions,
                 "device_uploads":experts.device_uploads-before.device_uploads,
                 "device_forwards": experts.device_forwards - before.device_forwards,
                 "device_slots": experts.device_slots,
@@ -241,6 +242,7 @@ fn profile(a: &executor::ExpertStats, b: &executor::ExpertStats) -> Value {
         "cpu_expert_rows":b.cpu_expert_rows-a.cpu_expert_rows,
         "cpu_expert_seconds":(b.cpu_expert_time-a.cpu_expert_time).as_secs_f64(),
         "gpu_expert_rows":b.gpu_expert_rows-a.gpu_expert_rows,
+        "device_evictions":b.device_evictions-a.device_evictions,
         "device_uploads":b.device_uploads-a.device_uploads,
         "device_submissions":b.device_submissions-a.device_submissions,
         "gpu_submissions":b.gpu.submissions-a.gpu.submissions,
@@ -310,10 +312,11 @@ impl Options {
                     options.placement = Some(match mode {
                         "first" => executor::Placement::First,
                         "prompt" => executor::Placement::Prompt,
+                        "adaptive" => executor::Placement::Adaptive,
                         "prompt-cpu" => executor::Placement::PromptCpu,
                         _ => {
                             return Err(EngineError::invalid_request(
-                                "expected --gpu-placement=first, prompt or prompt-cpu",
+                                "expected --gpu-placement=first, prompt, prompt-cpu or adaptive",
                             ));
                         }
                     });

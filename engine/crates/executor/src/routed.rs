@@ -208,7 +208,7 @@ impl Routed {
                     Admission::BeforeCompute
                 } else if selected.binary_search(&expert).is_err() {
                     Admission::Skip
-                } else if policy == Placement::PromptCpu {
+                } else if matches!(policy, Placement::PromptCpu | Placement::Adaptive) {
                     Admission::AfterCompute
                 } else {
                     Admission::BeforeCompute
@@ -227,6 +227,10 @@ impl Routed {
         if let Some((submission, destinations)) = pending {
             let outputs = cache.complete_resident(submission)?;
             scatter_group(&destinations, &outputs, width, &mut scatter);
+        }
+        #[cfg(feature = "gpu")]
+        if policy == Placement::Adaptive && routes.len() == 1 {
+            cache.refresh(layer, &routes[0].experts, &self.experts);
         }
         Ok(results)
     }
