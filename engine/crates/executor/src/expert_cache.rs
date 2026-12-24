@@ -33,7 +33,7 @@ struct DeviceBank {
 /// Reserve whole slots across routed layers before admitting a second expert
 /// from any layer. A long first prompt cannot monopolize VRAM in layer zero.
 #[cfg(any(feature = "gpu", test))]
-fn distribute(mut budget: u64, layers: &[(u64, usize)]) -> Vec<usize> {
+pub(crate) fn distribute(mut budget: u64, layers: &[(u64, usize)]) -> Vec<usize> {
     let mut slots = vec![0; layers.len()];
     loop {
         let before = budget;
@@ -105,6 +105,13 @@ pub struct ExpertStats {
     pub misses: u64,
     pub bytes_read: u64,
     pub read_time: Duration,
+    /// Parts of a step on the graph: reading embeddings, and choosing experts and their slots.
+    pub embed_time: Duration,
+    pub choice_time: Duration,
+    /// Part of `read_time` in which the graph waited for its readers.
+    pub reader_wait: Duration,
+    /// Time inside read calls, added up over all readers.
+    pub reader_busy: Duration,
     pub prefetch_wait: Duration,
     pub prefetch_reads: u64,
     pub prefetch_failures: u64,

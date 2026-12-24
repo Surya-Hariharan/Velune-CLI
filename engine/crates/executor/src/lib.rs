@@ -14,10 +14,14 @@
 //! routed.rs        the same work, done by a few chosen experts
 //! expert_cache.rs  which experts are in memory and which are read from the file
 //! ```
+//!
+//! `graph.rs` runs the same steps entirely on a graphics card.
 
 mod attention;
 mod expert_cache;
 mod feed_forward;
+#[cfg(feature = "gpu")]
+mod graph;
 mod model;
 mod observer;
 mod prefetch;
@@ -27,6 +31,8 @@ mod short_conv;
 mod weights;
 
 pub use expert_cache::{ExpertStats, Placement};
+#[cfg(feature = "gpu")]
+pub use graph::Graph;
 pub use model::Model;
 pub use observer::Observer;
 pub use sequence::Sequence;
