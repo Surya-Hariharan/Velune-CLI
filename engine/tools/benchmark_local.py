@@ -190,6 +190,8 @@ def benchmark(args, arm, text, ids):
             if arm != "default":
                 cmd.append("--memory-mib=" + str(int(arm)))
             cmd.append(f"--prefetch={args.prefetch}")
+            if args.threads is not None:
+                cmd.append(f"--threads={args.threads}")
             if args.gpu_mib:
                 cmd.append(f"--gpu-mib={args.gpu_mib}")
                 if args.gpu_placement != "first":
@@ -247,6 +249,7 @@ def main():
     p.add_argument(
         "--gpu-sweep", action="store_true", help="Compare CPU and 1, 2, 4, 6 GiB placement"
     )
+    p.add_argument("--threads", type=int, help="CPU compute workers for engine arms only")
     p.add_argument("--prefetch", choices=["on", "off", "1", "2", "3", "4"], default="on")
     p.add_argument(
         "--gpu-placement", choices=["first", "prompt", "prompt-cpu", "adaptive"], default="first"
@@ -254,6 +257,8 @@ def main():
     p.add_argument("--gpu-shared", action="store_true")
     p.add_argument("--gpu-mib", type=int, default=0, help="Expert weight cap for engine arms")
     args = p.parse_args()
+    if args.threads is not None and args.threads < 1:
+        p.error("--threads must be positive")
     args.engine = str(Path(args.engine).resolve(strict=True))
     args.server = str(Path(args.server).resolve(strict=True))
     if args.gpu_sweep and args.gpu_mib:
@@ -289,6 +294,7 @@ def main():
     metadata = {
         "prompt_sha256": hashlib.sha256(text.encode()).hexdigest(),
         "prefetch": args.prefetch,
+        "threads": args.threads,
         "gpu_shared": args.gpu_shared,
         "gpu_placement": args.gpu_placement,
         "model_bytes": Path(args.model).stat().st_size,

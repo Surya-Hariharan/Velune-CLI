@@ -421,6 +421,12 @@ When memory falls below the reserve, the cache releases older experts and measur
 eight passes. The final pass drops all remaining host experts if necessary. Four healthy samples with
 32 MiB of spare headroom allow a gradual increase up to the original plan.
 
+Use `--threads=4` with `predict`, `serve-tokens` or `serve-chat` to select four CPU compute
+workers. The default is one fewer than the available logical processors, with a minimum of one.
+This count determines the planner's per-worker memory allowance. It excludes file readers and
+GPU driver threads. The local benchmark accepts `--threads 4` for engine runs and records the
+effective count in `memory.threads`. Ollama runs keep their own settings.
+
 The decoder accumulates Q4_K and Q6_K dot products from packed bytes. By default one
 background reader fetches the next selected expert. Use `--prefetch=off` to disable this
 or `--prefetch=2`, `3` or `4` to try more readers. Only known misses in the same layer
@@ -441,8 +447,8 @@ Run `cargo build --release --locked --features gpu`. Add `--gpu-mib=256` to `pre
 A discrete adapter and room for a whole expert are required. The budget covers aligned packed expert
 weights. Leave extra VRAM for the driver, temporary buffers and transfers. Host limits still apply.
 
-Slots are distributed across routed layers in rounds. The first experts selected fill their layer's
-slots and stay until the model closes. A successful upload releases the host copy. A failed upload
+Slots are distributed across routed layers in rounds. By default the first experts selected
+keep their slots until model shutdown or a GPU memory fallback. A successful upload releases the host copy. A failed upload
 stops new promotions and keeps the host copy. Other experts use the frequency-aware host cache backed by the
 original file. The working set warning compares one token's upper bound with both budgets.
 Actual reuse depends on routing. Check `device_hits`, `device_forwards` and `device_fallbacks`.
@@ -453,13 +459,14 @@ GPU scratch buffers return to a per-device pool after readback and unmapping. At
 idle workspaces totaling 128 MiB are retained. The final resident group can run while the
 host computes or loads other experts in that layer. Results are combined in router rank order.
 Resident experts from a layer share a GPU submission and readback in groups of up to eight experts
-and 256 routed rows. Compare `device_submissions` with `device_forwards`. Each newly promoted
-expert runs separately on its first use. Routing and attention run on CPU.
+and 256 routed rows. Compare `device_submissions` with `device_forwards`. With the default policy,
+each newly promoted expert runs separately on its first use. Routing and attention run on CPU.
 
 The weight limit counts packed matrices. Temporary workspaces, allocator blocks and driver memory
 consume additional space. On an unambiguous NVIDIA adapter the engine uses NVML to check admission
 and sample free VRAM between layers. Crossing the 15% reserve or losing an established reading releases
-the GPU bank and continues on the host for the worker lifetime. Without an initial reading, only the
+the GPU bank and continues on the host for the worker lifetime. Admission also sets aside
+the larger of 512 MiB and one third of the packed budget for estimated overhead. Without an initial reading, only the
 weight cap applies. `device_memory` reports this distinction, device-wide samples and optional backend
 allocator totals in bytes. These overlapping readings cannot be added. Neither estimates nor sampling
 guarantee a hard VRAM ceiling. The benchmark skips ambiguous multi-card preflights.

@@ -20,6 +20,7 @@ struct Options {
     count: usize,
     limits: Limits,
     gpu_mib: Option<u32>,
+    threads: Option<usize>,
     prefetch: usize,
     shared: bool,
     placement: Option<executor::Placement>,
@@ -56,6 +57,7 @@ impl Runtime {
         capacity: usize,
         prompt: usize,
     ) -> Result<Self> {
+        crate::limit_threads(options.threads)?;
         let limits = options.limits;
         let shared = options.shared;
         let gpu_mib = options.gpu_mib;
@@ -123,7 +125,14 @@ impl Runtime {
     }
 
     pub fn ready(&self) -> Value {
-        json!({"ready":true, "context": self.model.plan().workload.context,"device_memory":device_memory(&self.model.expert_stats()), "device":self.device, "load_seconds":self.load_seconds})
+        json!({
+            "ready": true,
+            "context": self.model.plan().workload.context,
+            "threads": self.model.plan().workload.threads,
+            "device_memory": device_memory(&self.model.expert_stats()),
+            "device": self.device,
+            "load_seconds": self.load_seconds
+        })
     }
 
     pub fn generate(&self, tokens: &[u32], count: usize, inspect: bool) -> Result<String> {
@@ -187,6 +196,7 @@ impl Runtime {
                 "available": self.available,
                 "planned": memory.total(),
                 "tokens_per_step": memory.workload.tokens_per_step,
+                "threads": memory.workload.threads,
                 "weights": memory.weights,
                 "history": memory.history,
                 "working": memory.working,
@@ -300,6 +310,7 @@ impl Options {
             count: 0,
             limits: Limits::default(),
             gpu_mib: None,
+            threads: None,
             prefetch: 1,
             shared: false,
             placement: None,
@@ -323,6 +334,7 @@ impl Options {
                         }
                     });
                 }
+                Some(("--threads", n)) => options.threads = Some(number(n)?),
                 Some(("--gpu-shared", "on")) => options.shared = true,
                 Some(("--prefetch", value)) => {
                     options.prefetch = match value {

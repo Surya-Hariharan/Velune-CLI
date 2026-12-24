@@ -22,7 +22,7 @@ Commands:
                     Stream greedy LFM2 text responses on private JSON lines.
   serve-tokens <file> --context=<n> [memory and GPU options]
                     Serve a sequence of JSON requests on private standard input and output.
-  predict <file> --tokens=1,2,3 [--count=<n>] [--memory-mib=<n>] [--reserve-percent=<n>] [--gpu-mib=<n>] [--prefetch=off|on|1..4] [--gpu-placement=first|prompt|prompt-cpu|adaptive]
+  predict <file> --tokens=1,2,3 [--count=<n>] [--memory-mib=<n>] [--reserve-percent=<n>] [--gpu-mib=<n>] [--threads=<n>] [--prefetch=off|on|1..4] [--gpu-placement=first|prompt|prompt-cpu|adaptive]
                     Continue a text given as token numbers, to check and measure the engine.
                     It budgets --memory-mib for the process and checks the system memory
                     reserve periodically (default 15 percent).";
@@ -57,25 +57,31 @@ fn run(args: &[&str]) -> Result<String> {
         ["version", "--json"] => Ok(version()),
         ["inspect", file] => inspect::inspect(Path::new(file)),
         ["serve-chat" | "serve-tokens", file, options @ ..] => {
-            limit_threads()?;
             serve::run(Path::new(file), options, args[0] == "serve-chat")?;
             Ok(String::new())
         }
-        ["predict", file, options @ ..] => {
-            limit_threads()?;
-            predict::predict(Path::new(file), options)
-        }
+        ["predict", file, options @ ..] => predict::predict(Path::new(file), options),
         _ => Err(EngineError::invalid_request(format!(
             "unknown command\n\n{USAGE}"
         ))),
     }
 }
 
-/// Leaves one logical processor free, so the computer stays responsive.
-fn limit_threads() -> Result<()> {
-    let available = std::thread::available_parallelism()?.get();
+/// Default to leaving one logical processor for other work.
+fn worker_count(requested: Option<usize>, available: usize) -> Result<usize> {
+    let threads = requested.unwrap_or_else(|| available.saturating_sub(1).max(1));
+    if !(1..=available).contains(&threads) {
+        return Err(EngineError::invalid_request(format!(
+            "--threads must be between 1 and {available}"
+        )));
+    }
+    Ok(threads)
+}
+
+fn limit_threads(requested: Option<usize>) -> Result<()> {
+    let threads = worker_count(requested, std::thread::available_parallelism()?.get())?;
     rayon::ThreadPoolBuilder::new()
-        .num_threads(available.saturating_sub(1).max(1))
+        .num_threads(threads)
         .build_global()
         .map_err(|error| EngineError::invalid_request(error.to_string()))
 }
@@ -92,6 +98,15 @@ fn version() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn worker_count_respects_available_parallelism() {
+        assert_eq!(worker_count(None, 1).unwrap(), 1);
+        assert_eq!(worker_count(None, 20).unwrap(), 19);
+        assert_eq!(worker_count(Some(4), 20).unwrap(), 4);
+        assert!(worker_count(Some(0), 20).is_err());
+        assert!(worker_count(Some(21), 20).is_err());
+    }
 
     #[test]
     fn version_is_one_line_of_json() {
