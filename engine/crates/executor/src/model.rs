@@ -182,7 +182,7 @@ impl Model {
                 "sequence belongs to a different model instance",
             ));
         }
-        self.check_tokens(tokens)?;
+        check_tokens(tokens, self.embedding.rows())?;
         sequence.check_room(tokens.len())?;
         if tokens.len() as u64 > self.plan.workload.tokens_per_step
             || rayon::current_num_threads() as u64 > self.plan.workload.threads
@@ -198,19 +198,6 @@ impl Model {
             Err(_) => sequence.restore(checkpoint),
         }
         result
-    }
-
-    fn check_tokens(&self, tokens: &[u32]) -> Result<()> {
-        if tokens.is_empty() {
-            return Err(EngineError::invalid_request("there are no tokens to read"));
-        }
-        let vocabulary = self.embedding.rows();
-        match tokens.iter().find(|&&token| token as usize >= vocabulary) {
-            None => Ok(()),
-            Some(token) => Err(EngineError::invalid_request(format!(
-                "token {token} does not exist, the model has {vocabulary}"
-            ))),
-        }
     }
 
     fn run(
@@ -339,7 +326,19 @@ fn finish_stage(
     Ok(())
 }
 
-fn check_numbers(values: &[f32], stage: &str) -> Result<()> {
+pub(crate) fn check_tokens(tokens: &[u32], vocabulary: usize) -> Result<()> {
+    if tokens.is_empty() {
+        return Err(EngineError::invalid_request("there are no tokens to read"));
+    }
+    match tokens.iter().find(|&&token| token as usize >= vocabulary) {
+        None => Ok(()),
+        Some(token) => Err(EngineError::invalid_request(format!(
+            "token {token} does not exist, the model has {vocabulary}"
+        ))),
+    }
+}
+
+pub(crate) fn check_numbers(values: &[f32], stage: &str) -> Result<()> {
     if all_finite(values) {
         return Ok(());
     }

@@ -24,9 +24,9 @@ pub struct Routed {
 }
 
 /// The experts of one token, best first, and how much each one counts.
-struct Route {
-    experts: Vec<usize>,
-    weights: Vec<f32>,
+pub(crate) struct Route {
+    pub experts: Vec<usize>,
+    pub weights: Vec<f32>,
 }
 
 impl Routed {
@@ -89,31 +89,8 @@ impl Routed {
         }
         Ok(scores
             .chunks_exact(self.router.rows())
-            .map(|scores| self.choose_for_token(scores))
+            .map(|scores| choose_for_token(scores, &self.selection_bias, self.used, self.scale))
             .collect())
-    }
-
-    fn choose_for_token(&self, scores: &[f32]) -> Route {
-        if self.selection_bias.is_empty() {
-            let experts = top_k(scores, self.used);
-            let mut weights = experts.iter().map(|&i| scores[i]).collect::<Vec<_>>();
-            kernels::softmax(&mut weights);
-            return Route { experts, weights };
-        }
-        let scores: Vec<f32> = scores.iter().copied().map(sigmoid).collect();
-        // The bias spreads work between experts. It must not change how much a result counts.
-        let ranked: Vec<f32> = scores
-            .iter()
-            .zip(&self.selection_bias)
-            .map(|(score, bias)| score + bias)
-            .collect();
-        let experts = top_k(&ranked, self.used);
-        let sum: f32 = experts.iter().map(|&expert| scores[expert]).sum();
-        let weights = experts
-            .iter()
-            .map(|&expert| scores[expert] / sum.max(SMALLEST_SUM) * self.scale)
-            .collect();
-        Route { experts, weights }
     }
 
     /// Runs each needed expert once, for all tokens that chose it.
@@ -282,6 +259,34 @@ impl Routed {
         }
         output
     }
+}
+
+pub(crate) fn choose_for_token(
+    scores: &[f32],
+    selection_bias: &[f32],
+    used: usize,
+    scale: f32,
+) -> Route {
+    if selection_bias.is_empty() {
+        let experts = top_k(scores, used);
+        let mut weights = experts.iter().map(|&i| scores[i]).collect::<Vec<_>>();
+        kernels::softmax(&mut weights);
+        return Route { experts, weights };
+    }
+    let scores: Vec<f32> = scores.iter().copied().map(sigmoid).collect();
+    // The bias spreads work between experts. It must not change how much a result counts.
+    let ranked: Vec<f32> = scores
+        .iter()
+        .zip(selection_bias)
+        .map(|(score, bias)| score + bias)
+        .collect();
+    let experts = top_k(&ranked, used);
+    let sum: f32 = experts.iter().map(|&expert| scores[expert]).sum();
+    let weights = experts
+        .iter()
+        .map(|&expert| scores[expert] / sum.max(SMALLEST_SUM) * scale)
+        .collect();
+    Route { experts, weights }
 }
 
 #[cfg(feature = "gpu")]
