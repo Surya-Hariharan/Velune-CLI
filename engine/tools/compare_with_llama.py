@@ -52,7 +52,8 @@ def running_server(args):
     command += ["-c", "2048", "--offline", "-ngl", str(args.gpu_layers), "-np", "1"]
     command += ["--no-warmup", *args.server_option]
     with open(args.server_log, "w", encoding="utf-8") as log:
-        server = subprocess.Popen(command, stdout=log, stderr=log)
+        environment = getattr(args, "server_environment", None)
+        server = subprocess.Popen(command, stdout=log, stderr=log, env=environment)
     try:
         for _ in range(240):
             if server.poll() is not None:

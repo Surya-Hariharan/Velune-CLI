@@ -653,6 +653,18 @@ The tokenizer reads the model before the first trial, and filesystem cache state
 trial launches a fresh process. Ollama is asked to unload at the end of each request. Treat short generations,
 budget refusals and mismatched token counts as separate outcomes. Keep the output directory private.
 
+### Comparing decode speed on one graphics card
+
+`tools/compare_backends.py` measures this engine and llama-server's own graphics backends in turn, with one
+token list and greedy decoding. It fails if any run generates different tokens. Each `--backend` names a folder
+beside llama-server and a device from `llama-server --list-devices`.
+
+```powershell
+python tools/compare_backends.py $blob --tokens tokens.json --engine $exe --server $server --backend cuda_v13=CUDA0 --backend vulkan=Vulkan1 --engine-option=--gpu-mib=4096 --out $privateDirectory
+```
+
+Compare warm results only, from one session: the first request to a server and other programs change them a lot.
+
 ### Finding the cause of an error
 
 An error names its category, then the place from the outside in: file, tensor, detail. For example
