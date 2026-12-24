@@ -76,6 +76,7 @@ def complete(port: int, tokens: list[int], count: int, shown: int = 10) -> dict:
         {
             "prompt": tokens,
             "n_predict": count,
+            "repeat_penalty": 1.0,  # Otherwise the server uses the one written in the model file.
             "temperature": 0,
             "n_probs": shown,
             "cache_prompt": False,
