@@ -151,7 +151,7 @@ impl Gpu {
         let slot = &mut work.slots[0];
         let input = self.input(&mut slot.input, x);
         let output = self.reserve(&mut slot.output, len, Usage::STORAGE | Usage::COPY_SRC);
-        self.project(&mut encoder, m, input, output, false, count);
+        self.project(&mut encoder, m, input, output, None, count);
         let readback = self.reserve(&mut work.readback, len, Usage::MAP_READ | Usage::COPY_DST);
         encoder.copy_buffer_to_buffer(output, 0, readback, 0, len);
         self.complete(self.submit(encoder, work, len))
@@ -213,9 +213,8 @@ impl Gpu {
                 Usage::STORAGE,
             );
             let output = self.reserve(&mut slot.output, len, Usage::STORAGE | Usage::COPY_SRC);
-            self.project(&mut encoder, job.gate, input, hidden, false, count);
-            self.project(&mut encoder, job.up, input, hidden, true, count);
-            self.project(&mut encoder, job.down, hidden, output, false, count);
+            self.project(&mut encoder, job.gate, input, hidden, Some(job.up), count);
+            self.project(&mut encoder, job.down, hidden, output, None, count);
             encoder.copy_buffer_to_buffer(output, 0, readback, offset, len);
             offset += len;
         }
@@ -242,13 +241,14 @@ impl Gpu {
         m: &Resident,
         input: &Buffer,
         output: &Buffer,
-        gated: bool,
+        up: Option<&Resident>,
         count: u32,
     ) {
         let mut dimensions = m.shape;
-        dimensions[3] = u32::from(gated);
+        // Zero denotes a plain projection. Encoding zero is a valid F32 matrix.
+        dimensions[3] = up.map_or(0, |matrix| matrix.shape[2] + 1);
         let shape = self.dimensions(dimensions);
-        let buffers = [&m.weights, input, output, &shape];
+        let buffers = [&m.weights, input, output, &shape, &up.unwrap_or(m).weights];
         let entries: Vec<_> = buffers
             .iter()
             .enumerate()
@@ -396,6 +396,54 @@ mod tests {
             assert!((a - b).abs() < 1e-5, "{a} vs {b}");
         }
     }
+    #[test]
+    #[ignore = "requires a discrete GPU"]
+    fn paired_projections_read_each_weights_encoding() {
+        let gpu = Gpu::open().unwrap();
+        let mut low = vec![0x55; 144 * 4];
+        for block in low.chunks_exact_mut(144) {
+            block[..4].copy_from_slice(&[0, 32, 0, 0]);
+        }
+        let mut high = vec![0x91; 210 * 4];
+        for block in high.chunks_exact_mut(210) {
+            block[208..].copy_from_slice(&[0, 24]);
+        }
+        let gate = Matrix::new(Encoding::Q4_K, 256, 4, low).unwrap();
+        let up = Matrix::new(Encoding::Q6_K, 256, 4, high).unwrap();
+        let down = Matrix::new(
+            Encoding::F32,
+            4,
+            256,
+            [0.125_f32.to_le_bytes()]
+                .repeat(4 * 256)
+                .into_iter()
+                .flatten()
+                .collect(),
+        )
+        .unwrap();
+        for rows in [1, 3] {
+            let x = (0..256 * rows)
+                .map(|n| (n % 7) as f32 / 128.)
+                .collect::<Vec<_>>();
+            let expected = down.multiply(&gate.gated(&up, &x));
+            let actual = gpu
+                .expert(
+                    &gpu.upload(&gate).unwrap(),
+                    &gpu.upload(&up).unwrap(),
+                    &gpu.upload(&down).unwrap(),
+                    &x,
+                )
+                .unwrap();
+            assert_eq!(actual.len(), expected.len());
+            assert!(
+                actual
+                    .iter()
+                    .zip(&expected)
+                    .all(|(a, b)| (a - b).abs() <= 1e-4 * (1. + b.abs()))
+            );
+        }
+    }
+
     #[test]
     #[ignore = "requires a discrete GPU"]
     fn compare_gpu_projections() {

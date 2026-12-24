@@ -120,6 +120,55 @@ impl Matrix {
         by_input
     }
 
+    /// Compute SiLU(gate) * up. A single packed row pair shares the input
+    /// traversal, scheduling and output allocation without reordering either sum.
+    pub fn gated(&self, up: &Self, x: &[f32]) -> Vec<f32> {
+        assert_eq!((self.rows, self.columns), (up.rows, up.columns));
+        if self.encoding == up.encoding && x.len() == self.columns {
+            match self.encoding {
+                Encoding::Q4_K => return self.packed_pair::<144>(up, x, dot_q4_k),
+                Encoding::Q6_K => return self.packed_pair::<210>(up, x, dot_q6_k),
+                _ => {}
+            }
+        }
+        let mut gate = self.multiply(x);
+        for (g, u) in gate.iter_mut().zip(up.multiply(x)) {
+            *g = crate::silu(*g) * u;
+        }
+        gate
+    }
+
+    fn packed_pair<const BYTES: usize>(
+        &self,
+        up: &Self,
+        x: &[f32],
+        accumulate: impl Fn(&[u8; BYTES], &[f32; 256], &mut [f32; 8]) + Sync,
+    ) -> Vec<f32> {
+        let arch = pulp::Arch::new();
+        self.packed
+            .par_chunks_exact(self.row_bytes)
+            .zip(up.packed.par_chunks_exact(self.row_bytes))
+            .with_min_len(ROWS_PER_TASK)
+            .map(|(g, u)| {
+                arch.dispatch(|| {
+                    let mut gate = [0.0; 8];
+                    let mut value = [0.0; 8];
+                    for ((a, b), input) in g
+                        .as_chunks::<BYTES>()
+                        .0
+                        .iter()
+                        .zip(u.as_chunks::<BYTES>().0)
+                        .zip(x.as_chunks::<256>().0)
+                    {
+                        accumulate(a, input, &mut gate);
+                        accumulate(b, input, &mut value);
+                    }
+                    crate::silu(gate.iter().sum()) * value.iter().sum::<f32>()
+                })
+            })
+            .collect()
+    }
+
     fn packed_vector<const BYTES: usize>(
         &self,
         input: &[f32],
@@ -170,6 +219,17 @@ mod tests {
             let matrix = Matrix::new(encoding, 768, 33, packed).unwrap();
             let x: Vec<f32> = (0..768).map(|i| (i as f32).sin()).collect();
             let reference = matrix.multiply(&x.repeat(2));
+            let mut other = matrix.packed.clone();
+            other.rotate_left(bytes);
+            let up = Matrix::new(encoding, 768, 33, other).unwrap();
+            let paired = matrix.gated(&up, &x);
+            let scalar = matrix
+                .multiply(&x)
+                .into_iter()
+                .zip(up.multiply(&x))
+                .map(|(g, u)| crate::silu(g) * u)
+                .collect::<Vec<_>>();
+            assert_eq!(paired, scalar);
             assert_eq!(matrix.multiply(&x), reference[..33]);
             for (i, score) in reference[..33].iter().enumerate() {
                 assert_eq!(*score, dot(&matrix.row(i), &x));

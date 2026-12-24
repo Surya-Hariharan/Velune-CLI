@@ -3,7 +3,7 @@
 use artifacts::Blob;
 use contracts::Result;
 use families::DenseSpec;
-use kernels::{Matrix, silu};
+use kernels::Matrix;
 
 use crate::weights::load_matrix;
 
@@ -64,10 +64,6 @@ impl Dense {
 
     /// `down(silu(gate(x)) * up(x))`
     pub fn forward(&self, x: &[f32]) -> Vec<f32> {
-        let mut inner = self.gate.multiply(x);
-        for (inner, up) in inner.iter_mut().zip(self.up.multiply(x)) {
-            *inner = silu(*inner) * up;
-        }
-        self.down.multiply(&inner)
+        self.down.multiply(&self.gate.gated(&self.up, x))
     }
 }
