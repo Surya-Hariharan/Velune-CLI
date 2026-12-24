@@ -407,7 +407,8 @@ to compare nonzero synthetic weights. Chat templates remain limited to LFM2.
 The fixture command should return generated token IDs `[6, 30]`. The first prediction comes from the last prompt
 logits. Two output tokens therefore require one additional decode step. Use `decode_steps / decode_seconds` for
 compute throughput when both values are positive. `generate_seconds` also includes candidate selection and reporting
-work in the loop. Older runs performed an extra forward pass, so remeasure before comparing speeds.
+work in the loop. `decode_steps / token_seconds` is the speed from one token to the next, including the choice of
+the token. Older runs performed an extra forward pass, so remeasure before comparing speeds.
 
 The planner starts at the shorter of the prompt length and 256 tokens, then tries smaller steps if necessary.
 The executor checks the model's plan on load and enforces its context, step and thread limits. Each loaded model
@@ -495,6 +496,39 @@ Transfers can cost more than the saved computation.
 
 On a discrete GPU run `cargo test --release --workspace --all-features --locked -- --include-ignored`
 to compare packed projection results and mixed placement with CPU scores.
+
+### The whole model as a GPU graph
+
+`--gpu-graph=on` runs every step of an LFM2 mixture-of-experts model on the graphics card, not only its experts. It is
+off by default and needs `--gpu-mib`, a card with 32-lane subgroups (NVIDIA) and Vulkan.
+
+```powershell
+& $exe predict $blob --tokens=1,2,3 --count=8 --gpu-mib=5120 --gpu-graph=on
+```
+
+`--gpu-mib` limits the weights on the card, and is never exceeded. History, scratch space and the driver come on top, and
+15% of the card stays free. What the limit leaves after everything else becomes slots for experts:
+
+- **Every expert has a slot** (`lfm2.5:8b` from about 4,920 MiB): all weights load at the start, and a token is one
+  submission.
+- **Some have** (`lfm2.5:24b`): the host reads the router's scores in each layer and brings the missing experts from the
+  file. They replace the experts used least. The engine keeps no copies, so the speed depends on the drive and on the
+  memory Windows has left for its file cache.
+- **Too few for one token, or another kind of model**: a message on standard error says why, and the usual path runs.
+
+`--gpu-shared`, `--gpu-placement`, `--prefetch` and `--threads` do not change the graph. In its statistics, a model with
+every expert on the card counts one hit for each expert and token.
+
+Results differ from the processor's in the last bits, because sums run in another order. On prompts of up to 512 tokens the
+ten best log-probabilities stayed within 0.0001. In longer texts two experts can score so nearly the same that the last bit
+decides between them, and the results then move apart, by up to 0.8 in local comparisons. With the same experts chosen,
+they stayed within 0.0001 at 2,048 tokens too.
+
+The first run of a newly built program loads about 9 seconds slower, once, when it opens the card. Leave that run out of
+measurements.
+
+Start with `crates/executor/src/graph.rs`. Each shader in `crates/kernels/src/gpu/shaders` is tested against the
+processor's function, and `crates/executor/tests/graph.rs` compares a whole small model.
 
 ### Expert placement experiments
 

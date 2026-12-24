@@ -94,7 +94,7 @@ pub fn stream(worker: &Runtime, line: &[u8], output: &mut impl Write) -> Result<
     let mut seq = model.new_sequence(tokens.len() + count)?;
     let mut scores = Vec::new();
     for step in tokens.chunks(workload.tokens_per_step as usize) {
-        scores = model.advance(&mut seq, step, &mut ())?;
+        scores = model.advance(&mut seq, step)?;
     }
     let mut pending = Vec::new();
     let mut reason = "length";
@@ -116,7 +116,7 @@ pub fn stream(worker: &Runtime, line: &[u8], output: &mut impl Write) -> Result<
         emit(output, &String::from_utf8_lossy(&pending[..n]))?;
         pending.drain(..n);
         if index + 1 < count {
-            scores = model.advance(&mut seq, &[id], &mut ())?;
+            scores = model.advance(&mut seq, &[id])?;
         }
     }
     emit(output, &String::from_utf8_lossy(&pending))?;

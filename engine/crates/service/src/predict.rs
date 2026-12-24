@@ -7,11 +7,15 @@ use std::path::Path;
 use std::time::Instant;
 
 use artifacts::ModelFile;
+#[cfg(feature = "gpu")]
+use contracts::ErrorCode;
 use contracts::{Context, EngineError, Result};
 use executor::Model;
 use kernels::top_k;
 use planner::{Limits, Memory, plan_prompt};
 use serde_json::{Value, json};
+
+use crate::backend::Backend;
 
 const SHOWN_CANDIDATES: usize = 10;
 
@@ -23,6 +27,8 @@ struct Options {
     threads: Option<usize>,
     prefetch: usize,
     shared: bool,
+    /// Run the whole model as one graph on the GPU.
+    graph: bool,
     placement: Option<executor::Placement>,
 }
 
@@ -30,12 +36,11 @@ pub fn predict(path: &Path, args: &[&str]) -> Result<String> {
     let options = Options::read(args, false)?;
     let capacity = options.tokens.len().saturating_add(options.count);
     let runtime = Runtime::load(path, &options, false, capacity, options.tokens.len())?;
-    runtime.model.set_prefetch_depth(options.prefetch)?;
     runtime.generate(&options.tokens, options.count, true)
 }
 
 pub(crate) struct Runtime {
-    pub(crate) model: Model,
+    pub(crate) model: Backend,
     pub(crate) tokenizer: Option<crate::tokenizer::Tokenizer>,
     device: Option<String>,
     staging: u64,
@@ -46,9 +51,7 @@ pub(crate) struct Runtime {
 impl Runtime {
     pub fn server(path: &Path, args: &[&str], capacity: usize, chat: bool) -> Result<Self> {
         let options = Options::read(args, true)?;
-        let runtime = Self::load(path, &options, chat, capacity, capacity)?;
-        runtime.model.set_prefetch_depth(options.prefetch)?;
-        Ok(runtime)
+        Self::load(path, &options, chat, capacity, capacity)
     }
 
     fn load(
@@ -75,6 +78,34 @@ impl Runtime {
             None
         };
         let available = Memory::measure()?.available(&limits)?;
+        #[cfg(feature = "gpu")]
+        if options.graph
+            && let Some(mib) = gpu_mib
+        {
+            let workload = planner::Workload {
+                context: capacity as u64,
+                tokens_per_step: prompt.clamp(1, 256) as u64,
+                threads: rayon::current_num_threads() as u64,
+            };
+            match executor::Graph::load(&file, workload, u64::from(mib) << 20, limits) {
+                Ok(graph) => {
+                    return Ok(Self {
+                        tokenizer,
+                        available,
+                        staging: 0,
+                        device: Some(graph.device()),
+                        model: Backend::Graph(graph),
+                        load_seconds: started.elapsed().as_secs_f64(),
+                    });
+                }
+                Err(error)
+                    if matches!(error.code, ErrorCode::DoesNotFit | ErrorCode::Unsupported) =>
+                {
+                    eprintln!("The GPU graph is not used: {error}");
+                }
+                Err(error) => return Err(error),
+            }
+        }
         // Leave space for one queued batch and a submitted group, on top
         // of the general allocator margin. Never borrow the system reserve.
         #[cfg(feature = "gpu")]
@@ -94,6 +125,7 @@ impl Runtime {
         )?;
         drop(spec);
         let model = Model::load(file, budget, limits)?;
+        model.set_prefetch_depth(options.prefetch)?;
         model.set_placement(options.placement.unwrap_or_default());
         let device: Option<String> = match gpu_mib {
             #[cfg(feature = "gpu")]
@@ -128,7 +160,7 @@ impl Runtime {
 
         Ok(Self {
             tokenizer,
-            model,
+            model: Backend::Layers(model),
             device,
             available,
             staging,
@@ -159,7 +191,7 @@ impl Runtime {
         let started = Instant::now();
         let mut scores = Vec::new();
         for tokens in tokens.chunks(memory.workload.tokens_per_step as usize) {
-            scores = model.advance(&mut sequence, tokens, &mut ())?;
+            scores = model.advance(&mut sequence, tokens)?;
         }
         let prompt_seconds = started.elapsed().as_secs_f64();
         let after_prompt = model.expert_stats();
@@ -169,17 +201,23 @@ impl Runtime {
         // The best candidates for each generated token, to see how close a decision was.
         let mut candidates = Vec::new();
         let mut decode_seconds = 0.0;
+        // From one token to the next: the choice and the step, without the reports.
+        let mut token_seconds = 0.0;
         for index in 0..count {
+            let choice_start = Instant::now();
             let best = top_k(&scores, SHOWN_CANDIDATES);
             let next = best[0] as u32;
+            let choice_seconds = choice_start.elapsed().as_secs_f64();
             generated.push(next);
             if inspect {
                 candidates.push(best_candidates(&scores, best));
             }
             if index + 1 < count {
                 let decode_start = Instant::now();
-                scores = model.advance(&mut sequence, &[next], &mut ())?;
-                decode_seconds += decode_start.elapsed().as_secs_f64();
+                scores = model.advance(&mut sequence, &[next])?;
+                let step_seconds = decode_start.elapsed().as_secs_f64();
+                decode_seconds += step_seconds;
+                token_seconds += choice_seconds + step_seconds;
             }
         }
         let generate_seconds = started.elapsed().as_secs_f64();
@@ -198,6 +236,7 @@ impl Runtime {
             "prompt_seconds": prompt_seconds,
             "generate_seconds": generate_seconds,
             "decode_seconds": decode_seconds,
+            "token_seconds": token_seconds,
             "decode_steps": count.saturating_sub(1),
             "device_memory": device_memory(&experts),
             "phases": {
@@ -278,7 +317,12 @@ fn profile(a: &executor::ExpertStats, b: &executor::ExpertStats) -> Value {
         "gpu_activation_upload_bytes":b.gpu.activation_upload_bytes-a.gpu.activation_upload_bytes,
         "gpu_readback_bytes":b.gpu.readback_bytes-a.gpu.readback_bytes,
         "gpu_submit_seconds":(b.gpu.submit-a.gpu.submit).as_secs_f64(),
-        "gpu_wait_seconds":(b.gpu.wait-a.gpu.wait).as_secs_f64()
+        "gpu_wait_seconds":(b.gpu.wait-a.gpu.wait).as_secs_f64(),
+        "gpu_shader_seconds":(b.gpu.shaders-a.gpu.shaders).as_secs_f64(),
+        "embed_seconds":(b.embed_time-a.embed_time).as_secs_f64(),
+        "choice_seconds":(b.choice_time-a.choice_time).as_secs_f64(),
+        "reader_wait_seconds":(b.reader_wait-a.reader_wait).as_secs_f64(),
+        "reader_busy_seconds":(b.reader_busy-a.reader_busy).as_secs_f64()
     })
 }
 
@@ -329,6 +373,7 @@ impl Options {
             threads: None,
             prefetch: 1,
             shared: false,
+            graph: false,
             placement: None,
         };
         for arg in args {
@@ -352,6 +397,8 @@ impl Options {
                 }
                 Some(("--threads", n)) => options.threads = Some(number(n)?),
                 Some(("--gpu-shared", "on")) => options.shared = true,
+                Some(("--gpu-graph", "on")) => options.graph = true,
+                Some(("--gpu-graph", "off")) => options.graph = false,
                 Some(("--prefetch", value)) => {
                     options.prefetch = match value {
                         "off" => 0,
@@ -381,6 +428,11 @@ impl Options {
         if options.placement.is_some() && options.gpu_mib.is_none() {
             return Err(EngineError::invalid_request(
                 "--gpu-placement requires --gpu-mib",
+            ));
+        }
+        if options.graph && options.gpu_mib.is_none() {
+            return Err(EngineError::invalid_request(
+                "--gpu-graph=on requires --gpu-mib",
             ));
         }
         if !server && options.tokens.is_empty() {

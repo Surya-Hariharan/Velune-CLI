@@ -239,6 +239,7 @@ def main():
     parser.add_argument("--memory-mib", type=int, default=3000)
     parser.add_argument("--gpu-mib", type=int, default=0)
     parser.add_argument("--gpu-shared", action="store_true")
+    parser.add_argument("--gpu-graph", action="store_true")
     parser.add_argument("--gpu-placement", choices=["first", "prompt", "prompt-cpu", "adaptive"])
     parser.add_argument("--threads", type=int)
     parser.add_argument("--prefetch", choices=["off", "on", "1", "2", "3", "4"])
@@ -260,8 +261,8 @@ def main():
         )
     if not 0 <= args.gpu_mib < 2**32:
         parser.error("GPU budget must be a nonnegative 32-bit integer")
-    if (args.gpu_shared or args.gpu_placement) and not args.gpu_mib:
-        parser.error("--gpu-shared and --gpu-placement require --gpu-mib")
+    if (args.gpu_shared or args.gpu_placement or args.gpu_graph) and not args.gpu_mib:
+        parser.error("--gpu-shared, --gpu-placement and --gpu-graph require --gpu-mib")
     if args.threads is not None and args.threads < 1:
         parser.error("--threads must be positive")
     command = [
@@ -275,6 +276,8 @@ def main():
         command.append(f"--gpu-mib={args.gpu_mib}")
     if args.gpu_shared:
         command.append("--gpu-shared=on")
+    if args.gpu_graph:
+        command.append("--gpu-graph=on")
     if args.gpu_placement:
         command.append(f"--gpu-placement={args.gpu_placement}")
     if args.threads is not None:
