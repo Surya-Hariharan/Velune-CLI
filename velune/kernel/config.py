@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import logging
 import os
+import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
 import toml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -21,6 +23,15 @@ class ConfigValidationError:
     value: str | None
     reason: str
     severity: str = "WARNING"  # every problem is reported, none stops startup
+
+
+@dataclass(frozen=True)
+class IgnoredSettings:
+    """Settings a file asked for and did not get, because its folder is not trusted."""
+
+    file: Path
+    #: Names from Velune's own schema, never text taken from the file.
+    settings: tuple[str, ...]
 
 
 class ProjectConfig(BaseModel):
@@ -441,13 +452,13 @@ class VeluneConfig(BaseSettings):
     Field values are resolved in this priority order (highest first):
     1. Explicit constructor kwargs (e.g. from TOML file data)
     2. Environment variables prefixed with ``VELUNE_`` (nested via ``__``)
-    3. A ``.env`` file in the working directory
+    3. A ``.env`` file in the working directory, when :class:`ConfigLoader` finds that
+       folder trusted (a bare ``VeluneConfig()`` never reads one)
     4. Hard-coded field defaults
     """
 
     model_config = SettingsConfigDict(
         env_prefix="VELUNE_",
-        env_file=".env",
         env_file_encoding="utf-8",
         env_nested_delimiter="__",
         extra="ignore",
@@ -469,6 +480,13 @@ class VeluneConfig(BaseSettings):
     theme: ThemeConfig = Field(default_factory=ThemeConfig)
     update: UpdateConfig = Field(default_factory=UpdateConfig)
     web: WebConfig = Field(default_factory=WebConfig)
+
+    _ignored: tuple[IgnoredSettings, ...] = PrivateAttr(default=())
+
+    @property
+    def ignored_settings(self) -> tuple[IgnoredSettings, ...]:
+        """What untrusted project files asked for and did not get."""
+        return self._ignored
 
     # ---------------------------------------------------------------------------
     # Startup validation
@@ -563,7 +581,7 @@ def _describe_config_failure(exc: Exception) -> str:
     return f"it could not be parsed ({type(exc).__name__})"
 
 
-def _warn_config_skipped(path: Path, reason: str) -> None:
+def _warn_config_skipped(path: Path, reason: str, instead: str = "built-in defaults") -> None:
     from velune.core.privacy import redact_local_paths
 
     key = (str(path), reason)
@@ -571,19 +589,229 @@ def _warn_config_skipped(path: Path, reason: str) -> None:
         return
     _REPORTED_CONFIG_PROBLEMS.add(key)
     _config_log.warning(
-        "Ignoring configuration file %s: %s. Using built-in defaults "
+        "Ignoring configuration file %s: %s. Using %s "
         "(plus any VELUNE_* environment variables) instead. "
         "Fix or remove the file to silence this warning.",
         redact_local_paths(str(path)),
         reason,
+        instead,
     )
 
 
-class ConfigLoader:
-    """Loads and overlays configuration from TOML and Environment variables."""
+def build_config(data: dict[str, Any], env_file: Path | None = None) -> VeluneConfig:
+    """Validate the contents of a ``velune.toml``.
 
-    def __init__(self, config_path: Path | None = None) -> None:
+    pydantic-settings takes its own options as underscore arguments, so a file with
+    ``_env_file = "x"`` could make it read another file. Those keys are dropped.
+    """
+    options: dict[str, Any] = {k: v for k, v in data.items() if not k.startswith("_")}
+    return VeluneConfig(**{**options, "_env_file": env_file})
+
+
+# ---------------------------------------------------------------------------
+# What a project may set before its folder is trusted
+# ---------------------------------------------------------------------------
+
+#: Sections and settings any project may set: none can run a program, send data anywhere,
+#: spend money or drop a confirmation. A new setting is ignored until it is listed here.
+_HARMLESS = frozenset(
+    {
+        ("project",),
+        ("context",),
+        ("retrieval",),
+        ("display",),
+        ("theme",),
+        # Not workspace.root: checking that a network path exists contacts its server.
+        ("workspace", "index_on_init"),
+        ("workspace", "watch_files"),
+        ("workspace", "git_aware"),
+        # Shown and saved only. Remove it if anything starts sending data to this provider:
+        # retrieval/hybrid.py would, but the global container it reads is never filled.
+        ("providers", "default_provider"),
+        ("telemetry", "enabled"),
+        ("telemetry", "log_level"),
+    }
+)
+
+#: The one value of these settings that only makes Velune stricter, so any project may set it.
+_STRICT_VALUE: dict[tuple[str, ...], Any] = {
+    ("execution", "council_auto_commit"): False,
+    ("execution", "docker_sandbox"): True,
+    ("execution", "native_tools"): False,
+    ("memory", "auto_save"): False,
+    ("resources", "expose_to_model"): False,
+    ("telemetry", "crash_reports_enabled"): False,
+    ("web", "search"): "off",
+}
+
+#: The same for every integration, by the last part of the name.
+_STRICT_RESOURCE_VALUE = {"enabled": False, "auto_connect": False, "read_only": True}
+
+_MODES_STRICTEST_FIRST = ("plan", "manual", "auto")
+
+
+def _is_users_folder(folder: Path) -> bool:
+    """Whether the files in *folder* speak for the user: trusted, or the user's own folder.
+
+    A project cannot place a file directly in the home folder or ``~/.velune``.
+    """
+    from velune.core import trust
+
+    try:
+        home = Path.home()
+        if folder.resolve() in (home.resolve(), (home / ".velune").resolve()):
+            return True
+        return trust.is_trusted(folder)
+    except Exception:
+        return False
+
+
+def _leaves(data: dict[str, Any], prefix: tuple[str, ...] = ()) -> Iterator[tuple[tuple, Any]]:
+    for key, value in data.items():
+        path = (*prefix, key)
+        if isinstance(value, dict):
+            yield from _leaves(value, path)
+        else:
+            yield path, value
+
+
+def _value_at(data: Any, path: tuple[str, ...]) -> Any:
+    for key in path:
+        if not isinstance(data, dict) or key not in data:
+            return None
+        data = data[key]
+    return data
+
+
+def _merged(base: dict[str, Any], extra: dict[str, Any]) -> dict[str, Any]:
+    result = dict(base)
+    for key, value in extra.items():
+        old = result.get(key)
+        both = isinstance(old, dict) and isinstance(value, dict)
+        result[key] = _merged(old, value) if both else value
+    return result
+
+
+def _is_part_of(value: Any, current: list[str]) -> bool:
+    return isinstance(value, list) and all(v in current for v in value)
+
+
+def _any_project_may_set(path: tuple[str, ...], value: Any, current: Any) -> bool:
+    """Whether *value* is harmless, or stricter than the user's *current* value."""
+    if path[:1] in _HARMLESS or path[:2] in _HARMLESS:
+        return True
+    if path in _STRICT_VALUE:
+        return value == _STRICT_VALUE[path]
+    if path == ("execution", "mode"):
+        order = _MODES_STRICTEST_FIRST
+        return value in order and order.index(value) <= order.index(current)
+    if path == ("execution", "allowed_executables"):
+        return _is_part_of(value, current)
+    if path == ("mcp", "allowed_hosts"):  # an empty list allows every host
+        return bool(value) and _is_part_of(value, current or value)
+    if path[0] == "resources" and path[-1] in _STRICT_RESOURCE_VALUE:
+        return value == _STRICT_RESOURCE_VALUE[path[-1]]
+    return False
+
+
+def _setting_name(path: tuple[str, ...]) -> str | None:
+    """``section.setting`` in Velune's own words; None for something Velune does not know."""
+    section = path[0]
+    if section == "hooks":  # read by velune/hooks/config.py, not part of VeluneConfig
+        return section
+    field = VeluneConfig.model_fields.get(section)
+    if field is None:
+        return None
+    known = getattr(field.annotation, "model_fields", {})
+    return f"{section}.{path[1]}" if len(path) > 1 and path[1] in known else section
+
+
+def _names(paths: list[tuple[str, ...]]) -> tuple[str, ...]:
+    return tuple(sorted({name for path in paths if (name := _setting_name(path))}))
+
+
+def _users_file_above(path: Path) -> Path | None:
+    """The configuration that would apply if the untrusted *path* did not exist."""
+    folders = [*path.absolute().parent.parents, Path.home() / ".velune"]
+    for folder in folders:
+        candidate = folder / "velune.toml"
+        if candidate.is_file() and _is_users_folder(folder):
+            return candidate
+    return None
+
+
+def _load_untrusted(
+    path: Path, env_file: Path | None, ignored: list[IgnoredSettings]
+) -> VeluneConfig:
+    """The user's own settings, plus the ones any project may set.
+
+    Starting from the user's file matters as much as the filter: a project file normally
+    replaces it, so an empty or broken one would otherwise drop the user's restrictions.
+    """
+    data: dict[str, Any] = {}
+    users = build_config({}, env_file)
+    own = _users_file_above(path)
+    if own is not None:
+        try:
+            data = toml.load(own)
+            users = build_config(data, env_file)
+        except Exception as exc:
+            data = {}
+            _warn_config_skipped(own, _describe_config_failure(exc))
+
+    try:
+        current = users.model_dump(mode="json")
+        kept: dict[str, Any] = {}
+        dropped: list[tuple[str, ...]] = []
+        for setting, value in _leaves(toml.load(path)):
+            now = _value_at(current, setting)
+            if _any_project_may_set(setting, value, now):
+                target = kept
+                for key in setting[:-1]:
+                    target = target.setdefault(key, {})
+                target[setting[-1]] = value
+            elif now is None or value != now:
+                dropped.append(setting)
+        config = build_config(_merged(data, kept), env_file)
+    except Exception as exc:
+        _warn_config_skipped(
+            path, _describe_config_failure(exc), "your own settings, or the built-in defaults"
+        )
+        return users
+    if names := _names(dropped):
+        ignored.append(IgnoredSettings(path, names))
+    return config
+
+
+_ENV_SETTING = re.compile(r"""^\s*(?:export\s+)?['"]?velune_(\w+)['"]?\s*=""", re.I | re.M)
+
+
+def _usable_env_file(ignored: list[IgnoredSettings]) -> Path | None:
+    """The working directory's ``.env``, if that folder is trusted."""
+    try:
+        path = Path.cwd() / ".env"
+        if not path.is_file():
+            return None
+        if _is_users_folder(path.parent):
+            return path
+        found = _ENV_SETTING.findall(path.read_text(encoding="utf-8", errors="replace"))
+        if names := _names([tuple(name.lower().split("__")) for name in found]):
+            ignored.append(IgnoredSettings(path, names))
+    except OSError:
+        pass
+    return None
+
+
+class ConfigLoader:
+    """Loads and overlays configuration from TOML and Environment variables.
+
+    A file in a folder the user has not trusted can only change harmless settings or make
+    Velune stricter. Pass ``chosen=True`` only for a file the user named with ``--config``.
+    """
+
+    def __init__(self, config_path: Path | None = None, *, chosen: bool = False) -> None:
         self.config_path = config_path or self._find_config_path()
+        self.chosen = chosen and config_path is not None
 
     def _find_config_path(self) -> Path | None:
         """Traverse upwards to locate velune.toml, or fall back to user home."""
@@ -609,22 +837,28 @@ class ConfigLoader:
 
         Constructor kwargs take highest priority in BaseSettings, so TOML values
         override env vars when an explicit config file is present.  When no config
-        file is found, ``VeluneConfig()`` is returned and env vars apply normally.
+        file is found, the defaults are returned and env vars apply normally.
         """
-        if not self.config_path:
-            return get_default_config()
-
+        ignored: list[IgnoredSettings] = []
+        env_file = _usable_env_file(ignored)
+        path = self.config_path
         try:
-            if not self.config_path.exists():
-                return get_default_config()
-            data = toml.load(self.config_path)
-            return VeluneConfig(**data)
+            if path is None or not path.exists():
+                config = build_config({}, env_file)
+            elif self.chosen or _is_users_folder(path.parent):
+                config = build_config(toml.load(path), env_file)
+            else:
+                config = _load_untrusted(path, env_file, ignored)
         except Exception as exc:
+            if path is None:
+                raise
             # Never crash startup over a bad config file, but never swallow it
             # silently either: a user whose settings quietly vanish has no way
             # to find out why.
-            _warn_config_skipped(self.config_path, _describe_config_failure(exc))
-            return get_default_config()
+            _warn_config_skipped(path, _describe_config_failure(exc))
+            config = build_config({}, env_file)
+        config._ignored = tuple(ignored)
+        return config
 
 
 @dataclass(slots=True)
@@ -637,7 +871,7 @@ class ConfigService:
     def load(self) -> VeluneConfig:
         """Load configuration using workspace priorities."""
         resolved = self._resolve_config_path()
-        return ConfigLoader(resolved).load()
+        return ConfigLoader(resolved, chosen=self.config_path is not None).load()
 
     def effective_config_path(self) -> Path | None:
         """The velune.toml these settings were actually read from, if any.

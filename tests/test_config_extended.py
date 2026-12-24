@@ -42,7 +42,7 @@ api_key_env = "MY_OAI_KEY"
 [providers.anthropic]
 api_key_env = "MY_ANTHROPIC_KEY"
 """)
-    loader = ConfigLoader(config_file)
+    loader = ConfigLoader(config_file, chosen=True)
     config = loader.load()
     assert config.providers.openai.api_key_env == "MY_OAI_KEY"
     assert config.providers.anthropic.api_key_env == "MY_ANTHROPIC_KEY"

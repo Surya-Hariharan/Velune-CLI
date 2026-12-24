@@ -10,6 +10,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Security
 
+- **A project you have not trusted can no longer loosen Velune's safety settings.** Its `velune.toml` or `.env` could
+  start Velune in Auto mode, add programs to the allowed list or change web, Docker and other settings, even after you
+  answered No to the trust question. Until you trust the folder, such a file can only change harmless settings or make
+  Velune stricter, and your own settings stay in force. Velune names what it ignored. If you use a project
+  `velune.toml` for these settings, run `velune trust add` in that folder.
 - **On Windows, `gcc`, `g++`, `clang` and `clang++` may now run from the default MinGW and MSYS2 folders**
   (`C:\MinGW`, `C:\MinGW64`, `C:\msys64`). Other programs in those folders are still refused. This loosens the check
   against swapped programs, because those folders can often be changed without administrator rights.
@@ -540,7 +545,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   relationships (bounded, paged, filtered by the connected role's own privileges), run read-only queries, make
   approved changes, and group statements in explicit transactions, discovered with `integrations_list` /
   `integrations_enable` in the categories `connections`, `schema`, `query_read`, `query_write` and
-  `transactions`. See [docs/database.md](docs/database.md) and [docs/development.md](docs/development.md).
+  `transactions`. See [Databases](docs/integrations/databases.md) and [Development](docs/project/development.md).
   - **Named connections.** One integration serves any number of connections (`connection="staging"`);
     `/resource configure postgres staging --env staging --read-only` stores the endpoint and password together in the encrypted keystore, and
     `[resources.postgres.connections.<name>]` only names a credential and sets policy (`read_only`, `environment`,
@@ -571,7 +576,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   integration now covers containers (create, start, stop, restart, pause, unpause, remove, logs, health, stats,
   readiness), images (list, inspect, pull, tag, remove), volumes, networks and Compose (inspect, up, stop, down,
   ps, logs) in 36 operations, with bounded, redacted output and environment variables shown by name only. See
-  [docs/docker.md](docs/docker.md).
+  [Docker](docs/integrations/docker.md).
   - **Proven ownership.** Objects Velune creates are recorded by their stable id and a creation fingerprint in
     Velune's data directory (surviving restarts, reconciled against the daemon); labels are only claims, a
     pre-existing image tag or a reused name is never adopted, and Compose adopts only the resources it newly
@@ -588,7 +593,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   diagnose a failing API, run API collections and explore OpenAPI 3.x specifications — through the same
   integration runtime as Docker and the databases (`http__request`, `http__collection_run`,
   `http__openapi_call`, … discovered with `integrations_list` / `integrations_enable`). No Postman
-  application or cloud service is involved. See [docs/http.md](docs/http.md).
+  application or cloud service is involved. See [HTTP](docs/integrations/http.md).
   - **Environments and variables.** `[resources.http.environments.<name>]` with a base URL, `{{variables}}`
     and secret variables that hold credential *references*; unknown variables are errors, and a secret may
     only be sent to its own environment's origin.
@@ -618,13 +623,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   disk afterwards; a change that did not land is reported as an error, not a success.
 - **`/rewind`** undoes the file changes from the agent's last turn (or the last Council edit set).
   Files changed again since the turn are skipped and reported, never overwritten.
-- [Filesystem tools](docs/filesystem-tools.md) documents every tool, the safety model, provider
+- [File changes](docs/safety-and-data/file-changes.md) documents every tool, the safety model, provider
   support, and how to add a tool.
 - **Integration permission scopes.** Operations on an application (a container, a database, an MCP
   server) are now described to the permission system as dedicated `INTEGRATION_READ`, `_WRITE`,
   `_EXECUTE` and `_DELETE` actions carrying a dotted scope such as `docker.container.start`,
   `database.query.write` or `mcp.<server>.<tool>`. An integration action without a valid scope is
-  refused in every mode. See [Development guide](docs/development.md#resource-connectors-and-the-authorization-pipeline).
+  refused in every mode. See [Development guide](docs/project/development.md).
 - **Resource ownership.** A per-session ledger records which resources this task created. Anything
   else, including containers that already existed, is never assumed to be the task's own: starting,
   stopping or restarting it is high-risk and asks in every mode, Auto included.
@@ -650,7 +655,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   integration needs a running daemon, not just the CLI. At most `resources.max_exposed_tools` (default 24)
   operation tools are shown at once; the rest stay reachable through an `integration_call` dispatcher that is
   authorized as the operation it stands for. `resources.expose_to_model = false` turns it all off. See the
-  [development guide](docs/development.md#capability-discovery-and-dynamic-tool-exposure).
+  [development guide](docs/project/development.md).
 - **A `process` integration** lets the agent read the status and logs of, wait for readiness of, and stop the
   background commands it started, by job id only (never a process id).
 - The tool loop can rebuild the tools it offers between model turns (a `DynamicToolSource`); native and MCP tools

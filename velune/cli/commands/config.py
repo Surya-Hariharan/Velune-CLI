@@ -105,6 +105,11 @@ def config_set(
             console.print(
                 f"[green]Successfully set [bold]{key}[/bold] to [bold]{typed_val}[/bold] in {config_path}[/green]"
             )
+            from velune.cli.ignored_settings import saved_but_ignored
+
+            chosen = cli_context.config_path is not None
+            if note := saved_but_ignored(config_path, key, chosen=chosen):
+                console.print(note)
     except Exception as e:
         if cli_context.json_mode:
             import json

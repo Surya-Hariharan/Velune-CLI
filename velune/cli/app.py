@@ -398,6 +398,11 @@ def create_app(register: str | None = "__all__") -> typer.Typer:
         # command.
         if ctx.invoked_subcommand is not None:
             _remember_workspace(workspace)
+            if ctx.invoked_subcommand != "trust":  # the REPL shows its own, see repl.py
+                from velune.cli.ignored_settings import notice
+
+                for line in notice(runtime.config):
+                    Console(stderr=True).print(line, soft_wrap=True)
         elif json_mode:
             import json
 

@@ -10,7 +10,8 @@ keys the first time Velune was launched in it.
 This module records an explicit, per-directory trust decision (Cursor /
 Claude-Code style). Until a directory is trusted, callers must skip
 project-level MCP servers and project ``base_url``/header overrides and fall
-back to user-level (home-directory) configuration only.
+back to user-level (home-directory) configuration only. ``ConfigLoader`` does the same
+for every setting that could weaken safety, in ``velune.toml`` and ``.env``.
 
 The trust list lives in the non-synced application-data root (see
 :mod:`velune.core.paths`) so it is shared across all workspaces but never

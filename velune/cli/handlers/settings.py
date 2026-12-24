@@ -401,6 +401,11 @@ def save_setting_to_toml(repl: VeluneREPL, section: str, key: str, value: Any) -
     except Exception as exc:
         _log.warning("Could not save %s.%s to velune.toml: %s", section, key, exc)
         return False
+    from velune.cli.ignored_settings import saved_but_ignored
+
+    chosen = bool(repl.container.get("runtime.config_path"))
+    if note := saved_but_ignored(config_path, f"{section}.{key}", chosen=chosen):
+        repl.console.print(note)
     return True
 
 

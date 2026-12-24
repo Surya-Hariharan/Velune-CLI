@@ -30,7 +30,7 @@ def mcp_connect(
     cli_context = ctx.obj if isinstance(ctx.obj, CLIContext) else None
     allowed_hosts: list[str] = []
     try:
-        loader = ConfigLoader(cli_context.config_path if cli_context else None)
+        loader = ConfigLoader(cli_context.config_path if cli_context else None, chosen=True)
         allowed_hosts = list(loader.load().mcp.allowed_hosts)
     except Exception:
         allowed_hosts = []
