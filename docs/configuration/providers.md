@@ -1,0 +1,75 @@
+# Providers
+
+*Connect the services that run your models.*
+
+A provider is a program or service that runs models. You need at least one.
+
+## On your own computer
+
+| Provider | Connect with | Notes |
+| --- | --- | --- |
+| Ollama | `/connect ollama` | Any model you downloaded |
+| LM Studio | `/connect lmstudio` | Its server must be running |
+| OpenAI-compatible server | `/connect openai-compat` | vLLM, LocalAI and similar. List other addresses in `VELUNE_EXTRA_ENDPOINTS` |
+| llama.cpp | `/connect llamacpp` | You install `llama-cpp-python` yourself. Chat only, without tools |
+| Velune engine | `/connect velune-engine` | Experimental. For mixture-of-experts models, on Windows x64. There is no download yet: you need an engine that is already built |
+
+## In the cloud
+
+| Provider | Connect with | Notes |
+| --- | --- | --- |
+| Anthropic | `/connect anthropic` | Claude models |
+| Cohere | `/connect cohere` | Command models |
+| DeepSeek | `/connect deepseek` | DeepSeek models |
+| Fireworks AI | `/connect fireworks` | Open models |
+| Google | `/connect google` | Gemini models |
+| Groq | `/connect groq` | Has a free tier |
+| Hugging Face | `/connect huggingface` | The token needs permission to call Inference Providers |
+| Meta | `/connect meta` | Llama models |
+| Mistral | `/connect mistral` | Mistral and Codestral models |
+| NVIDIA NIM | `/connect nvidia` | The key starts with `nvapi-` |
+| OpenAI | `/connect openai` | The chat models your key can use |
+| OpenRouter | `/connect openrouter` | Many models with one key |
+| Together AI | `/connect together` | Open models |
+| xAI | `/connect xai` | Grok models |
+
+Prices and free tiers are set by each provider.
+
+## Add, check and remove
+
+| Task | Command |
+| --- | --- |
+| Add or replace a key | `velune provider add <id>` |
+| Check one | `velune provider test <id>` |
+| Check all | `velune provider status` |
+| Remove a key | `velune provider remove <id>` |
+| Switch one off, keep its key | `/disconnect <id>` |
+
+If the provider cannot be reached while you add a key, the key is saved and checked again later. Only a key the provider rejects is refused.
+
+## How keys are stored
+
+Keys are encrypted in your user settings folder, never in `velune.toml` and never in your project. The key that unlocks them is in your system's password store. Without one, set `VELUNE_MASTER_PASSPHRASE`. If you do neither, it is in a private file next to the keys, which protects them less.
+
+A key you saved in Velune is used before one in an environment variable. Set `VELUNE_PREFER_ENV_KEYS=1` to reverse that.
+
+## Where your prompts go
+
+- **Local providers** get your prompts at the address you set. That is this computer unless you point it elsewhere, for example with `OLLAMA_HOST`.
+- **Cloud providers** receive your prompt, and the code and memories Velune adds to it. What they do with it is up to them.
+- **When a provider fails,** a turn may continue on another one. A turn that began on a local model never moves to the cloud.
+
+More in [Privacy](../safety-and-data/privacy.md).
+
+## Change an address
+
+```toml
+[providers.openai]
+base_url = "https://my-proxy.example/v1"
+```
+
+An address in a project's own `velune.toml` is used only when you trust the folder.
+
+## Related
+
+[/connect](../slash-commands/connect.md) · [velune provider](../terminal-commands/provider.md) · [Local models](local-models.md)
