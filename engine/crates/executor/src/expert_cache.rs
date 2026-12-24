@@ -20,6 +20,8 @@ use crate::feed_forward::Dense;
 struct DeviceBank {
     gpu: kernels::gpu::Gpu,
     remaining: Vec<usize>,
+    next_sample: Instant,
+    sampled_bytes: u64,
     shared: HashMap<usize, crate::feed_forward::device::Expert>,
     entries: HashMap<ExpertId, crate::feed_forward::device::Expert>,
 }
@@ -91,6 +93,11 @@ pub struct ExpertStats {
     pub pressure_recoveries: u64,
     pub resident_bytes: u64,
     pub limit_bytes: u64,
+    pub device_plan: planner::DevicePlan,
+    pub device_free: Option<u64>,
+    pub device_free_low: Option<u64>,
+    pub allocator_bytes: Option<(u64, u64)>,
+    pub device_releases: u64,
     pub device_bytes: u64,
     pub shared_bytes: u64,
     pub shared_forwards: u64,
@@ -132,6 +139,8 @@ impl ExpertCache {
 
     pub fn stats(&self) -> ExpertStats {
         ExpertStats {
+            #[cfg(feature = "gpu")]
+            allocator_bytes: self.device.as_ref().and_then(|bank| bank.gpu.allocations()),
             resident_bytes: self.used,
             limit_bytes: self.limit,
             ..self.stats
@@ -152,6 +161,12 @@ impl ExpertCache {
             ));
         }
         let gpu = kernels::gpu::Gpu::open()?;
+        let reading = gpu
+            .memory()
+            .map(|(total, free)| planner::DeviceReading { total, free });
+        self.stats.device_plan = planner::DevicePlan::new(budget, reading)?;
+        self.stats.device_free = reading.map(|r| r.free);
+        self.stats.device_free_low = self.stats.device_free;
         let mut resident = HashMap::new();
         let cap = (budget / 4)
             .min(budget.saturating_sub(layers.iter().map(|&(size, _)| size).max().unwrap_or(0)));
@@ -174,10 +189,49 @@ impl ExpertCache {
         self.device = Some(DeviceBank {
             gpu,
             remaining,
+            next_sample: Instant::now(),
+            sampled_bytes: 0,
             shared: resident,
             entries: HashMap::new(),
         });
         Ok(name)
+    }
+
+    /// Called only between layers. A resident group may refer to its
+    /// entries until its last mapped output has been consumed.
+    #[cfg(feature = "gpu")]
+    pub fn check_device(&mut self) {
+        let Some(initial) = self.stats.device_plan.initial else {
+            return;
+        };
+        let Some(bank) = self.device.as_mut() else {
+            return;
+        };
+        let weights = self.stats.device_bytes + self.stats.shared_bytes;
+        if Instant::now() < bank.next_sample
+            && weights.saturating_sub(bank.sampled_bytes) < 64 << 20
+        {
+            return;
+        }
+        bank.next_sample = Instant::now() + Duration::from_millis(250);
+        bank.sampled_bytes = weights;
+        self.stats.device_free = bank.gpu.memory().map(|(_, free)| free);
+        if let Some(free) = self.stats.device_free {
+            self.stats.device_free_low = Some(self.stats.device_free_low.unwrap_or(free).min(free));
+            if free >= initial.reserve() {
+                return;
+            }
+        }
+        // Once live protection is lost or the reserve is breached, drop
+        // the whole bank (including allocator pools). The file remains
+        // authoritative and the host plan already fits one streamed expert.
+        self.device = None;
+        self.stats.device_releases += 1;
+        self.stats.device_fallbacks += 1;
+        self.stats.device_bytes = 0;
+        self.stats.shared_bytes = 0;
+        self.stats.device_slots = 0;
+        self.stats.device_budget = 0;
     }
 
     pub fn dense(&mut self, layer: usize, dense: &Dense, input: &[f32]) -> Result<Vec<f32>> {

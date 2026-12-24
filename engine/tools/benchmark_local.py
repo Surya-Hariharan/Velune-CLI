@@ -36,15 +36,21 @@ def usable_vram():
     try:
         nv.nvmlInit()
         try:
-            best = 0
-            for index in range(nv.nvmlDeviceGetCount()):
-                info = nv.nvmlDeviceGetMemoryInfo(nv.nvmlDeviceGetHandleByIndex(index))
-                best = max(best, info.free - info.total * 15 // 100)
-            return best
+            # An offline check cannot select the runtime adapter on a multi-GPU host.
+            if nv.nvmlDeviceGetCount() != 1:
+                return 0
+            info = nv.nvmlDeviceGetMemoryInfo(nv.nvmlDeviceGetHandleByIndex(0))
+            return max(0, info.free - (info.total * 15 + 99) // 100)
         finally:
             nv.nvmlShutdown()
     except (nv.NVMLError, OSError):
         return 0
+
+
+def device_required(mib):
+    """Mirror planner::DevicePlan. The selected adapter is checked again at load."""
+    weights = mib * MIB
+    return weights + max(512 * MIB, (weights + 2) // 3)
 
 
 def ollama_fits(arm, size, memory):
@@ -102,7 +108,11 @@ def benchmark(args, arm, text, ids):
             "start_free_mib": before,
             "skipped": "Insufficient estimated memory headroom",
         }
-    if not arm.startswith("ollama") and args.gpu_mib and (args.gpu_mib + 512) * MIB > usable_vram():
+    if (
+        not arm.startswith("ollama")
+        and args.gpu_mib
+        and device_required(args.gpu_mib) > usable_vram()
+    ):
         return {
             "arm": arm,
             "gpu_mib": args.gpu_mib,
@@ -197,11 +207,14 @@ def benchmark(args, arm, text, ids):
                 prompt=r["prompt_seconds"],
                 ids=r["generated"],
                 device=r.get("device"),
+                device_memory=r.get("device_memory"),
                 gpu_mib=args.gpu_mib,
                 memory=r["memory"],
                 experts=r["experts"],
             )
-        if data["prompt_tokens"] != len(ids) or data["tokens"] != 64:
+        if (data.get("device_memory") or {}).get("bank_releases"):
+            data["error"] = "GPU bank released during inference"
+        elif data["prompt_tokens"] != len(ids) or data["tokens"] != 64:
             data["error"] = "Token counts differ from the requested workload"
         elif data["decode"] > 0:
             data["rate"] = data["steps"] / data["decode"]

@@ -447,6 +447,14 @@ Resident experts from a layer share a GPU submission and readback in groups of u
 and 256 routed rows. Compare `device_submissions` with `device_forwards`. Each newly promoted
 expert runs separately on its first use. Routing and attention run on CPU.
 
+The weight limit counts packed matrices. Temporary workspaces, allocator blocks and driver memory
+consume additional space. On an unambiguous NVIDIA adapter the engine uses NVML to check admission
+and sample free VRAM between layers. Crossing the 15% reserve or losing an established reading releases
+the GPU bank and continues on the host for the worker lifetime. Without an initial reading, only the
+weight cap applies. `device_memory` reports this distinction, device-wide samples and optional backend
+allocator totals in bytes. These overlapping readings cannot be added. Neither estimates nor sampling
+guarantee a hard VRAM ceiling. The benchmark skips ambiguous multi-card preflights.
+
 `--gpu-shared=on` enables GPU execution for whole dense feed-forward blocks shared by all tokens.
 At most one quarter of `--gpu-mib` goes to these weights, while preserving room for an expert.
 The original host weights remain allocated. `shared_bytes` and `shared_forwards` track placement
@@ -511,8 +519,7 @@ python tools/benchmark_local.py --server $server --model $blob --tag lfm2.5:24b 
 ```
 
 Add `--arms 3000 --gpu-sweep` to collect a CPU reference and 1024, 2048, 4096 and 6144 MiB
-GPU trials per round. GPU trials require sufficient measured NVML headroom, including 512 MiB
-for scratch and a 15% device reserve. Skips and token mismatches are recorded. GPU readings
+GPU trials per round. GPU trials require sufficient measured NVML headroom, including a 15% device reserve and estimated overhead of one third of packed weight capacity (minimum 512 MiB). Skips and token mismatches are recorded. GPU readings
 cover all activity on the device. An unavailable reading is distinct from measured zero use.
 Use `--gpu-shared` to include shared feed-forward weights or `--prefetch off` to disable read-ahead.
 Use a fresh output directory for each comparison.

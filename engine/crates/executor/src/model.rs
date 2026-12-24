@@ -214,6 +214,8 @@ impl Model {
         for (index, layer) in self.layers.iter().enumerate() {
             self.experts.borrow_mut().check_pressure()?;
             let state = &mut sequence.layers[index];
+            #[cfg(feature = "gpu")]
+            self.experts.borrow_mut().check_device();
             self.run_layer(layer, index, &mut x, position, state, observer)
                 .at(format_args!("layer {index}"))?;
         }

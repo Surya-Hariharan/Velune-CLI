@@ -29,6 +29,11 @@ class BenchmarkTest(unittest.TestCase):
             memory.available = 2 << 30
             self.assertFalse(bench.ollama_fits("ollama_auto", 5 << 30, memory))
 
+    def test_large_weight_budgets_need_more_than_fixed_scratch(self):
+        self.assertEqual(bench.device_required(256), 768 * bench.MIB)
+        self.assertGreater(bench.device_required(5632), 7279 * bench.MIB)
+        self.assertEqual(bench.device_required(6144), 8192 * bench.MIB)
+
     def test_device_sweep_refuses_to_consume_reserved_space(self):
         with (
             patch.object(bench, "usable_vram", return_value=6500 * bench.MIB),

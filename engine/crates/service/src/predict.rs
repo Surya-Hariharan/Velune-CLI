@@ -46,7 +46,6 @@ pub(crate) struct Runtime {
     device: Option<String>,
     available: u64,
     load_seconds: f64,
-    shortfall: u64,
 }
 
 impl Runtime {
@@ -108,6 +107,11 @@ impl Runtime {
             }
             None => None,
         };
+        if device.is_some() && model.expert_stats().device_plan.initial.is_none() {
+            eprintln!(
+                "GPU memory telemetry unavailable for this adapter. Only the packed weight limit is enforced."
+            );
+        }
         let memory = model.plan();
         let shortfall = memory
             .cache_shortfall()
@@ -128,12 +132,11 @@ impl Runtime {
             device,
             available,
             load_seconds,
-            shortfall,
         })
     }
 
     pub fn ready(&self) -> Value {
-        json!({"ready":true, "context": self.model.plan().workload.context, "device":self.device, "load_seconds":self.load_seconds})
+        json!({"ready":true, "context": self.model.plan().workload.context,"device_memory":device_memory(&self.model.expert_stats()), "device":self.device, "load_seconds":self.load_seconds})
     }
 
     pub fn generate(&self, tokens: &[u32], count: usize, inspect: bool) -> Result<String> {
@@ -175,6 +178,9 @@ impl Runtime {
         let experts = model.expert_stats();
         drop(sequence);
 
+        let shortfall = memory
+            .cache_shortfall()
+            .saturating_sub(experts.device_budget);
         let result = json!({
             "candidates": candidates,
             "generated": generated,
@@ -184,6 +190,7 @@ impl Runtime {
             "generate_seconds": generate_seconds,
             "decode_seconds": decode_seconds,
             "decode_steps": count.saturating_sub(1),
+            "device_memory": device_memory(&experts),
             "memory": {
                 "available": self.available,
                 "planned": memory.total(),
@@ -195,7 +202,7 @@ impl Runtime {
                 "experts": memory.experts,
                 "expert_working_set": memory.expert_working_set,
                 "cache_shortfall": memory.cache_shortfall(),
-                "combined_shortfall": self.shortfall,
+                "combined_shortfall": shortfall,
             },
             "experts": {
                 "hits": experts.hits - before.hits,
@@ -224,6 +231,28 @@ impl Runtime {
         });
         Ok(result.to_string())
     }
+}
+
+fn device_memory(stats: &executor::ExpertStats) -> Value {
+    let plan = stats.device_plan;
+    if plan.weights == 0 {
+        return Value::Null;
+    }
+    json!({
+        "weight_limit":plan.weights,
+        "overhead_allowance":plan.allowance,
+        "packed_bytes": stats.device_bytes+stats.shared_bytes,
+        "total":plan.initial.map(|r|r.total),
+        "reserve":plan.initial.map(|r|r.reserve()),
+        "start_free":plan.initial.map(|r|r.free),
+        "last_free":stats.device_free,
+        "lowest_free":stats.device_free_low,
+        "source":plan.initial.map(|_|"nvml-device-wide"),
+        "allocator_allocated":stats.allocator_bytes.map(|a|a.0),
+        "allocator_reserved":stats.allocator_bytes.map(|a|a.1),
+        "bank_releases":stats.device_releases,
+        "active":stats.device_budget>0,
+    })
 }
 
 /// The most likely next tokens, with the natural logarithm of their probability.

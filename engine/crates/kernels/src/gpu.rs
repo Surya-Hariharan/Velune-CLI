@@ -1,4 +1,5 @@
 //! Optional synchronous compute path for packed expert projections.
+mod monitor;
 use crate::Matrix;
 use contracts::{EngineError, ErrorCode, Result};
 use wgpu::util::DeviceExt;
@@ -9,6 +10,7 @@ pub struct Gpu {
     queue: wgpu::Queue,
     pipeline: wgpu::ComputePipeline,
     pub name: String,
+    monitor: Option<monitor::Monitor>,
 }
 
 pub struct ExpertInput<'a> {
@@ -59,8 +61,21 @@ impl Gpu {
             device,
             queue,
             pipeline,
+            monitor: monitor::Monitor::open(&info),
             name: info.name,
         })
+    }
+
+    /// Selected adapter capacity and free bytes, including other processes.
+    pub fn memory(&self) -> Option<(u64, u64)> {
+        self.monitor.as_ref()?.read()
+    }
+
+    /// Backend allocations and reserved blocks may include host-visible heaps.
+    pub fn allocations(&self) -> Option<(u64, u64)> {
+        self.device
+            .generate_allocator_report()
+            .map(|r| (r.total_allocated_bytes, r.total_reserved_bytes))
     }
 
     fn buffer(&self, bytes: &[u8], usage: Usage) -> Buffer {

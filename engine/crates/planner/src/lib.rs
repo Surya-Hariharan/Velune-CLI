@@ -2,7 +2,9 @@
 //!
 //! `memory.rs` finds out how much the engine may take from this computer. `plan.rs` divides it.
 
+mod device;
 mod memory;
+pub use device::{DevicePlan, DeviceReading};
 mod plan;
 
 pub use memory::{Limits, Memory};
