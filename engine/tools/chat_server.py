@@ -242,7 +242,17 @@ def main():
     parser.add_argument("--gpu-placement", choices=["first", "prompt", "prompt-cpu", "adaptive"])
     parser.add_argument("--threads", type=int)
     parser.add_argument("--prefetch", choices=["off", "on", "1", "2", "3", "4"])
+    parser.add_argument(
+        "--tuning", type=Path, help="Local selection.json from a matching benchmark"
+    )
     args = parser.parse_args()
+    if args.tuning:
+        from energy import apply_selection
+
+        try:
+            apply_selection(args, json.loads(args.tuning.read_text(encoding="utf-8")))
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
     secret = os.environ.pop("VELUNE_CHAT_TOKEN", "")
     if not secret.isascii() or len(secret) < 32 or any(ord(c) < 33 or ord(c) > 126 for c in secret):
         parser.error(

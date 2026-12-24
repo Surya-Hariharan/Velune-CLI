@@ -42,3 +42,51 @@ class BenchmarkTest(unittest.TestCase):
             row = bench.benchmark(SimpleNamespace(gpu_mib=6144), "3000", "", [])
             self.assertIn("skipped", row)
             daemon.assert_not_called()
+
+
+class TuningTest(unittest.TestCase):
+    def test_latency_and_output_guard_energy_selection(self):
+        rows = [
+            {"setting": s, "round": i, "energy_j": energy, "total": total, "ids": ids}
+            for i in [1, 2, 3]
+            for s, energy, total, ids in [
+                ("default", 100, 10, [1]),
+                ("6", 80, 10.5, [1]),
+                ("4", 50, 12, [1]),
+                ("2", 20, 8, [2]),
+            ]
+        ]
+        self.assertEqual(bench.choose(rows, 3)["setting"], "6")
+        rows[1].pop("energy_j")
+        self.assertEqual(bench.choose(rows, 3)["setting"], "default")
+        rows[0]["error"] = "interrupted"
+        self.assertIsNone(bench.choose(rows, 3))
+        self.assertIsNone(bench.choose([], 1))
+
+    def test_selection_rejects_unknown_settings_and_changed_limits(self):
+        from energy import apply_selection
+
+        args = SimpleNamespace(
+            engine=__file__,
+            model=__file__,
+            memory_mib=1024,
+            gpu_mib=0,
+            gpu_shared=False,
+            gpu_placement=None,
+            threads=None,
+            prefetch=None,
+        )
+        selection = {
+            "configuration": bench.configuration(args, 1024),
+            "parameter": "prefetch",
+            "setting": "--gpu-mib=999",
+        }
+        with self.assertRaises(ValueError):
+            apply_selection(args, selection)
+        selection["setting"] = "2"
+        args.memory_mib = 700
+        with self.assertRaises(ValueError):
+            apply_selection(args, selection)
+        args.memory_mib = 1024
+        apply_selection(args, selection)
+        self.assertEqual(args.prefetch, "2")

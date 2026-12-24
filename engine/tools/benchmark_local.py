@@ -12,10 +12,12 @@ import subprocess
 import threading
 import time
 import urllib.request
+from copy import copy
 from pathlib import Path
 
 import psutil
 from compare_with_llama import call, running_server
+from energy import Meter, choose, configuration
 
 MIB = 1 << 20
 HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -141,6 +143,9 @@ def benchmark(args, arm, text, ids):
 
     if ollama("ps")["models"]:
         raise RuntimeError("Ollama is busy. Leave the existing session untouched.")
+    meter = Meter() if getattr(args, "tune", None) else None
+    if meter:
+        meter.start()
     watcher = threading.Thread(target=monitor, daemon=True)
     watcher.start()
     gpu_watcher = None
@@ -234,10 +239,45 @@ def benchmark(args, arm, text, ids):
         if process and process.poll() is None:
             process.kill()
             process.wait()
+        if meter:
+            data.update(meter.finish())
     if "cpu_seconds" in data and elapsed > 0:
         data["mean_busy_threads"] = data["cpu_seconds"] / elapsed
         data["cpu_percent"] = 100 * data["mean_busy_threads"] / (psutil.cpu_count() or 1)
     return dict(arm=arm, total=elapsed, **data)
+
+
+def tune(args, out, text, ids):
+    variants = {"default": None}
+    if args.tune == "prefetch":
+        variants.update({"off": "off", "2": "2", "3": "3", "4": "4"})
+    else:
+        for n in args.worker_counts:
+            variants[str(n)] = n
+    rows = []
+    for i in range(args.rounds):
+        keys = list(variants)
+        for label in keys[::-1] if i % 2 else keys:
+            trial = copy(args)
+            if args.tune == "prefetch":
+                trial.prefetch = variants[label] or "on"
+            else:
+                trial.threads = variants[label]
+            row = benchmark(trial, args.arms[0], text, ids)
+            row.update(setting=label, round=i + 1, threads=trial.threads, prefetch=trial.prefetch)
+            rows.append(row)
+            with (out / "trials.jsonl").open("a", encoding="utf-8") as log:
+                print(json.dumps(row), file=log)
+            print(label, row.get("error") or row.get("skipped") or row.get("rate"), flush=True)
+            time.sleep(3)
+    selected = choose(rows, args.rounds)
+    if selected:
+        selected["configuration"] = configuration(args, args.arms[0])
+        selected["parameter"] = args.tune
+        choice = selected["setting"]
+        selected["option"] = None if choice == "default" else f"--{args.tune}={choice}"
+    (out / "selection.json").write_text(json.dumps(selected, indent=2))
+    print(selected or "No comparable energy measurements. Keep current settings.")
 
 
 def main():
@@ -256,7 +296,16 @@ def main():
     )
     p.add_argument("--gpu-shared", action="store_true")
     p.add_argument("--gpu-mib", type=int, default=0, help="Expert weight cap for engine arms")
+    p.add_argument("--tune", choices=["threads", "prefetch"])
+    p.add_argument("--worker-counts", type=int, nargs="+", default=[4, 6, 10])
     args = p.parse_args()
+    if args.tune:
+        if len(args.arms) != 1 or args.arms[0].startswith("ollama") or args.gpu_sweep:
+            p.error("--tune requires one engine arm and a fixed GPU budget")
+        if args.tune == "threads" and (args.threads is not None or min(args.worker_counts) < 1):
+            p.error("Use positive --worker-counts without --threads during worker tuning")
+        if args.tune == "prefetch" and args.prefetch != "on":
+            p.error("Read-ahead tuning uses the default reader as its reference")
     if args.threads is not None and args.threads < 1:
         p.error("--threads must be positive")
     args.engine = str(Path(args.engine).resolve(strict=True))
@@ -297,6 +346,10 @@ def main():
         "prompt_sha256": hashlib.sha256(text.encode()).hexdigest(),
         "prefetch": args.prefetch,
         "threads": args.threads,
+        "tune": args.tune,
+        "worker_counts": args.worker_counts,
+        "gpu_mib": args.gpu_mib,
+        "arms": args.arms,
         "gpu_shared": args.gpu_shared,
         "gpu_placement": args.gpu_placement,
         "model_bytes": Path(args.model).stat().st_size,
@@ -305,6 +358,8 @@ def main():
     }
     (out / "run.json").write_text(json.dumps(metadata, indent=2))
     print(len(ids), "prompt tokens", flush=True)
+    if args.tune:
+        return tune(args, out, text, ids)
     budgets = [0, 1024, 2048, 4096, 6144] if args.gpu_sweep else [args.gpu_mib]
     for i in range(args.rounds):
         for arm in args.arms:

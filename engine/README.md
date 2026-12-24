@@ -585,6 +585,22 @@ cover all activity on the device. An unavailable reading is distinct from measur
 Use `--gpu-shared` to include shared feed-forward weights or `--prefetch off` to disable read-ahead.
 Use a fresh output directory for each comparison.
 
+### Optional local calibration
+
+With one fixed engine arm, add `--arms 2000 --tune prefetch --rounds 3` to compare demand
+reads and one to four readers. Alternatively use `--arms 2000 --tune threads --worker-counts 6 10 --rounds 3`.
+Each round reverses the order of settings. Use the same GPU budget and placement as the target worker.
+The tool estimates energy using Windows package 0 power samples and a single NVIDIA GPU energy counter.
+Background activity contributes to both. The fastest valid median total time sets a 10% tolerance.
+Within it the lowest median energy wins. Missing counters, fewer than three rounds, mismatched
+output IDs, fallback or incomplete runs disqualify a setting. The default must qualify too.
+
+To apply a result at startup, pass `--tuning path/to/selection.json` to `tools/chat_server.py`
+with the same explicit memory budget and settings. The bridge checks the binary hash, model
+filename, size and modification time, CPU count and budgets before applying a thread or reader
+count. A null selection leaves the defaults intact. Recalibrate after changing hardware or power
+mode. These measurements cover fresh predictions and may differ from sustained chat workloads.
+
 The prompt file should contain the raw template and user text. Each trial requests 64 tokens with greedy decoding.
 The default arms use automatic Ollama placement, CPU-only Ollama and CPU prediction at 3000 and 1000 MiB.
 Add `--gpu-mib 256` to exercise GPU experts in a separate engine run. The benchmark skips Ollama arms
