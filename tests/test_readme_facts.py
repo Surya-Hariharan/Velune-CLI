@@ -131,7 +131,7 @@ def test_slash_command_counts_match_the_registry():
     categories = {cmd.category for cmd in visible}
     assert _facts()["slash_commands"] == str(len(visible))
     assert f"in {len(categories)} categories" in _read("velune-numbers.svg")
-    docs = (ROOT / "docs" / "slash-commands.md").read_text(encoding="utf-8")
+    docs = (ROOT / "docs" / "slash-commands" / "overview.md").read_text(encoding="utf-8")
     assert f"{len(visible)} commands across {len(categories)} categories" in docs
 
 
@@ -193,7 +193,7 @@ def test_zero_analytics_claim_is_still_in_the_security_policy():
 
 
 def _documented_modes() -> dict[str, list[str]]:
-    text = (ROOT / "docs" / "filesystem-tools.md").read_text(encoding="utf-8")
+    text = (ROOT / "docs" / "safety-and-data" / "file-changes.md").read_text(encoding="utf-8")
     section = text.split("### Execution modes", 1)[1].split("###", 1)[0]
     table: dict[str, list[str]] = {}
     for line in section.splitlines():

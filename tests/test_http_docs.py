@@ -13,7 +13,7 @@ from velune.kernel.config import HttpConfig, ResourcesConfig
 from velune.resources.http.collections import parse_collection
 from velune.resources.http.environments import Environment
 
-DOC = Path(__file__).resolve().parent.parent / "docs" / "http.md"
+DOC = Path(__file__).resolve().parent.parent / "docs" / "integrations" / "http.md"
 
 
 def blocks(language: str) -> list[str]:

@@ -44,4 +44,4 @@ wrote the original software or who maintains the canonical project. Forks and
 derivative works are welcome; they are simply not the canonical Velune CLI
 project.
 
-For the project's history, see [docs/project-origin.md](docs/project-origin.md).
+For the project's history, see [Release history](docs/project/release-history.md).

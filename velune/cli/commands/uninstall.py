@@ -37,7 +37,7 @@ def uninstall_cmd(
     uncertain (journal kept: stop and read the recovery text), 130 declined or cancelled.
 
     --yes is scriptable: it lets any script or agent with shell access remove the program.
-    It is not the same as an interactive confirmation; see docs/lifecycle.md.
+    It is not the same as an interactive confirmation; see lifecycle-commands.md in the docs.
     """
     from velune.lifecycle.uninstall import run_uninstall
 
