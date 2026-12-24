@@ -172,7 +172,7 @@ impl Routed {
                     rows += size;
                     resident.next();
                 }
-                let submission = cache.start_resident(layer, &group)?;
+                let submission = cache.start_group(layer, &group, true)?;
                 let destinations = group
                     .into_iter()
                     .map(|(id, _)| users.remove(&id).unwrap())
@@ -195,13 +195,15 @@ impl Routed {
         } else {
             Vec::new()
         };
+        #[cfg(feature = "gpu")]
+        let mut admitted = Vec::new();
         while let Some((expert, uses)) = users.pop_first() {
             let next = users.keys().map(|&i| ((layer, i), &self.experts[i]));
             let outputs = cache.execute(
                 (layer, expert),
                 &self.experts[expert],
                 blob,
-                &gather(&uses),
+                || gather(&uses),
                 next,
                 if !ranked {
                     Admission::BeforeCompute
@@ -220,12 +222,41 @@ impl Routed {
                 // Drain the independent submission even if a file read failed.
                 let _ = cache.complete_resident(submission);
             }
-            scatter(&uses, &outputs?);
+            match outputs? {
+                Some(output) => scatter(&uses, &output),
+                #[cfg(feature = "gpu")]
+                None => admitted.push((expert, uses)),
+                #[cfg(not(feature = "gpu"))]
+                None => unreachable!("only GPU work can be deferred"),
+            }
         }
         #[cfg(feature = "gpu")]
         if let Some((submission, destinations)) = pending {
             let outputs = cache.complete_resident(submission)?;
             scatter_group(&destinations, &outputs, width, &mut scatter);
+        }
+        #[cfg(feature = "gpu")]
+        {
+            // The bank is immutable until refresh. Keep route indices rather
+            // than activation copies while collecting the new admissions.
+            let mut admitted = admitted.into_iter().peekable();
+            while admitted.peek().is_some() {
+                let mut rows = 0;
+                let mut group = Vec::new();
+                let mut destinations = Vec::new();
+                while let Some((_, uses)) = admitted.peek() {
+                    if group.len() == 8 || rows + uses.len() > routes.len().max(8) {
+                        break;
+                    }
+                    let (id, uses) = admitted.next().unwrap();
+                    rows += uses.len();
+                    group.push((id, gather(&uses)));
+                    destinations.push(uses);
+                }
+                let work = cache.start_group(layer, &group, false)?;
+                let outputs = cache.complete_resident(work)?;
+                scatter_group(&destinations, &outputs, width, &mut scatter);
+            }
         }
         #[cfg(feature = "gpu")]
         if policy == Placement::Adaptive && routes.len() == 1 {

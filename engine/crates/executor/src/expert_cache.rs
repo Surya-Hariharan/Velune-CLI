@@ -396,10 +396,11 @@ impl ExpertCache {
     }
 
     #[cfg(feature = "gpu")]
-    pub fn start_resident(
+    pub fn start_group(
         &mut self,
         layer: usize,
         group: &[(usize, Vec<f32>)],
+        resident_hit: bool,
     ) -> Result<kernels::gpu::Pending> {
         self.check_pressure()?;
         let bank = self.device.as_ref().expect("resident work requires a bank");
@@ -412,8 +413,11 @@ impl ExpertCache {
         self.stats.gpu_expert_rows += jobs.iter().map(|job| job.rows()).sum::<u64>();
         self.stats.device_submissions += 1;
         self.stats.device_forwards += count;
-        self.stats.device_hits += count;
-        self.stats.hits += count;
+        // New admissions already counted their host lookup in get().
+        if resident_hit {
+            self.stats.device_hits += count;
+            self.stats.hits += count;
+        }
         Ok(result)
     }
 
@@ -426,15 +430,17 @@ impl ExpertCache {
             .complete(pending)
     }
 
+    /// Return CPU results immediately or defer a newly resident expert to
+    /// the layer's GPU batch. No reference into the host cache escapes.
     pub fn execute<'a>(
         &mut self,
         id: ExpertId,
         spec: &ExpertSpec,
         blob: &Blob,
-        inputs: &[f32],
+        gather: impl FnOnce() -> Vec<f32>,
         next: impl Iterator<Item = (ExpertId, &'a ExpertSpec)>,
         admission: Admission,
-    ) -> Result<Vec<f32>> {
+    ) -> Result<Option<Vec<f32>>> {
         #[cfg(not(feature = "gpu"))]
         let _ = admission;
         if self
@@ -444,33 +450,20 @@ impl ExpertCache {
         {
             self.finish_read();
         }
-        if self.on_device(id) {
-            self.check_pressure()?;
-            self.stats.hits += 1;
-            self.stats.device_hits += 1;
-        } else {
-            self.get(id, spec, blob)?;
-            #[cfg(feature = "gpu")]
-            if admission == Admission::BeforeCompute {
-                self.promote(id, spec);
-            }
+        debug_assert!(!self.on_device(id), "resident groups are submitted first");
+        self.get(id, spec, blob)?;
+        #[cfg(feature = "gpu")]
+        if admission == Admission::BeforeCompute {
+            self.promote(id, spec);
         }
         self.schedule(id, next, blob);
         #[cfg(feature = "gpu")]
-        if let Some(bank) = &self.device
-            && let Some(expert) = bank.entries.get(&id)
-        {
-            self.stats.device_forwards += 1;
-            self.stats.device_submissions += 1;
-            self.stats.gpu_expert_rows += expert.job(inputs).rows();
-            let result = expert.forward(&bank.gpu, inputs);
-            if result.is_err() {
-                self.drain_reads();
-            }
-            return result;
+        if self.on_device(id) {
+            return Ok(None);
         }
+        let inputs = gather();
         let started = Instant::now();
-        let result = self.entries[&id].expert.forward(inputs);
+        let result = self.entries[&id].expert.forward(&inputs);
         self.stats.cpu_expert_time += started.elapsed();
         self.stats.cpu_expert_rows += (inputs.len() / spec.gate.dims[0] as usize) as u64;
         // schedule() pins the current host entry for the entire calculation.
@@ -478,7 +471,7 @@ impl ExpertCache {
         if admission == Admission::AfterCompute {
             self.promote(id, spec);
         }
-        Ok(result)
+        Ok(Some(result))
     }
 
     #[cfg(feature = "gpu")]

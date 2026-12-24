@@ -459,8 +459,8 @@ GPU scratch buffers return to a per-device pool after readback and unmapping. At
 idle workspaces totaling 128 MiB are retained. The final resident group can run while the
 host computes or loads other experts in that layer. Results are combined in router rank order.
 Resident experts from a layer share a GPU submission and readback in groups of up to eight experts
-and 256 routed rows. Compare `device_submissions` with `device_forwards`. With the default policy,
-each newly promoted expert runs separately on its first use. Routing and attention run on CPU.
+and 256 routed rows. Compare `device_submissions` with `device_forwards`. The default policy batches new admissions separately after their host lookups.
+Their first use counts as a host lookup and a GPU forward, without counting a GPU hit. Routing and attention run on CPU.
 
 GPU runs reserve 64 MiB of host capacity for transfers before sizing the expert cache.
 Queued weight data is limited to 32 MiB per batch. CPU-only promotions are submitted

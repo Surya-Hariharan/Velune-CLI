@@ -149,6 +149,30 @@ fn read_ahead_uses_cache_space_and_preserves_scores() {
 #[cfg(feature = "gpu")]
 #[test]
 #[ignore = "requires a discrete GPU"]
+fn new_experts_share_submissions_without_counting_as_hits() {
+    let model = load_batch(ALL_EXPERTS, 12).unwrap();
+    model.enable_gpu(ALL_EXPERTS).unwrap();
+    let mut seq = model.new_sequence(TOKENS.len()).unwrap();
+    let scores = model.advance(&mut seq, TOKENS, &mut ()).unwrap();
+    let stats = model.expert_stats();
+    assert_eq!(stats.hits, 0);
+    assert_eq!(stats.device_hits, 0);
+    assert_eq!(stats.device_forwards, stats.misses);
+    assert!(stats.device_submissions < stats.device_forwards);
+    let cpu = load_batch(ALL_EXPERTS, 12).unwrap();
+    let mut reference = cpu.new_sequence(TOKENS.len()).unwrap();
+    let expected = cpu.advance(&mut reference, TOKENS, &mut ()).unwrap();
+    assert!(
+        scores
+            .iter()
+            .zip(expected)
+            .all(|(a, b)| (a - b).abs() < 1e-4)
+    );
+}
+
+#[cfg(feature = "gpu")]
+#[test]
+#[ignore = "requires a discrete GPU"]
 fn cpu_prompt_can_seed_gpu_without_running_cold_rows_there() {
     let cpu = load_batch(ALL_EXPERTS, 6).unwrap();
     let mut reference = cpu.new_sequence(TOKENS.len()).unwrap();
