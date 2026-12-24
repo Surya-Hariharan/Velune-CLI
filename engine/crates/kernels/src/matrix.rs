@@ -87,6 +87,20 @@ impl Matrix {
             }
         }
 
+        // A small router during decode otherwise wakes the pool for only
+        // two to four tasks. Keep packed Q4/Q6 on their specialized paths.
+        if count == 1 && self.rows <= 64 && self.columns <= 4096 {
+            return cpu.dispatch(|| {
+                let mut weights = vec![0.0; self.columns];
+                (0..self.rows)
+                    .map(|row| {
+                        self.decode_row(row, &mut weights);
+                        dot(&weights, inputs)
+                    })
+                    .collect()
+            });
+        }
+
         // Filled row by row, so threads write to separate parts.
         let mut by_row = vec![0.0; self.rows * count];
         by_row
@@ -204,6 +218,18 @@ impl Matrix {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn small_router_matches_batched_reduction_at_cutoff() {
+        for rows in [32, 64, 65] {
+            let packed = (0..rows * 129)
+                .flat_map(|i| ((i % 7) as f32 / 7.).to_le_bytes())
+                .collect();
+            let router = Matrix::new(Encoding::F32, 129, rows, packed).unwrap();
+            let x = vec![0.123; 129];
+            assert_eq!(router.multiply(&x), router.multiply(&x.repeat(2))[..rows]);
+        }
+    }
 
     #[test]
     fn packed_vector_matches_prefill_for_mixed_blocks() {
