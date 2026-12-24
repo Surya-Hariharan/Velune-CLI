@@ -39,6 +39,18 @@ impl Blob {
         })
     }
 
+    /// Opens the same file once more. Windows runs the reads of one handle one after another, so
+    /// each thread that reads at the same time needs its own.
+    pub fn reopen(&self) -> Result<Self> {
+        let other = Self::open(&self.path)?;
+        let changed = |blob: &Self| -> Result<_> { Ok(blob.file.metadata()?.modified()?) };
+        if other.len != self.len || changed(&other)? != changed(self)? {
+            return Err(EngineError::invalid_artifact("the file was replaced"))
+                .at(self.path.display());
+        }
+        Ok(other)
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -53,7 +65,7 @@ impl Blob {
 
     /// Fills `buffer` with the bytes that start at `offset`. A short read is an error.
     ///
-    /// The position is part of the call, so several threads can read at the same time.
+    /// The position is part of the call, so several threads can share this handle.
     pub fn read_exact_at(&self, buffer: &mut [u8], offset: u64) -> Result<()> {
         let mut done = 0;
         while done < buffer.len() {

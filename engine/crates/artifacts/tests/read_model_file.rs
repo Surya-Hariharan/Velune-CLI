@@ -228,3 +228,22 @@ fn a_slice_is_one_part_of_the_last_dimension() {
     assert!(experts.slice(3).is_err());
     assert!(model.find("first").unwrap().slice(0).is_err());
 }
+
+#[test]
+fn a_file_opens_again_only_if_it_is_the_same() {
+    let path = small_model().save();
+    let model = ModelFile::open(&path).unwrap();
+    let mut bytes = [0; 4];
+    let first = model.find("first").unwrap();
+    let again = model.blob.reopen().unwrap();
+    again.read_exact_at(&mut bytes, first.offset).unwrap();
+    assert_eq!(bytes, 1f32.to_le_bytes());
+
+    let old = path.with_extension("old");
+    std::fs::rename(&path, &old).unwrap();
+    std::fs::write(&path, b"another file").unwrap();
+    let error = model.blob.reopen().unwrap_err();
+    drop((model, again));
+    std::fs::remove_file(old).unwrap();
+    assert!(error.message.contains("replaced"), "{error}");
+}
