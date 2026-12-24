@@ -83,7 +83,7 @@ pub fn run(path: &Path, args: &[&str], chat: bool) -> Result<()> {
     std::thread::Builder::new().spawn(move || requests(tx))?;
     while let Ok(record) = rx.recv_timeout(Duration::from_secs(300)) {
         let line = record?;
-        let response = if chat && line.len() <= MAX_LINE {
+        let response = if chat && line.len() as u64 <= MAX_LINE {
             crate::chat::stream(&worker, &line, &mut output)
         } else {
             generate(&worker, &line)
