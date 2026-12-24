@@ -99,6 +99,11 @@ impl Model {
         self.plan
     }
 
+    /// Affects only future admissions. Existing GPU entries remain resident.
+    pub fn set_placement(&self, placement: crate::Placement) {
+        self.experts.borrow_mut().placement = placement;
+    }
+
     pub fn set_prefetch(&self, enabled: bool) {
         self.experts.borrow_mut().set_prefetch(enabled);
     }

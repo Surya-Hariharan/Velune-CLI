@@ -26,7 +26,7 @@ mod sequence;
 mod short_conv;
 mod weights;
 
-pub use expert_cache::ExpertStats;
+pub use expert_cache::{ExpertStats, Placement};
 pub use model::Model;
 pub use observer::Observer;
 pub use sequence::Sequence;

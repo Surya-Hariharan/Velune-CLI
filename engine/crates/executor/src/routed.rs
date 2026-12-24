@@ -8,7 +8,7 @@ use contracts::{EngineError, ErrorCode, Result};
 use families::{ExpertSpec, RoutedSpec};
 use kernels::{Matrix, all_finite, sigmoid, top_k};
 
-use crate::expert_cache::{ExpertCache, expert_bytes};
+use crate::expert_cache::{Admission, ExpertCache, Placement, expert_bytes};
 use crate::observer::Observer;
 use crate::weights::{load_matrix, load_values};
 
@@ -187,6 +187,14 @@ impl Routed {
                 }
             }
         }
+        let policy = cache.placement;
+        let ranked = routes.len() > 1 && policy != Placement::First;
+        let slots = cache.free_slots(layer);
+        let selected = if ranked && slots > 0 {
+            prompt_slots(users.iter().map(|(&id, uses)| (id, uses.len())), slots)
+        } else {
+            Vec::new()
+        };
         let mut jobs = users.into_iter().peekable();
         while let Some((expert, uses)) = jobs.next() {
             let next = jobs.peek().map(|(i, _)| ((layer, *i), &self.experts[*i]));
@@ -196,6 +204,15 @@ impl Routed {
                 blob,
                 &gather(&uses),
                 next,
+                if !ranked {
+                    Admission::BeforeCompute
+                } else if selected.binary_search(&expert).is_err() {
+                    Admission::Skip
+                } else if policy == Placement::PromptCpu {
+                    Admission::AfterCompute
+                } else {
+                    Admission::BeforeCompute
+                },
             );
             #[cfg(feature = "gpu")]
             if outputs.is_err()
@@ -260,4 +277,25 @@ fn report(routes: &[Route], layer: usize, observer: &mut dyn Observer) -> Result
         .copied()
         .collect();
     observer.stage(layer, "expert_weights", &weights)
+}
+
+/// Preserve the read and reduction order. Only admission depends on popularity.
+fn prompt_slots(counts: impl Iterator<Item = (usize, usize)>, slots: usize) -> Vec<usize> {
+    let mut ranked: Vec<_> = counts.collect();
+    ranked.sort_unstable_by_key(|&(id, count)| (std::cmp::Reverse(count), id));
+    let mut ids: Vec<_> = ranked.into_iter().take(slots).map(|(id, _)| id).collect();
+    ids.sort_unstable();
+    ids
+}
+
+#[cfg(test)]
+mod tests {
+    use super::prompt_slots;
+    #[test]
+    fn prompt_counts_break_ties_by_id_and_respect_remaining_capacity() {
+        let counts = [(7, 8), (2, 1), (5, 8), (9, 12)];
+        assert!(prompt_slots(counts.into_iter(), 0).is_empty());
+        assert_eq!(prompt_slots(counts.into_iter(), 2), [5, 9]);
+        assert_eq!(prompt_slots(counts.into_iter(), 10), [2, 5, 7, 9]);
+    }
 }

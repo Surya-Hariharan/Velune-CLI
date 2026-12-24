@@ -22,20 +22,13 @@ struct Options {
     gpu_mib: Option<u32>,
     prefetch: bool,
     shared: bool,
+    placement: Option<executor::Placement>,
 }
 
 pub fn predict(path: &Path, args: &[&str]) -> Result<String> {
     let options = Options::read(args, false)?;
     let capacity = options.tokens.len().saturating_add(options.count);
-    let runtime = Runtime::load(
-        path,
-        options.limits,
-        options.gpu_mib,
-        options.shared,
-        false,
-        capacity,
-        options.tokens.len(),
-    )?;
+    let runtime = Runtime::load(path, &options, false, capacity, options.tokens.len())?;
     runtime.model.set_prefetch(options.prefetch);
     runtime.generate(&options.tokens, options.count, true)
 }
@@ -51,28 +44,21 @@ pub(crate) struct Runtime {
 impl Runtime {
     pub fn server(path: &Path, args: &[&str], capacity: usize, chat: bool) -> Result<Self> {
         let options = Options::read(args, true)?;
-        let runtime = Self::load(
-            path,
-            options.limits,
-            options.gpu_mib,
-            options.shared,
-            chat,
-            capacity,
-            capacity,
-        )?;
+        let runtime = Self::load(path, &options, chat, capacity, capacity)?;
         runtime.model.set_prefetch(options.prefetch);
         Ok(runtime)
     }
 
     fn load(
         path: &Path,
-        limits: Limits,
-        gpu_mib: Option<u32>,
-        shared: bool,
+        options: &Options,
         chat: bool,
         capacity: usize,
         prompt: usize,
     ) -> Result<Self> {
+        let limits = options.limits;
+        let shared = options.shared;
+        let gpu_mib = options.gpu_mib;
         let started = Instant::now();
         let file = ModelFile::open(path)?;
         let spec = families::read_model(&file)?;
@@ -95,6 +81,7 @@ impl Runtime {
         )?;
         drop(spec);
         let model = Model::load(file, budget, limits)?;
+        model.set_placement(options.placement.unwrap_or_default());
         let device: Option<String> = match gpu_mib {
             #[cfg(feature = "gpu")]
             Some(mib) => Some(model.configure_gpu(u64::from(mib) << 20, shared)?),
@@ -226,6 +213,7 @@ impl Runtime {
                 "device_bytes": experts.device_bytes,
                 "device_hits": experts.device_hits - before.device_hits,
                 "device_submissions": experts.device_submissions - before.device_submissions,
+                "device_uploads":experts.device_uploads-before.device_uploads,
                 "device_forwards": experts.device_forwards - before.device_forwards,
                 "device_slots": experts.device_slots,
                 "device_budget": experts.device_budget,
@@ -253,6 +241,7 @@ fn profile(a: &executor::ExpertStats, b: &executor::ExpertStats) -> Value {
         "cpu_expert_rows":b.cpu_expert_rows-a.cpu_expert_rows,
         "cpu_expert_seconds":(b.cpu_expert_time-a.cpu_expert_time).as_secs_f64(),
         "gpu_expert_rows":b.gpu_expert_rows-a.gpu_expert_rows,
+        "device_uploads":b.device_uploads-a.device_uploads,
         "device_submissions":b.device_submissions-a.device_submissions,
         "gpu_submissions":b.gpu.submissions-a.gpu.submissions,
         "gpu_buffer_creations":b.gpu.buffer_creations-a.gpu.buffer_creations,
@@ -309,6 +298,7 @@ impl Options {
             gpu_mib: None,
             prefetch: true,
             shared: false,
+            placement: None,
         };
         for arg in args {
             match arg.split_once('=') {
@@ -316,6 +306,18 @@ impl Options {
                     options.tokens = list.split(',').map(number).collect::<Result<_>>()?;
                 }
                 Some(("--count", count)) if !server => options.count = number(count)?,
+                Some(("--gpu-placement", mode)) => {
+                    options.placement = Some(match mode {
+                        "first" => executor::Placement::First,
+                        "prompt" => executor::Placement::Prompt,
+                        "prompt-cpu" => executor::Placement::PromptCpu,
+                        _ => {
+                            return Err(EngineError::invalid_request(
+                                "expected --gpu-placement=first, prompt or prompt-cpu",
+                            ));
+                        }
+                    });
+                }
                 Some(("--gpu-shared", "on")) => options.shared = true,
                 Some(("--prefetch", "off")) => options.prefetch = false,
                 Some(("--prefetch", "on")) => options.prefetch = true,
@@ -332,6 +334,11 @@ impl Options {
                     )));
                 }
             }
+        }
+        if options.placement.is_some() && options.gpu_mib.is_none() {
+            return Err(EngineError::invalid_request(
+                "--gpu-placement requires --gpu-mib",
+            ));
         }
         if !server && options.tokens.is_empty() {
             return Err(EngineError::invalid_request("--tokens=1,2,3 is missing"));

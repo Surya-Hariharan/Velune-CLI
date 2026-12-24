@@ -467,6 +467,18 @@ Transfers can cost more than the saved computation.
 On a discrete GPU run `cargo test --release --workspace --all-features --locked -- --include-ignored`
 to compare packed projection results and mixed placement with CPU scores.
 
+### Expert placement experiments
+
+With a GPU budget, `--gpu-placement=first` keeps the original first-admitted policy.
+`--gpu-placement=prompt` ranks new candidates in a multi-token chunk by how many
+tokens selected them. Ties prefer lower expert IDs. `--gpu-placement=prompt-cpu`
+uses that ranking and computes cold expert rows on CPU before uploading selected
+weights for later steps. Device hits always use GPU execution. Single-token steps
+still fill free slots normally. Earlier chunks and earlier requests retain their
+slots. These policies change admission only, leaving router scores and reduction
+order intact. Use the same option on `tools/benchmark_local.py` to compare them.
+Use `device_uploads` to count promotions even when the first computation is on CPU.
+
 ### Reading the phase profile
 
 `predict` and `serve-tokens` return request-local `phases.prompt` and `phases.decode`.

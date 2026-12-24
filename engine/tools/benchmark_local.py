@@ -192,6 +192,8 @@ def benchmark(args, arm, text, ids):
             cmd.append(f"--prefetch={args.prefetch}")
             if args.gpu_mib:
                 cmd.append(f"--gpu-mib={args.gpu_mib}")
+                if args.gpu_placement != "first":
+                    cmd.append(f"--gpu-placement={args.gpu_placement}")
                 if args.gpu_shared:
                     cmd.append("--gpu-shared=on")
             process = psutil.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -246,6 +248,7 @@ def main():
         "--gpu-sweep", action="store_true", help="Compare CPU and 1, 2, 4, 6 GiB placement"
     )
     p.add_argument("--prefetch", choices=["on", "off"], default="on")
+    p.add_argument("--gpu-placement", choices=["first", "prompt", "prompt-cpu"], default="first")
     p.add_argument("--gpu-shared", action="store_true")
     p.add_argument("--gpu-mib", type=int, default=0, help="Expert weight cap for engine arms")
     args = p.parse_args()
@@ -285,6 +288,7 @@ def main():
         "prompt_sha256": hashlib.sha256(text.encode()).hexdigest(),
         "prefetch": args.prefetch,
         "gpu_shared": args.gpu_shared,
+        "gpu_placement": args.gpu_placement,
         "model_bytes": Path(args.model).stat().st_size,
         "engine_sha256": hashlib.sha256(Path(args.engine).read_bytes()).hexdigest(),
         "ollama": ollama("version")["version"],

@@ -11,12 +11,15 @@ const EXPERT_BYTES: u64 = 3 * 12 * 16 * 4;
 const ALL_EXPERTS: u64 = 10 * EXPERT_BYTES;
 
 fn load(bytes: u64) -> contracts::Result<Model> {
+    load_batch(bytes, 1)
+}
+fn load_batch(bytes: u64, step: u64) -> contracts::Result<Model> {
     let file = ModelFile::open(&fixtures::tiny_model())?;
     let spec = families::read_model(&file)?;
     let mut plan = planner::plan_prompt(
         &spec,
         TOKENS.len() as u64,
-        1,
+        step,
         rayon::current_num_threads() as u64,
         1 << 30,
     )?;
@@ -117,4 +120,43 @@ fn read_ahead_uses_cache_space_and_preserves_scores() {
         );
     }
     assert_eq!(model.expert_stats().prefetch_reads, 0);
+}
+
+#[cfg(feature = "gpu")]
+#[test]
+#[ignore = "requires a discrete GPU"]
+fn cpu_prompt_can_seed_gpu_without_running_cold_rows_there() {
+    let cpu = load_batch(ALL_EXPERTS, 6).unwrap();
+    let mut reference = cpu.new_sequence(TOKENS.len()).unwrap();
+    let expected = cpu.advance(&mut reference, &TOKENS[..6], &mut ()).unwrap();
+    for policy in [executor::Placement::PromptCpu, executor::Placement::Prompt] {
+        let model = load_batch(2 * EXPERT_BYTES, 6).unwrap();
+        model.enable_gpu(2 * EXPERT_BYTES).unwrap();
+        model.set_placement(policy);
+        let mut seq = model.new_sequence(TOKENS.len()).unwrap();
+        let actual = model.advance(&mut seq, &TOKENS[..6], &mut ()).unwrap();
+        let stats = model.expert_stats();
+        assert_eq!(stats.device_uploads, 2);
+        assert_eq!(stats.gpu_expert_rows + stats.cpu_expert_rows, 24);
+        assert_eq!(
+            stats.gpu_expert_rows == 0,
+            policy == executor::Placement::PromptCpu
+        );
+        assert!(
+            actual
+                .iter()
+                .zip(&expected)
+                .all(|(a, b)| (a - b).abs() < 1e-4)
+        );
+        drop(seq);
+        let mut second = model.new_sequence(TOKENS.len()).unwrap();
+        let warm = model.advance(&mut second, &TOKENS[..6], &mut ()).unwrap();
+        assert!(
+            warm.iter()
+                .zip(&expected)
+                .all(|(a, b)| (a - b).abs() < 1e-4)
+        );
+        assert_eq!(model.expert_stats().device_hits, 2);
+        assert_eq!(model.expert_stats().device_uploads, 2);
+    }
 }

@@ -48,7 +48,23 @@ fn distribute(mut budget: u64, layers: &[(u64, usize)]) -> Vec<usize> {
 /// An expert's layer and its number in that layer.
 pub type ExpertId = (usize, usize);
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Placement {
+    #[default]
+    First,
+    Prompt,
+    PromptCpu,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Admission {
+    Skip,
+    BeforeCompute,
+    AfterCompute,
+}
+
 pub struct ExpertCache {
+    pub placement: Placement,
     #[cfg(feature = "gpu")]
     device: Option<DeviceBank>,
     reader: Option<crate::prefetch::Reader>,
@@ -108,6 +124,7 @@ pub struct ExpertStats {
     pub shared_forwards: u64,
     pub device_hits: u64,
     pub device_forwards: u64,
+    pub device_uploads: u64,
     pub device_submissions: u64,
     pub device_slots: usize,
     pub device_budget: u64,
@@ -124,6 +141,7 @@ impl ExpertCache {
             ));
         }
         Ok(Self {
+            placement: Placement::First,
             #[cfg(feature = "gpu")]
             device: None,
             reader: None,
@@ -263,6 +281,15 @@ impl ExpertCache {
         self.prefetch_enabled = enabled;
     }
 
+    pub fn free_slots(&self, layer: usize) -> usize {
+        #[cfg(feature = "gpu")]
+        if let Some(bank) = &self.device {
+            return bank.remaining[layer];
+        }
+        let _ = layer;
+        0
+    }
+
     pub fn on_device(&self, id: ExpertId) -> bool {
         #[cfg(feature = "gpu")]
         if let Some(bank) = &self.device {
@@ -359,7 +386,10 @@ impl ExpertCache {
         blob: &Blob,
         inputs: &[f32],
         next: Option<(ExpertId, &ExpertSpec)>,
+        admission: Admission,
     ) -> Result<Vec<f32>> {
+        #[cfg(not(feature = "gpu"))]
+        let _ = admission;
         self.collect()?;
         if self.on_device(id) {
             self.check_pressure()?;
@@ -368,7 +398,9 @@ impl ExpertCache {
         } else {
             self.get(id, spec, blob)?;
             #[cfg(feature = "gpu")]
-            self.promote(id, spec);
+            if admission == Admission::BeforeCompute {
+                self.promote(id, spec);
+            }
         }
         if let Some((next_id, next_spec)) = next {
             self.schedule(id, next_id, next_spec, blob);
@@ -390,6 +422,11 @@ impl ExpertCache {
         let result = self.entries[&id].expert.forward(inputs);
         self.stats.cpu_expert_time += started.elapsed();
         self.stats.cpu_expert_rows += (inputs.len() / spec.gate.dims[0] as usize) as u64;
+        // schedule() pins the current host entry for the entire calculation.
+        #[cfg(feature = "gpu")]
+        if admission == Admission::AfterCompute {
+            self.promote(id, spec);
+        }
         Ok(result)
     }
 
@@ -405,6 +442,7 @@ impl ExpertCache {
         }
         match crate::feed_forward::device::Expert::upload(&bank.gpu, &self.entries[&id].expert) {
             Ok(expert) => {
+                self.stats.device_uploads += 1;
                 bank.remaining[id.0] -= 1;
                 self.used -= self.entries.remove(&id).expect("fresh cache entry").bytes;
                 self.stats.device_bytes += bytes;
