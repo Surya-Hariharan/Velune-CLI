@@ -235,6 +235,11 @@ def make_file(
     settings["general.architecture"] = "lfm2moe"
     settings.update(more_settings or {})
 
+    return encode_file(tensors, settings, packed)
+
+
+def encode_file(tensors, settings, packed=None) -> bytes:
+    """Serialize a small in-memory tensor set with explicit GGUF metadata."""
     header = b"GGUF" + struct.pack("<IQQ", 3, len(tensors), len(settings))
     for name, value in settings.items():
         header += text(name) + setting(value)

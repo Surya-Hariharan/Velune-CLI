@@ -131,10 +131,76 @@ def check_packed(args, folder: Path, prompts: list[list[int]]) -> bool:
     return worst <= ALLOWED_DIFFERENCE
 
 
+def check_qwen(args, folder: Path, prompts: list[list[int]]) -> bool:
+    """Exercise nonzero Q/K norms, unequal query/model widths, GQA and routed FFN."""
+    rng = np.random.default_rng(317)
+
+    def weight(*shape):
+        return (rng.normal(size=shape) * 0.14).astype(np.float32)
+
+    def norm(n):
+        return rng.uniform(0.5, 1.5, n).astype(np.float32)
+
+    model = folder / "qwen3moe.gguf"
+    tensors = {
+        "token_embd.weight": weight(32, 16),
+        "output_norm.weight": norm(16),
+        "output.weight": weight(32, 16),
+    }
+    for index in range(2):
+        layer = {
+            "attn_norm": norm(16),
+            "attn_q": weight(32, 16),
+            "attn_k": weight(16, 16),
+            "attn_v": weight(16, 16),
+            "attn_q_norm": norm(8),
+            "attn_k_norm": norm(8),
+            "attn_output": weight(16, 32),
+            "ffn_norm": norm(16),
+            "ffn_gate_inp": weight(4, 16),
+            "ffn_gate_exps": weight(4, 12, 16),
+            "ffn_up_exps": weight(4, 12, 16),
+            "ffn_down_exps": weight(4, 16, 12),
+        }
+        tensors.update({f"blk.{index}.{key}.weight": v for key, v in layer.items()})
+    settings = {
+        "block_count": 2,
+        "embedding_length": 16,
+        "context_length": 64,
+        "attention.head_count": 4,
+        "attention.head_count_kv": 2,
+        "attention.key_length": 8,
+        "attention.value_length": 8,
+        "attention.layer_norm_rms_epsilon": 1e-5,
+        "rope.freq_base": 1000000.0,
+        "feed_forward_length": 12,
+        "expert_feed_forward_length": 12,
+        "expert_count": 4,
+        "expert_used_count": 2,
+    }
+    metadata = {
+        **VOCABULARY,
+        "general.architecture": "qwen3moe",
+        **{f"qwen3moe.{k}": v for k, v in settings.items()},
+    }
+    model.write_bytes(tiny_model.encode_file(tensors, metadata))
+    worst = 0.0
+    for prompt, found in zip(prompts, ask_server(args, model, prompts), strict=True):
+        engine = ask_engine(args, model, prompt)
+        if len(found) != 32 or len(engine) != 10:
+            raise ValueError("Missing candidate probabilities")
+        worst = max(worst, max(abs(found[k] - v) for k, v in engine.items()))
+    print(f"Qwen3 MoE maximum top-ten probability difference {worst:.2e}")
+    return worst <= ALLOWED_DIFFERENCE
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--engine", required=True)
     parser.add_argument("--server", required=True)
+    parser.add_argument(
+        "--qwen3-moe", action="store_true", help="Check the routed Qwen3 profile only"
+    )
     args = parser.parse_args()
 
     # llama.cpp does not read this setting for LFM2. The published models use 1.
@@ -142,6 +208,10 @@ def main() -> None:
     rng = np.random.default_rng(5)
     prompts = [rng.integers(0, tiny_model.VOCABULARY, n).tolist() for n in PROMPT_LENGTHS]
     with tempfile.TemporaryDirectory() as folder:
+        if args.qwen3_moe:
+            if not check_qwen(args, Path(folder), prompts):
+                sys.exit("Qwen3 MoE probabilities differ")
+            return
         formulas = check_formulas(args, Path(folder), prompts)
         packed = check_packed(args, Path(folder), prompts)
     if not (formulas and packed):

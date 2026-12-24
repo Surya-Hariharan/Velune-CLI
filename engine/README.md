@@ -395,6 +395,13 @@ tensors. Use `predict` or `serve-tokens` with that profile. Dense variants, slid
 rotary scaling and extra tensors are rejected. The new profile still needs numerical comparison
 with a reference model before use. The existing CLI provider selection remains unchanged.
 
+The experimental `qwen3moe` profile supports token prediction with full attention,
+per-head query/key RMS normalization, split-half rotation and separate expert projections.
+It requires explicit key length, rotary base and expert inner width. Shared experts and
+hybrid or recurrent architectures (including Qwen3.5) are outside this profile.
+Use `tools/check_tiny_with_llama.py --qwen3-moe --engine <exe> --server <llama-server>`
+to compare nonzero synthetic weights. Chat templates remain limited to LFM2.
+
 ### CPU prediction and memory limits
 
 The fixture command should return generated token IDs `[6, 30]`. The first prediction comes from the last prompt

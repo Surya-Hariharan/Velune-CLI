@@ -267,5 +267,13 @@ fn widest_row(spec: &ModelSpec) -> u64 {
             .max()
             .unwrap_or(0),
     });
-    inner.max().unwrap_or(0).max(spec.width as u64)
+    let attention = spec.layers.iter().filter_map(|layer| match &layer.mixer {
+        Mixer::Attention(a) => Some(rows(&a.query)),
+        Mixer::ShortConv(_) => None,
+    });
+    inner
+        .chain(attention)
+        .max()
+        .unwrap_or(0)
+        .max(spec.width as u64)
 }

@@ -21,7 +21,34 @@ impl Observer for Route {
 
 #[test]
 fn selected_softmax_and_tied_logits() -> Result<()> {
-    let path = fixtures::llama_moe().save();
+    check_residual(fixtures::llama_moe())
+}
+
+#[test]
+fn qwen3_selected_softmax_and_tied_logits() -> Result<()> {
+    check_residual(fixtures::qwen3_moe())
+}
+
+#[test]
+fn qwen3_rejects_shared_experts_and_partial_rotation() {
+    for setting in [
+        "expert_shared_count",
+        "rope.dimension_count",
+        "attention.value_length",
+    ] {
+        let path = fixtures::qwen3_moe()
+            .meta(format!("qwen3moe.{setting}"), fixtures::Meta::U32(1))
+            .save();
+        let file = ModelFile::open(&path).unwrap();
+        assert_eq!(
+            families::read_model(&file).unwrap_err().code,
+            ErrorCode::Unsupported
+        );
+    }
+}
+
+fn check_residual(model: fixtures::GgufWriter) -> Result<()> {
+    let path = model.save();
     let file = ModelFile::open(&path)?;
     let spec = families::read_model(&file)?;
     let plan = planner::plan_prompt(&spec, 8, 2, rayon::current_num_threads() as u64, 1 << 30)?;

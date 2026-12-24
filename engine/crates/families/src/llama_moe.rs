@@ -1,4 +1,4 @@
-//! Full-attention, bias-free Llama MoE with separate packed SwiGLU projections.
+//! Full-attention, bias-free Llama and Qwen3 MoE with separate packed SwiGLU projections.
 use crate::{
     AttentionSpec, DenseSpec, FeedForward, LayerSpec, Mixer, ModelSpec, RoutedSpec, binder::Binder,
 };
@@ -27,42 +27,49 @@ const KEYS: &[&str] = &[
     "rope.scaling.type",
 ];
 
-pub fn read(file: &ModelFile) -> Result<ModelSpec> {
+pub fn read(file: &ModelFile, architecture: &str) -> Result<ModelSpec> {
     let meta = &file.metadata;
-    for key in meta.keys().filter_map(|k| k.strip_prefix("llama.")) {
+    let qwen = architecture == "qwen3moe";
+    let prefix = format!("{architecture}.");
+    let setting = |key: &str| format!("{prefix}{key}");
+    for key in meta.keys().filter_map(|k| k.strip_prefix(&prefix)) {
+        if qwen
+            && matches!(key, "expert_shared_count" | "leading_dense_block_count")
+            && meta.u64(&setting(key))? == 0
+        {
+            continue;
+        }
         if !KEYS.contains(&key) {
             return Err(EngineError::unsupported(format!(
-                "unknown llama setting {key}"
+                "unknown {architecture} setting {key}"
             )));
         }
     }
     let size = |name: &str| -> Result<usize> {
-        let n = meta.u64(name)?;
+        let n = meta.u64(&setting(name))?;
         if !(1..=u64::from(u32::MAX)).contains(&n) {
             return Err(EngineError::invalid_artifact(format!("invalid {name}")));
         }
         Ok(n as usize)
     };
-    if meta.get("llama.expert_count").is_none() {
-        return Err(EngineError::unsupported(
-            "only routed Llama models are eligible",
-        ));
+    if meta.get(&setting("expert_count")).is_none() {
+        return Err(EngineError::unsupported("expected a routed model"));
     }
-    let width = size("llama.embedding_length")?;
-    let context = size("llama.context_length")?;
-    let count = size("llama.expert_count")?;
-    let used = size("llama.expert_used_count")?;
-    let blocks = size("llama.block_count")?;
-    let heads = size("llama.attention.head_count")?;
-    let kv = if meta.get("llama.attention.head_count_kv").is_some() {
-        size("llama.attention.head_count_kv")?
+    let width = size("embedding_length")?;
+    let context = size("context_length")?;
+    let count = size("expert_count")?;
+    let used = size("expert_used_count")?;
+    let blocks = size("block_count")?;
+    let heads = size("attention.head_count")?;
+    let kv = if meta.get(&setting("attention.head_count_kv")).is_some() {
+        size("attention.head_count_kv")?
     } else {
         heads
     };
-    let inner = if meta.get("llama.expert_feed_forward_length").is_some() {
-        size("llama.expert_feed_forward_length")?
+    let inner = if meta.get(&setting("expert_feed_forward_length")).is_some() {
+        size("expert_feed_forward_length")?
     } else {
-        size("llama.feed_forward_length")?
+        size("feed_forward_length")?
     };
     if count < 2
         || used > count
@@ -75,21 +82,37 @@ pub fn read(file: &ModelFile) -> Result<ModelSpec> {
             "invalid routed layer or head counts",
         ));
     }
-    let head_width = width / heads;
+    let head_width = if qwen {
+        size("attention.key_length")?
+    } else {
+        width / heads
+    };
+    let query_width = heads
+        .checked_mul(head_width)
+        .filter(|&n| n <= 131072)
+        .ok_or_else(|| EngineError::unsupported("attention projection too wide"))?;
+    if qwen
+        && (meta.get(&setting("expert_feed_forward_length")).is_none()
+            || meta.get(&setting("rope.freq_base")).is_none())
+    {
+        return Err(EngineError::unsupported(
+            "Qwen3 MoE requires explicit expert width and rotary base",
+        ));
+    }
     for name in [
-        "llama.attention.key_length",
-        "llama.attention.value_length",
-        "llama.rope.dimension_count",
+        "attention.key_length",
+        "attention.value_length",
+        "rope.dimension_count",
     ] {
-        if meta.get(name).is_some() && size(name)? != head_width {
+        if meta.get(&setting(name)).is_some() && size(name)? != head_width {
             return Err(EngineError::unsupported(
                 "partial rotation or unequal heads",
             ));
         }
     }
-    let norm_epsilon = meta.f32("llama.attention.layer_norm_rms_epsilon")?;
-    let rotation_base = if meta.get("llama.rope.freq_base").is_some() {
-        meta.f32("llama.rope.freq_base")?
+    let norm_epsilon = meta.f32(&setting("attention.layer_norm_rms_epsilon"))?;
+    let rotation_base = if meta.get(&setting("rope.freq_base")).is_some() {
+        meta.f32(&setting("rope.freq_base"))?
     } else {
         10000.0
     };
@@ -103,16 +126,16 @@ pub fn read(file: &ModelFile) -> Result<ModelSpec> {
             "invalid head width, rotation or epsilon",
         ));
     }
-    if (meta.get("llama.rope.scaling.type").is_some()
-        && meta.text("llama.rope.scaling.type")? != "none")
-        || (meta.get("llama.expert_gating_func").is_some()
-            && meta.u64("llama.expert_gating_func")? != 1)
+    if (meta.get(&setting("rope.scaling.type")).is_some()
+        && meta.text(&setting("rope.scaling.type"))? != "none")
+        || (meta.get(&setting("expert_gating_func")).is_some()
+            && meta.u64(&setting("expert_gating_func"))? != 1)
         || !matches!(
-            meta.get("llama.expert_weights_norm"),
+            meta.get(&setting("expert_weights_norm")),
             None | Some(Value::Bool(true))
         )
-        || (meta.get("llama.expert_weights_scale").is_some()
-            && meta.f32("llama.expert_weights_scale")? != 1.0)
+        || (meta.get(&setting("expert_weights_scale")).is_some()
+            && meta.f32(&setting("expert_weights_scale"))? != 1.0)
     {
         return Err(EngineError::unsupported(
             "unsupported rotary or expert weighting variant",
@@ -121,11 +144,11 @@ pub fn read(file: &ModelFile) -> Result<ModelSpec> {
     // Do not allow dimensions to overflow the history and scratch calculations.
     if width > 131072 || context > 16777216 || inner > 1048576 || count > 4096 {
         return Err(EngineError::unsupported(
-            "Llama dimensions exceed the supported profile",
+            "model dimensions exceed the supported profile",
         ));
     }
-    let vocabulary = match meta.get("llama.vocab_size") {
-        Some(_) => size("llama.vocab_size")?,
+    let vocabulary = match meta.get(&setting("vocab_size")) {
+        Some(_) => size("vocab_size")?,
         None => meta.list("tokenizer.ggml.tokens")?.len(),
     };
     if vocabulary == 0
@@ -151,11 +174,18 @@ pub fn read(file: &ModelFile) -> Result<ModelSpec> {
             key_value_heads: kv,
             head_width,
             rotation_base,
-            query: matrix("attn_q", &[width, width])?,
+            query: matrix("attn_q", &[width, query_width])?,
             key: matrix("attn_k", &[width, head_width * kv])?,
             value: matrix("attn_v", &[width, head_width * kv])?,
-            output: matrix("attn_output", &[width, width])?,
-            head_norms: None,
+            output: matrix("attn_output", &[query_width, width])?,
+            head_norms: if qwen {
+                Some((
+                    matrix("attn_q_norm", &[head_width])?,
+                    matrix("attn_k_norm", &[head_width])?,
+                ))
+            } else {
+                None
+            },
         });
         let feed_forward_norm = matrix("ffn_norm", &[width])?;
         let router = matrix("ffn_gate_inp", &[width, count])?;

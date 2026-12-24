@@ -15,9 +15,26 @@ pub const TINY_EXPECTED: &str = include_str!("../data/tiny.expected.json");
 /// One GQA layer with three experts and tied input/output weights. The attention
 /// output and expert projections are zero, so the residual is known analytically.
 pub fn llama_moe() -> GgufWriter {
+    routed("llama")
+}
+
+pub fn qwen3_moe() -> GgufWriter {
+    routed("qwen3moe")
+}
+
+fn routed(arch: &'static str) -> GgufWriter {
     let mut file = GgufWriter::default();
-    file.meta("general.architecture", Meta::Text("llama"))
-        .meta("llama.attention.layer_norm_rms_epsilon", Meta::F32(0.00001));
+    file.meta("general.architecture", Meta::Text(arch)).meta(
+        format!("{arch}.attention.layer_norm_rms_epsilon"),
+        Meta::F32(0.00001),
+    );
+    if arch == "qwen3moe" {
+        file.meta("qwen3moe.attention.key_length", Meta::U32(2))
+            .meta("qwen3moe.expert_feed_forward_length", Meta::U32(4))
+            .meta("qwen3moe.rope.freq_base", Meta::F32(1000000.0))
+            .f32_tensor("blk.0.attn_q_norm.weight", &[2], &[1.; 2])
+            .f32_tensor("blk.0.attn_k_norm.weight", &[2], &[1.; 2]);
+    }
     for (name, size) in [
         ("embedding_length", 4),
         ("block_count", 1),
@@ -29,7 +46,7 @@ pub fn llama_moe() -> GgufWriter {
         ("expert_count", 3),
         ("expert_used_count", 2),
     ] {
-        file.meta(format!("llama.{name}"), Meta::U32(size));
+        file.meta(format!("{arch}.{name}"), Meta::U32(size));
     }
     file.f32_tensor(
         "token_embd.weight",
