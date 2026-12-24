@@ -665,6 +665,12 @@ python tools/compare_backends.py $blob --tokens tokens.json --engine $exe --serv
 
 Compare warm results only, from one session: the first request to a server and other programs change them a lot.
 
+### Comparing whole answers with Ollama
+
+`tools/compare_total.py` times a whole answer from a cold start, in turn with Ollama: loading, reading the prompt and
+generating. It empties the file cache before each run by reading another large file. `python tools/compare_total.py --help`
+lists the options. A model larger than the free memory can bring the computer to a halt under Ollama, so save your work.
+
 ### Finding the cause of an error
 
 An error names its category, then the place from the outside in: file, tensor, detail. For example
