@@ -14,6 +14,8 @@ pub struct GpuStats {
     pub wait: std::time::Duration,
     pub submit: std::time::Duration,
     pub weight_upload: std::time::Duration,
+    /// Part of `wait` in which the graph's shaders ran, by the device's own clock.
+    pub shaders: std::time::Duration,
 }
 
 mod decode;

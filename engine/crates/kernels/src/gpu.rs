@@ -1,5 +1,7 @@
 //! Optional compute path for packed expert projections and deferred readback.
+mod graph;
 mod monitor;
+pub mod resident;
 mod workspace;
 use crate::{GpuStats, Matrix};
 use contracts::{EngineError, ErrorCode, Result};
@@ -85,7 +87,8 @@ impl Gpu {
             pipeline,
             tiled,
             monitor: monitor::Monitor::open(&info),
-            name: info.name,
+            // Speeds of different graphics backends must not be compared by accident.
+            name: format!("{} ({})", info.name, info.backend),
             stats: Cell::default(),
             pool: RefCell::default(),
             dimensions: RefCell::default(),

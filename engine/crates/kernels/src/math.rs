@@ -100,6 +100,14 @@ impl Rotation {
         }
     }
 
+    /// Cosine and sine of every pair, for the first `positions` positions in order.
+    pub fn table(&self, positions: usize) -> Vec<f32> {
+        (0..positions)
+            .flat_map(|position| self.steps.iter().map(move |step| position as f64 * step))
+            .flat_map(|angle| [angle.cos() as f32, angle.sin() as f32])
+            .collect()
+    }
+
     pub fn apply(&self, x: &mut [f32], position: usize) {
         let (first, second) = x.split_at_mut(self.steps.len());
         for ((a, b), step) in first.iter_mut().zip(second).zip(&self.steps) {
