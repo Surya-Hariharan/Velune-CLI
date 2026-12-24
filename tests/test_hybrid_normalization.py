@@ -3,7 +3,7 @@
 Before this, `_run` fused raw lexical (BM25, unbounded — can run into the
 tens for a strong match), vector (cosine, ~[0,1]), and graph (a fixed
 ~0.9-ish heuristic) scores via a plain weighted sum with no rescaling. BM25's
-larger absolute magnitude silently dominated fusion regardless of the
+larger raw scores silently dominated fusion regardless of the
 configured lexical_weight. These tests pin the fix: each source is min-max
 normalized to [0,1] *within its own result set* before the weighted sum.
 """
@@ -87,7 +87,7 @@ class TestHybridFusionUsesNormalizedScores:
 
         Unnormalized: shared_doc = 2.0*0.1 (lexical) + 0.95*0.6 (vector) = 0.77,
         irrelevant_huge = 25.0*0.1 = 2.5 → irrelevant_huge would win outright,
-        purely from BM25's larger absolute magnitude, despite lexical_weight
+        purely from BM25's larger raw scores, despite lexical_weight
         being six times smaller than vector_weight.
 
         Normalized (min-max within each source): irrelevant_huge -> 1.0,

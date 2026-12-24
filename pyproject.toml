@@ -25,7 +25,7 @@ classifiers = [
   "Environment :: Console",
   "Intended Audience :: Developers",
   # The wheel is pure Python, but only these three operating systems are
-  # covered by CI (see the "Platform support" table in docs/reference.md).
+  # covered by CI (see the table in docs/getting-started/platform-support.md).
   "Operating System :: MacOS",
   "Operating System :: Microsoft :: Windows",
   "Operating System :: POSIX :: Linux",
@@ -248,7 +248,16 @@ include = [
   "/SECURITY.md",
   "/CONTRIBUTING.md",
   "/CODE_OF_CONDUCT.md",
-  "/docs/*.md",
+  # Public documentation, folder by folder: docs/internal/ is private.
+  "/docs/getting-started/",
+  "/docs/user-guide/",
+  "/docs/slash-commands/",
+  "/docs/terminal-commands/",
+  "/docs/configuration/",
+  "/docs/safety-and-data/",
+  "/docs/integrations/",
+  "/docs/extending/",
+  "/docs/project/",
   "/pyproject.toml",
 ]
 

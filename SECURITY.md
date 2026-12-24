@@ -128,7 +128,7 @@ toward that goal; they reduce risk and do not eliminate it.
 | Managed command runner (no shell, allowlist, environment scrubbing, resource limits) | Enabled | `velune/execution/sandbox.py` |
 | OS-level isolation through a Docker container | **Optional, off by default** | `velune/execution/docker_sandbox.py` |
 | Outbound URL validation for web fetch and MCP | Enabled | `velune/tools/web/validator.py`, `velune/mcp/security.py` |
-| Workspace trust for project-level MCP servers, hooks, plugins, slash commands and `base_url` overrides | Enabled | `velune/core/trust.py` |
+| Workspace trust for project-level MCP servers, hooks, plugins, slash commands, `base_url` overrides and settings that weaken safety | Enabled | `velune/core/trust.py`, `velune/kernel/config.py` |
 | Encrypted credential store | Enabled | `velune/providers/crypto.py` |
 | Log, traceback and tool-output redaction of known key formats and of connector credentials loaded at runtime | Enabled | `velune/core/redaction.py` |
 | Integration permission scopes, resource ownership and compose-file inspection | Enabled | `velune/permissions/`, `velune/resources/` |
@@ -198,7 +198,7 @@ the controls named in this document at each boundary:
 | Boundary | Untrusted input | Main controls |
 | :--- | :--- | :--- |
 | Model to tools | Model output and tool-call arguments | Execution modes, path guard, command runner, diff preview |
-| Repository to Velune | Files, `velune.toml`, `.mcp.json`, hooks of a repository you did not write | Workspace trust, path guard, `.veluneignore` |
+| Repository to Velune | Files, `velune.toml`, `.env`, `.mcp.json`, hooks of a repository you did not write | Workspace trust, path guard, `.veluneignore` |
 | Network to Velune | Web pages, MCP server responses, provider responses | URL validation, trust gating, read-only MCP server defaults |
 | Archive to Velune | Backup archives passed to `velune restore` | Path and link checks on extraction; restore only archives you made |
 
@@ -405,7 +405,7 @@ processes; use an explicit path such as `.\tool.exe` to run a program from the
 current directory. Code that imports Velune as a library does not get this
 protection and should set the variable itself. The lifecycle commands also
 resolve `uv` with their own trusted lookup (see
-[docs/lifecycle.md](docs/lifecycle.md)).
+[Lifecycle commands](docs/safety-and-data/lifecycle-commands.md)).
 
 ### Plugins
 
@@ -626,7 +626,7 @@ URL:
 ### Docker integration
 
 Docker daemon access is effectively host-level privilege, so the `docker` integration
-(`velune/resources/docker/`, see [docs/docker.md](docs/docker.md)) treats the connection as a security boundary:
+(`velune/resources/docker/`, see [Docker](docs/integrations/docker.md)) treats the connection as a security boundary:
 
 - **Connection.** The official Docker SDK talks to a local socket or named pipe. An unauthenticated
   `tcp://` endpoint is refused outright; a network endpoint needs TLS with a CA and client certificate and
@@ -657,7 +657,7 @@ Docker daemon access is effectively host-level privilege, so the `docker` integr
 ### Database integration
 
 The `postgres`, `mysql` and `supabase` integrations (`velune/resources/sql_base.py` and friends, see
-[docs/database.md](docs/database.md)) treat model-written SQL as untrusted input:
+[Databases](docs/integrations/databases.md)) treat model-written SQL as untrusted input:
 
 - **Credentials.** A connection's host, port, user, database and password are stored together in the encrypted
   keystore and referred to by name; configuration only names a credential and sets policy, so a repository's
@@ -687,7 +687,7 @@ The `postgres`, `mysql` and `supabase` integrations (`velune/resources/sql_base.
 
 ### HTTP and API integration
 
-The `http` integration (`velune/resources/http/`, see [docs/http.md](docs/http.md))
+The `http` integration (`velune/resources/http/`, see [HTTP](docs/integrations/http.md))
 sends requests on the agent's behalf. It runs through the same permission gate as
 every other integration; what is specific to it:
 
@@ -745,11 +745,11 @@ runs through the same permission gate as a built-in tool, in the scope
 `mcp.<server>.<tool>`: Plan refuses it, Manual asks, Auto runs it unless the
 server declares the tool destructive, and the decision is audited. A server's
 tool annotations can only raise the risk, never lower it, because the server is
-not trusted to describe itself. See [docs/mcp.md](docs/mcp.md#tool-call-authorization-execution-mode-level).
+not trusted to describe itself. See [MCP](docs/integrations/mcp.md).
 
 The MCP server that Velune exposes (`velune mcp serve`) uses stdio and offers
 read-only tools unless `VELUNE_MCP_ALLOW_MUTATIONS=1` is set. See
-[docs/mcp.md](docs/mcp.md).
+[MCP](docs/integrations/mcp.md).
 
 ### Workspace and project trust
 
@@ -760,7 +760,31 @@ Separately from URL-level checks, `velune trust add|list|forget`
 project `velune.toml` (which can redirect authenticated API traffic) are honored only for
 trusted directories.
 For an untrusted directory they are skipped and user-level configuration applies.
-The rest of a project `velune.toml` is still read. Setting `VELUNE_TRUST_ALL=1`
+
+The other settings in a `velune.toml` are filtered when they are read
+(`velune/kernel/config.py`), so every part of Velune sees the filtered values:
+
+- An untrusted file may set only what cannot run a program, send data, spend money or
+  drop a confirmation: `[project]`, `[context]`, `[retrieval]`, `[display]`, `[theme]`,
+  the indexing switches in `[workspace]`, `providers.default_provider`, and
+  `telemetry.enabled` and `telemetry.log_level`. This is an allowlist, so a new setting is
+  ignored until it is added.
+- It may make some other settings stricter, never looser: for example `execution.mode`
+  from Auto to Manual, a shorter `allowed_executables`, `docker_sandbox = true` or
+  `web.search = "off"`.
+- Everything else (among others `execution`, `web`, `mcp`, `swarm`, `resources`, `update` and the
+  cost threshold) keeps the value from your own configuration. An empty or broken project
+  file therefore cannot remove a restriction you set for yourself.
+- A `.env` in the working directory is read for `VELUNE_*` settings only when that
+  directory is trusted.
+- Trust is checked for the directory that holds the file, which can be a parent of the
+  workspace. Files directly in your home directory or in `~/.velune`, a file you name with
+  `--config`, `--mode`, and real environment variables are your own choice and always apply.
+
+Velune names the settings it ignored, never their values. After you trust a directory in a
+running session, its settings apply the next time Velune starts.
+
+Setting `VELUNE_TRUST_ALL=1` in the environment (not in a `.env`)
 disables this gate; it is intended for CI and containers whose workspace is
 already known to be safe and should not be set otherwise.
 
@@ -780,7 +804,7 @@ already known to be safe and should not be set otherwise.
 - The former `llamacpp` extra was permanently removed: `llama-cpp-python` pulls
   in `diskcache` 5.6.3 or earlier, which deserializes cache entries with `pickle`
   (code execution if an attacker can write to the cache directory), and no fixed
-  release exists. See [Optional extras](docs/reference.md#optional-extras) in the technical reference.
+  release exists. See [Optional extras](docs/getting-started/optional-extras.md).
 - `uv.lock` pins the resolved dependency graph, including versions and hashes.
   The CI step `Verify lockfile reproducibility` (`uv lock --check`) fails if the
   lock falls out of sync with `pyproject.toml`, and `pip-audit` checks the

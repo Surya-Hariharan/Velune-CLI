@@ -1,7 +1,7 @@
 """``velune purge-data``: delete *selected categories* of Velune's own user data.
 
 Separate from ``velune uninstall`` on purpose: removing the program never removes
-data, and removing data never touches the program. See ``docs/data-inventory.md``
+data, and removing data never touches the program. See ``docs/safety-and-data/data-inventory.md``
 for the full inventory and the reasons behind each rule below.
 
 Ownership is **never inferred from a directory name**. Velune data lives in three

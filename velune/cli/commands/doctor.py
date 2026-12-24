@@ -895,10 +895,9 @@ def _check_config() -> dict:
     try:
         import toml  # type: ignore[import-untyped]
 
-        from velune.kernel.config import VeluneConfig
+        from velune.kernel.config import build_config
 
-        data = toml.load(config_file)
-        VeluneConfig(**data)
+        build_config(toml.load(config_file))
         return {
             "name": "velune.toml Config File",
             "status": "ok",

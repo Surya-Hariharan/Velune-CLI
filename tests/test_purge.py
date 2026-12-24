@@ -121,7 +121,8 @@ def test_unknown_category_is_a_usage_error(env):
 
 
 def test_inventory_matches_documentation_categories():
-    doc = (Path(__file__).parent.parent / "docs" / "data-inventory.md").read_text(encoding="utf-8")
+    root = Path(__file__).parent.parent
+    doc = (root / "docs/safety-and-data/data-inventory.md").read_text(encoding="utf-8")
     for cat in purge.CATEGORIES:
         assert f"`{cat.name}`" in doc
 
@@ -484,7 +485,11 @@ def test_scripted_confirmation_is_possible_and_documented_but_never_widens_the_s
 
 def test_the_scripted_confirmation_caveat_is_in_the_docs():
     root = Path(purge.__file__).resolve().parents[2]
-    for doc in ("docs/data-inventory.md", "docs/lifecycle.md", "SECURITY.md"):
+    for doc in (
+        "docs/safety-and-data/data-inventory.md",
+        "docs/safety-and-data/lifecycle-commands.md",
+        "SECURITY.md",
+    ):
         text = " ".join((root / doc).read_text(encoding="utf-8").lower().split())
         assert "not equivalent to interactive" in text or "not the same as an interactive" in text
         assert "unattended" in text

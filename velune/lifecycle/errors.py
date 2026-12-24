@@ -19,7 +19,7 @@ from velune.core.privacy import sanitize_diagnostics
 class ExitCode(IntEnum):
     """Process exit codes shared by all lifecycle commands (Phase 2 design §9).
 
-    How to read them (full table in ``docs/lifecycle.md``):
+    How to read them (full table in ``docs/safety-and-data/lifecycle-commands.md``):
 
     * ``REFUSED`` (3), ``USAGE`` (2), ``NETWORK`` (4), ``BUSY`` (8): nothing was changed.
     * ``ERROR`` (1): the command failed and the installation or data is *verified*

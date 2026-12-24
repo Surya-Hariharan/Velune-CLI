@@ -25,7 +25,7 @@ def test_a_table_form_server_does_not_discard_the_rest_of_the_config(tmp_path):
     path = tmp_path / "velune.toml"
     path.write_text(_TOML, encoding="utf-8")
 
-    config = ConfigLoader(path).load()
+    config = ConfigLoader(path, chosen=True).load()
 
     assert config.context.max_tokens == 12345
     assert config.mcp.allowed_hosts == ["tools.example.com"]
@@ -37,8 +37,9 @@ def test_the_repl_passes_allowed_hosts_to_the_mcp_registry(tmp_path):
     from velune.cli.repl import VeluneREPL
     from velune.core.runtime import build_runtime
 
-    (tmp_path / "velune.toml").write_text(_TOML, encoding="utf-8")
-    runtime = build_runtime(tmp_path, defer_background=True)
+    path = tmp_path / "velune.toml"
+    path.write_text(_TOML, encoding="utf-8")
+    runtime = build_runtime(tmp_path, config_path=path, defer_background=True)
 
     repl = VeluneREPL(runtime)
 

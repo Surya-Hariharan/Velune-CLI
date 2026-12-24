@@ -2,7 +2,7 @@
 
 Deliberately NOT part of ``velune uninstall`` (which never touches data): a
 separate command with a preview by default, explicit categories, and a typed
-confirmation phrase. See ``docs/data-inventory.md``.
+confirmation phrase. See ``docs/safety-and-data/data-inventory.md``.
 """
 
 from __future__ import annotations
@@ -49,7 +49,7 @@ def purge_data_cmd(
 
     --confirm-phrase is scriptable and the phrase is public, so it lets any script or AI agent
     with shell access delete the selected data. It is not the same as an interactive
-    confirmation; do not use it in unattended automation (see docs/lifecycle.md).
+    confirmation; do not use it in unattended automation (see lifecycle-commands.md in the docs).
 
     Exit codes: 0 done / preview, 2 unknown category, 3 refused (problems found, no
     confirmation), 130 declined, 1 stopped before deleting anything, 9 stopped after deleting

@@ -1,0 +1,126 @@
+//! The `velune-engine` program. This file only reads the command line and prints results.
+
+mod backend;
+mod chat;
+mod inspect;
+mod predict;
+mod serve;
+mod tokenizer;
+
+use std::path::Path;
+use std::process::ExitCode;
+
+use contracts::{EngineError, Result};
+use serde_json::json;
+
+const USAGE: &str = "\
+Usage: velune-engine <command>
+
+Commands:
+  version --json    Print the version and what this build can do
+  inspect <file>    Print what a GGUF model file contains
+  serve-chat <file> --context=<n> [memory and GPU options]
+                    Stream greedy LFM2 text responses on private JSON lines.
+  serve-tokens <file> --context=<n> [memory and GPU options]
+                    Serve a sequence of JSON requests on private standard input and output.
+  predict <file> --tokens=1,2,3 [--count=<n>] [--memory-mib=<n>] [--reserve-percent=<n>] [--gpu-mib=<n>] [--threads=<n>] [--prefetch=off|on|1..4] [--gpu-placement=first|prompt|prompt-cpu|adaptive] [--gpu-graph=on|off]
+                    Continue a text given as token numbers, to check and measure the engine.
+                    It budgets --memory-mib for the process and checks the system memory
+                    reserve periodically (default 15 percent).
+                    --gpu-graph=on runs every step of an LFM2 model on the GPU.";
+
+/// What this build can do. Velune trusts this list, so a name is added only when the feature works.
+const CAPABILITIES: &[&str] = &[
+    "serve-tokens",
+    "serve-chat",
+    #[cfg(feature = "gpu")]
+    "gpu-experts",
+];
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    match run(&args) {
+        Ok(output) => {
+            if !output.is_empty() {
+                println!("{output}");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(args: &[&str]) -> Result<String> {
+    match args {
+        ["version", "--json"] => Ok(version()),
+        ["inspect", file] => inspect::inspect(Path::new(file)),
+        ["serve-chat" | "serve-tokens", file, options @ ..] => {
+            serve::run(Path::new(file), options, args[0] == "serve-chat")?;
+            Ok(String::new())
+        }
+        ["predict", file, options @ ..] => predict::predict(Path::new(file), options),
+        _ => Err(EngineError::invalid_request(format!(
+            "unknown command\n\n{USAGE}"
+        ))),
+    }
+}
+
+/// Default to leaving one logical processor for other work.
+fn worker_count(requested: Option<usize>, available: usize) -> Result<usize> {
+    let threads = requested.unwrap_or_else(|| available.saturating_sub(1).max(1));
+    if !(1..=available).contains(&threads) {
+        return Err(EngineError::invalid_request(format!(
+            "--threads must be between 1 and {available}"
+        )));
+    }
+    Ok(threads)
+}
+
+fn limit_threads(requested: Option<usize>) -> Result<()> {
+    let threads = worker_count(requested, std::thread::available_parallelism()?.get())?;
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .build_global()
+        .map_err(|error| EngineError::invalid_request(error.to_string()))
+}
+
+fn version() -> String {
+    json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "api_version": 2,
+        "capabilities": CAPABILITIES,
+    })
+    .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn worker_count_respects_available_parallelism() {
+        assert_eq!(worker_count(None, 1).unwrap(), 1);
+        assert_eq!(worker_count(None, 20).unwrap(), 19);
+        assert_eq!(worker_count(Some(4), 20).unwrap(), 4);
+        assert!(worker_count(Some(0), 20).is_err());
+        assert!(worker_count(Some(21), 20).is_err());
+    }
+
+    #[test]
+    fn version_is_one_line_of_json() {
+        let output = run(&["version", "--json"]).unwrap();
+        assert!(!output.contains('\n'));
+        let value: serde_json::Value = serde_json::from_str(&output).unwrap();
+        assert_eq!(value["api_version"], 2);
+    }
+
+    #[test]
+    fn unknown_commands_show_the_usage() {
+        let error = run(&["fly"]).unwrap_err();
+        assert!(error.message.contains("Usage: velune-engine"));
+    }
+}

@@ -28,7 +28,7 @@ process.*
 ## Development setup
 
 Velune CLI supports Python 3.10 to 3.14. For the module layout, bootstrap
-sequence and extension points, read [docs/development.md](docs/development.md)
+sequence and extension points, read [docs/project/development.md](docs/project/development.md)
 before your first change.
 
 ```bash
@@ -288,7 +288,7 @@ def test_nebula_cost_table_entry():
 
 ### Step 8 — Update the README
 
-Add `Nebula` to the Providers table in [docs/reference.md](docs/reference.md).
+Add `Nebula` to the Providers table in [docs/configuration/providers.md](docs/configuration/providers.md).
 
 ---
 

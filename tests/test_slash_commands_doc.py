@@ -1,6 +1,6 @@
-"""docs/slash-commands.md must describe exactly the commands the REPL registers.
+"""docs/slash-commands/ must describe exactly the commands the REPL registers.
 
-The reference tables are generated from the registry (name, aliases, usage, description), so any command
+The tables in its overview are generated from the registry (name, aliases, usage, description), so any command
 added, renamed or re-described without updating the doc fails here instead of silently drifting.
 """
 
@@ -14,9 +14,8 @@ import pytest
 
 from velune.cli.slash_dispatcher import _BUILTIN_CATEGORIES, build_slash_registry
 
-DOC = Path(__file__).resolve().parents[1] / "docs" / "slash-commands.md"
-
-pytestmark = pytest.mark.skipif(not DOC.is_file(), reason="docs/slash-commands.md not present")
+FOLDER = Path(__file__).resolve().parents[1] / "docs" / "slash-commands"
+DOC = FOLDER / "overview.md"
 
 
 @pytest.fixture(scope="module")
@@ -39,7 +38,9 @@ def test_every_command_is_documented_with_its_current_usage_and_description(comm
     for cmd in commands:
         escaped_usage = cmd.usage.replace("|", "\\|")
         escaped_desc = cmd.description.replace("|", "\\|")
-        row = re.search(rf"^\| `{re.escape(cmd.name)}` \|.*$", doc_text, re.M)
+        row = re.search(
+            rf"^\| \[`{re.escape(cmd.name)}`\]\({re.escape(cmd.name)}\.md\) \|.*$", doc_text, re.M
+        )
         if row is None:
             missing.append(f"/{cmd.name} (no row)")
             continue
@@ -51,7 +52,7 @@ def test_every_command_is_documented_with_its_current_usage_and_description(comm
         for alias in cmd.aliases:
             if f"`{alias}`" not in text:
                 missing.append(f"/{cmd.name} (alias {alias!r} missing)")
-    assert not missing, "docs/slash-commands.md is out of date: " + "; ".join(missing)
+    assert not missing, "docs/slash-commands/overview.md is out of date: " + "; ".join(missing)
 
 
 def test_header_command_count_matches(commands, doc_text):
@@ -59,3 +60,8 @@ def test_header_command_count_matches(commands, doc_text):
     assert match, "the intro line with the command count is missing"
     assert int(match.group(1)) == len(commands)
     assert int(match.group(2)) == len({c.category for c in commands})
+
+
+def test_every_command_has_exactly_one_page(commands):
+    pages = {p.stem for p in FOLDER.glob("*.md")} - {"overview"}
+    assert pages == {c.name for c in commands}

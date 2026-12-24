@@ -207,6 +207,10 @@ class VeluneREPL:
         else:
             trusted = await self._ensure_workspace_trust()
         self._hook_dispatcher.set_trusted(trusted)
+        from velune.cli.ignored_settings import notice
+
+        for line in notice(self.container.get_optional("runtime.config")):
+            self.console.print(line)
         return trusted
 
     async def _load_workspace_extensions(self, trusted: bool) -> None:
@@ -310,14 +314,19 @@ class VeluneREPL:
             return True
 
         from velune.cli.commands.file_commands import has_workspace_commands
+        from velune.cli.ignored_settings import ignored_in
         from velune.plugins.declarative.scanner import has_workspace_plugins
 
+        container = getattr(self, "container", None)
+        config = container.get_optional("runtime.config") if container else None
         has_project_config = (
             (workspace / ".mcp.json").exists()
             or (workspace / "velune.toml").exists()
             or (workspace / ".velune" / "hooks.json").exists()
             or has_workspace_commands(workspace)
             or has_workspace_plugins(workspace)
+            # A .env counts only when it holds Velune settings.
+            or any(i.file.parent.resolve() == workspace.resolve() for i in ignored_in(config))
         )
         if not has_project_config:
             return False
@@ -327,7 +336,7 @@ class VeluneREPL:
         self.console.print(
             f"[yellow]This workspace ({workspace}) is not trusted.[/yellow]\n"
             "[dim]It contains project-level hook / MCP / provider / slash-command / plugin config "
-            "that can run local commands and redirect API traffic.[/dim]"
+            "or settings that can run local commands without asking and redirect API traffic.[/dim]"
         )
         try:
             decision = (
@@ -345,8 +354,8 @@ class VeluneREPL:
             return True
 
         self.console.print(
-            "[dim]Continuing untrusted — project MCP servers, hooks, plugins and "
-            "base_url overrides are disabled.[/dim]"
+            "[dim]Continuing untrusted — project MCP servers, hooks, plugins, base_url overrides "
+            "and settings that weaken safety are disabled.[/dim]"
         )
         return False
 

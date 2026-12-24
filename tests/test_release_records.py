@@ -15,7 +15,7 @@ import velune
 
 ROOT = Path(__file__).resolve().parent.parent
 CHANGELOG = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-ORIGIN = (ROOT / "docs" / "project-origin.md").read_text(encoding="utf-8")
+ORIGIN = (ROOT / "docs" / "project" / "release-history.md").read_text(encoding="utf-8")
 
 
 def _headings() -> list[str]:
@@ -25,7 +25,7 @@ def _headings() -> list[str]:
 def test_newest_changelog_version_is_the_version_in_the_code():
     assert _headings()[0] == velune.__version__, (
         "Bumping velune.__version__ needs a matching CHANGELOG section at the top "
-        "(and a row in docs/project-origin.md)"
+        "(and a row in docs/project/release-history.md)"
     )
 
 
@@ -38,7 +38,7 @@ def test_changelog_has_an_unreleased_section_and_link():
 
 def test_release_record_has_a_row_for_the_current_version():
     assert re.search(rf"^\| {re.escape(velune.__version__)} \|", ORIGIN, re.MULTILINE), (
-        f"docs/project-origin.md has no release-history row for {velune.__version__}"
+        f"docs/project/release-history.md has no release-history row for {velune.__version__}"
     )
 
 
@@ -49,7 +49,7 @@ def test_changelog_and_release_table_agree_on_whether_the_current_version_is_rel
     changelog_says_unreleased = "unreleased" in heading.group(1).lower()
     table_says_not_released = "not released" in row.group(1).lower()
     assert changelog_says_unreleased == table_says_not_released, (
-        "CHANGELOG marks the current version 'Unreleased' exactly when docs/project-origin.md says "
+        "CHANGELOG marks the current version 'Unreleased' exactly when docs/project/release-history.md says "
         "'Not released'; update both when it is tagged and published"
     )
     if not changelog_says_unreleased:

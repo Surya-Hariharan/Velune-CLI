@@ -142,7 +142,7 @@ Read your diffs.
 These are counted from the code. A test recounts them on every CI run and fails if they are wrong.
 
 <div align="center">
-<img src="https://raw.githubusercontent.com/Surya-Hariharan/Velune-CLI/main/docs/assets/velune-numbers.svg" alt="Counted from the repository: 19 provider adapters, 53 slash commands in 12 categories, 3 kinds of memory, 4 council skills with 6 permission profiles, 3 operating systems by 5 Python versions in CI, and 0 analytics services" width="100%">
+<img src="https://raw.githubusercontent.com/Surya-Hariharan/Velune-CLI/main/docs/assets/velune-numbers.svg" alt="Counted from the repository: 19 provider adapters, 51 slash commands in 12 categories, 3 kinds of memory, 4 council skills with 6 permission profiles, 3 operating systems by 5 Python versions in CI, and 0 analytics services" width="100%">
 </div>
 
 ## Know the limits
@@ -172,13 +172,19 @@ new terminal:
 **Updating?** Velune tells you when a release is out and can install it after you quit. To update by hand, close every
 Velune window, then run `velune update` or the installer again.
 
-The [reference](https://github.com/Surya-Hariharan/Velune-CLI/blob/main/docs/reference.md#installation) covers other install problems.
+The [installation guide](https://github.com/Surya-Hariharan/Velune-CLI/blob/main/docs/getting-started/installation.md) covers other install problems.
 
 ## Learn more
 
-- [Usage guide](https://github.com/Surya-Hariharan/Velune-CLI/blob/main/docs/usage-guide.md): how to work with Velune day to day
-- [Slash commands](https://github.com/Surya-Hariharan/Velune-CLI/blob/main/docs/slash-commands.md): every command, with examples
-- [Reference](https://github.com/Surya-Hariharan/Velune-CLI/blob/main/docs/reference.md): providers, configuration, MCP and platform support
+- [Getting started](https://github.com/Surya-Hariharan/Velune-CLI/blob/main/docs/getting-started/overview.md): install Velune and start your first session
+- [User guide](https://github.com/Surya-Hariharan/Velune-CLI/blob/main/docs/user-guide/overview.md): how to work with Velune day to day
+- [Slash commands](https://github.com/Surya-Hariharan/Velune-CLI/blob/main/docs/slash-commands/overview.md): one page for every command
+- [Terminal commands](https://github.com/Surya-Hariharan/Velune-CLI/blob/main/docs/terminal-commands/overview.md): `velune run`, `velune doctor` and the others
+- [Configuration](https://github.com/Surya-Hariharan/Velune-CLI/blob/main/docs/configuration/overview.md): providers, settings and local models
+- [Safety and data](https://github.com/Surya-Hariharan/Velune-CLI/blob/main/docs/safety-and-data/overview.md): permissions, privacy and backups
+- [Integrations](https://github.com/Surya-Hariharan/Velune-CLI/blob/main/docs/integrations/overview.md): MCP, Docker, databases and HTTP
+- [Extending](https://github.com/Surya-Hariharan/Velune-CLI/blob/main/docs/extending/overview.md): hooks, plugins, skills and your own commands
+- [Project](https://github.com/Surya-Hariharan/Velune-CLI/blob/main/docs/project/overview.md): how Velune works, its history and how to help
 - [Security](https://github.com/Surya-Hariharan/Velune-CLI/blob/main/SECURITY.md): what is protected, and what isn't
 - [Changelog](https://github.com/Surya-Hariharan/Velune-CLI/blob/main/CHANGELOG.md): what's new
 

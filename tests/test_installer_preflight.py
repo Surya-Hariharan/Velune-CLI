@@ -20,8 +20,10 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 INSTALL_SH = ROOT / "scripts" / "install.sh"
 INSTALL_PS1 = ROOT / "scripts" / "install.ps1"
+SUPPORT_PAGE = ROOT / "docs" / "getting-started" / "platform-support.md"
 SUPPORT_URL = (
-    "https://github.com/Surya-Hariharan/Velune-CLI/blob/main/docs/reference.md#platform-support"
+    "https://github.com/Surya-Hariharan/Velune-CLI/blob/main/docs/"
+    "getting-started/platform-support.md"
 )
 
 _SOURCE_ONLY = {**os.environ, "VELUNE_INSTALLER_SOURCE_ONLY": "1"}
@@ -220,18 +222,17 @@ def test_ps_host_architecture_matches_this_machine():
 def test_installers_document_the_support_page():
     assert SUPPORT_URL in INSTALL_SH.read_text(encoding="utf-8")
     assert SUPPORT_URL in INSTALL_PS1.read_text(encoding="utf-8")
-    readme = (ROOT / "docs" / "reference.md").read_text(encoding="utf-8")
-    assert "#### Platform support" in readme  # the anchor the installers point to
+    assert SUPPORT_PAGE.is_file()
 
 
 # ── Intel macOS classification (F2) ─────────────────────────────────────────
 
-README = ROOT / "docs" / "reference.md"  # the technical reference holds the support table
 
-
-def _readme_row(prefix: str) -> str:
-    rows = [ln for ln in README.read_text(encoding="utf-8").splitlines() if ln.startswith(prefix)]
-    assert len(rows) == 1, f"expected exactly one README row starting {prefix!r}"
+def _support_row(prefix: str) -> str:
+    rows = [
+        ln for ln in SUPPORT_PAGE.read_text(encoding="utf-8").splitlines() if ln.startswith(prefix)
+    ]
+    assert len(rows) == 1, f"expected exactly one support row starting {prefix!r}"
     return rows[0]
 
 
@@ -272,7 +273,7 @@ def test_intel_mac_is_still_allowed_and_install_continues(tmp_path):
 
 
 def test_readme_intel_mac_row_matches_installer_wording():
-    row = _readme_row("| macOS, Intel")
+    row = _support_row("| macOS, Intel")
     assert "**Unverified.**" in row
     assert "Rust" in row and "cryptography" in row and "uv.lock" in row
     assert "`[rag]`" in row  # optional extra called out separately from the base CLI
@@ -287,12 +288,12 @@ def test_readme_intel_mac_row_matches_installer_wording():
 
 
 def test_readme_defines_the_unverified_label():
-    text = README.read_text(encoding="utf-8")
-    assert "**Unverified**\nmeans we found a gap" in text
+    text = SUPPORT_PAGE.read_text(encoding="utf-8")
+    assert "| **Unverified** | We found a gap" in text
 
 
 def test_windows_arm64_policy_is_unchanged():
-    row = _readme_row("| **Windows on ARM64**")
+    row = _support_row("| **Windows on ARM64**")
     assert "**Unsupported.**" in row and "stops before downloading anything" in row
     assert "no Windows ARM64 wheels" in row
 
@@ -331,7 +332,7 @@ def _locked_core_native_packages_missing_intel_mac_wheel() -> list[str]:
 def test_readme_does_not_claim_intel_mac_wheels_the_lock_lacks():
     """Drift guard: the README may only call Intel macOS fully wheel-supported if uv.lock agrees."""
     missing = _locked_core_native_packages_missing_intel_mac_wheel()
-    row = _readme_row("| macOS, Intel")
+    row = _support_row("| macOS, Intel")
     if missing:
         assert "Unverified" in row and "Prebuilt wheels exist" not in row, (
             f"uv.lock has no macOS x86-64 wheel for {missing}; the README must not claim support"

@@ -420,7 +420,7 @@ def test_the_documented_exit_code_table_matches_the_enum():
 
     from velune.lifecycle.errors import category_for
 
-    text = (LIFECYCLE.parents[1] / "docs" / "lifecycle.md").read_text(encoding="utf-8")
+    text = (LIFECYCLE.parents[1] / "docs/safety-and-data/lifecycle-commands.md").read_text(encoding="utf-8")
     rows = {
         int(m.group(1)): m.group(2)
         for m in re.finditer(r"^\| (\d+) \| ([a-z_]+) \|", text, flags=re.MULTILINE)

@@ -1,0 +1,46 @@
+//! The two ways to run a model: layer by layer from the processor, or as one graph on the GPU.
+
+use contracts::Result;
+use executor::{ExpertStats, Model, Sequence};
+use planner::Plan;
+
+#[allow(clippy::large_enum_variant)] // A program has one.
+pub enum Backend {
+    Layers(Model),
+    #[cfg(feature = "gpu")]
+    Graph(executor::Graph),
+}
+
+impl Backend {
+    pub fn plan(&self) -> Plan {
+        match self {
+            Self::Layers(model) => model.plan(),
+            #[cfg(feature = "gpu")]
+            Self::Graph(graph) => graph.plan(),
+        }
+    }
+
+    pub fn expert_stats(&self) -> ExpertStats {
+        match self {
+            Self::Layers(model) => model.expert_stats(),
+            #[cfg(feature = "gpu")]
+            Self::Graph(graph) => graph.expert_stats(),
+        }
+    }
+
+    pub fn new_sequence(&self, capacity: usize) -> Result<Sequence> {
+        match self {
+            Self::Layers(model) => model.new_sequence(capacity),
+            #[cfg(feature = "gpu")]
+            Self::Graph(graph) => graph.new_sequence(capacity),
+        }
+    }
+
+    pub fn advance(&self, sequence: &mut Sequence, tokens: &[u32]) -> Result<Vec<f32>> {
+        match self {
+            Self::Layers(model) => model.advance(sequence, tokens, &mut ()),
+            #[cfg(feature = "gpu")]
+            Self::Graph(graph) => graph.advance(sequence, tokens),
+        }
+    }
+}

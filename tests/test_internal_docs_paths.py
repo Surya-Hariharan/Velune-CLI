@@ -26,39 +26,33 @@ _LINK = re.compile(r"\]\(([^)#\s]+\.md)(?:#[^)]*)?\)")
 
 
 def _docs() -> list[Path]:
-    return sorted(INTERNAL.glob("*.md"))
+    return sorted(INTERNAL.rglob("*.md"))
 
 
 def test_internal_docs_exist():
-    names = {p.name for p in _docs()}
-    assert "README.md" in names
-    assert any(n.startswith("01-") for n in names)
+    pages = [p.relative_to(INTERNAL) for p in _docs()]
+    assert Path("start-here/overview.md") in pages
+    assert not [str(p) for p in pages if len(p.parts) < 2 or p.name.lower() == "readme.md"]
 
 
-@pytest.mark.parametrize("doc", _docs(), ids=lambda p: p.name)
-def test_referenced_source_paths_exist(doc: Path):
-    text = doc.read_text(encoding="utf-8")
-    missing = sorted(
-        {
-            path
-            for path in _PATH_TOKEN.findall(text)
-            if not (ROOT / path).exists()
-            # Paths in docs that explicitly describe a missing/removed file are listed below.
-            and path not in _KNOWN_ABSENT
-        }
-    )
-    assert not missing, f"{doc.name} references files that do not exist: {missing}"
+def test_referenced_source_paths_exist():
+    missing = {
+        f"{doc.relative_to(INTERNAL).as_posix()}: {path}"
+        for doc in _docs()
+        for path in _PATH_TOKEN.findall(doc.read_text(encoding="utf-8"))
+        if path not in _KNOWN_ABSENT and not (ROOT / path).exists()
+    }
+    assert not missing, f"these pages name files that do not exist: {sorted(missing)}"
 
 
-@pytest.mark.parametrize("doc", _docs(), ids=lambda p: p.name)
-def test_cross_links_between_internal_docs_resolve(doc: Path):
-    text = doc.read_text(encoding="utf-8")
-    broken = [
-        target
-        for target in _LINK.findall(text)
+def test_links_between_internal_docs_resolve():
+    broken = {
+        f"{doc.relative_to(INTERNAL).as_posix()}: {target}"
+        for doc in _docs()
+        for target in _LINK.findall(doc.read_text(encoding="utf-8"))
         if not target.startswith(("http://", "https://")) and not (doc.parent / target).exists()
-    ]
-    assert not broken, f"{doc.name} has broken links: {broken}"
+    }
+    assert not broken, f"broken links: {sorted(broken)}"
 
 
 # Files the internal docs name on purpose while saying they do NOT exist.
