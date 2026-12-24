@@ -453,7 +453,8 @@ stops new promotions and keeps the host copy. Other experts use the frequency-aw
 original file. The working set warning compares one token's upper bound with both budgets.
 Actual reuse depends on routing. Check `device_hits`, `device_forwards` and `device_fallbacks`.
 Each GPU expert uses two dispatches. The first pairs the gate and up projections and applies SiLU.
-The second computes the down projection. CPU single-row Q4_K and Q6_K pairs with matching
+The second computes the down projection. For batches of at least four inputs, a workgroup
+reuses each unpacked weight for four rows. A partial final group accesses only live rows. CPU single-row Q4_K and Q6_K pairs with matching
 formats also share the input traversal. Other CPU pairs use the separate matrix paths.
 GPU scratch buffers return to a per-device pool after readback and unmapping. At most two
 idle workspaces totaling 128 MiB are retained. The final resident group can run while the

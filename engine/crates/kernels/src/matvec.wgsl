@@ -73,3 +73,49 @@ fn main(@builtin(workgroup_id) group:vec3<u32>, @builtin(local_invocation_index)
         y[group.y*shape.y+group.x]=value;
     }
 }
+
+// Four independent input rows share each unpacked weight. Preserve the
+// single-row kernel's eight partial sums and lane reduction order per row.
+var<workgroup> prompt_gate: array<vec4<f32>,8>;
+var<workgroup> prompt_up: array<vec4<f32>,8>;
+
+@compute @workgroup_size(8)
+fn prompt(@builtin(workgroup_id) group:vec3<u32>,
+          @builtin(num_workgroups) groups:vec3<u32>,
+          @builtin(local_invocation_index) lane:u32) {
+    let up_mode = shape.w & 65535u;
+    let tail = shape.w >> 16u;
+    let live = select(4u, tail, tail != 0u && group.y+1u == groups.y);
+    let start = group.y*4u;
+    var gate = vec4<f32>(0.0);
+    var up = vec4<f32>(0.0);
+    for (var i = lane; i < shape.x; i += 8u) {
+        let offset = start*shape.x+i;
+        var inputs = vec4<f32>(x[offset], 0.0, 0.0, 0.0);
+        if live > 1u { inputs.y = x[offset+shape.x]; }
+        if live > 2u { inputs.z = x[offset+2u*shape.x]; }
+        if live > 3u { inputs.w = x[offset+3u*shape.x]; }
+        let element = group.x*shape.x+i;
+        gate += inputs * weight(false, shape.z, element);
+        if up_mode != 0u {
+            up += inputs * weight(true, up_mode-1u, element);
+        }
+    }
+    prompt_gate[lane] = gate;
+    prompt_up[lane] = up;
+    workgroupBarrier();
+    if lane == 0u {
+        var a = vec4<f32>(0.0);
+        var b = vec4<f32>(0.0);
+        for (var i=0u; i<8u; i++) {
+            a += prompt_gate[i];
+            b += prompt_up[i];
+        }
+        if up_mode != 0u {
+            a = a * (vec4<f32>(1.0) / (vec4<f32>(1.0) + exp(-a))) * b;
+        }
+        for (var row=0u; row<live; row++) {
+            y[(start+row)*shape.y+group.x] = a[row];
+        }
+    }
+}

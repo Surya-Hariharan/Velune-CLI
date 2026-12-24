@@ -17,6 +17,7 @@ pub struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
     pipeline: wgpu::ComputePipeline,
+    tiled: wgpu::ComputePipeline,
     pub name: String,
     monitor: Option<monitor::Monitor>,
     stats: Cell<GpuStats>,
@@ -63,14 +64,18 @@ impl Gpu {
                 .map_err(failure)?;
         device.push_error_scope(wgpu::ErrorFilter::Validation);
         let module = device.create_shader_module(wgpu::include_wgsl!("matvec.wgsl"));
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("packed projection"),
-            layout: None,
-            module: &module,
-            entry_point: Some("main"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
+        let compile = |entry| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("packed projection"),
+                layout: None,
+                module: &module,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        let pipeline = compile("main");
+        let tiled = compile("prompt");
         if let Some(err) = pollster::block_on(device.pop_error_scope()) {
             return Err(failure(err));
         }
@@ -78,6 +83,7 @@ impl Gpu {
             device,
             queue,
             pipeline,
+            tiled,
             monitor: monitor::Monitor::open(&info),
             name: info.name,
             stats: Cell::default(),
@@ -309,6 +315,14 @@ impl Gpu {
         let mut dimensions = m.shape;
         // Zero denotes a plain projection. Encoding zero is a valid F32 matrix.
         dimensions[3] = up.map_or(0, |matrix| matrix.shape[2] + 1);
+        // The high bits encode only the last tile size. The uniform cache
+        // need not grow with every distinct prompt length.
+        let (pipeline, groups) = if count >= 4 {
+            dimensions[3] |= (count % 4) << 16;
+            (&self.tiled, count.div_ceil(4))
+        } else {
+            (&self.pipeline, count)
+        };
         let shape = self.dimensions(dimensions);
         let buffers = [&m.weights, input, output, &shape, &up.unwrap_or(m).weights];
         let entries: Vec<_> = buffers
@@ -321,13 +335,13 @@ impl Gpu {
             .collect();
         let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
-            layout: &self.pipeline.get_bind_group_layout(0),
+            layout: &pipeline.get_bind_group_layout(0),
             entries: &entries,
         });
         let mut pass = encoder.begin_compute_pass(&Default::default());
-        pass.set_pipeline(&self.pipeline);
+        pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &group, &[]);
-        pass.dispatch_workgroups(m.shape[1], count, 1);
+        pass.dispatch_workgroups(m.shape[1], groups, 1);
     }
 
     fn submit(&self, encoder: wgpu::CommandEncoder, work: Workspace, len: u64) -> Pending {
@@ -501,7 +515,7 @@ mod tests {
                 .collect(),
         )
         .unwrap();
-        for rows in [1, 3] {
+        for rows in [1, 3, 4, 5, 6, 7, 8, 255, 256] {
             let x = (0..256 * rows)
                 .map(|n| (n % 7) as f32 / 128.)
                 .collect::<Vec<_>>();
