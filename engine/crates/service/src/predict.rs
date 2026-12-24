@@ -38,6 +38,7 @@ pub(crate) struct Runtime {
     pub(crate) model: Model,
     pub(crate) tokenizer: Option<crate::tokenizer::Tokenizer>,
     device: Option<String>,
+    staging: u64,
     available: u64,
     load_seconds: f64,
 }
@@ -74,12 +75,22 @@ impl Runtime {
             None
         };
         let available = Memory::measure()?.available(&limits)?;
+        // Leave space for one queued batch and a submitted group, on top
+        // of the general allocator margin. Never borrow the system reserve.
+        #[cfg(feature = "gpu")]
+        let staging = if gpu_mib.is_some() {
+            2 * kernels::gpu::UPLOAD_BATCH
+        } else {
+            0
+        };
+        #[cfg(not(feature = "gpu"))]
+        let staging = 0;
         let budget = plan_prompt(
             &spec,
             capacity as u64,
             prompt as u64,
             rayon::current_num_threads() as u64,
-            available,
+            available.saturating_sub(staging),
         )?;
         drop(spec);
         let model = Model::load(file, budget, limits)?;
@@ -120,6 +131,7 @@ impl Runtime {
             model,
             device,
             available,
+            staging,
             load_seconds,
         })
     }
@@ -194,7 +206,8 @@ impl Runtime {
             },
             "memory": {
                 "available": self.available,
-                "planned": memory.total(),
+                "planned": memory.total() + self.staging,
+                "host_upload_reserve": self.staging,
                 "tokens_per_step": memory.workload.tokens_per_step,
                 "threads": memory.workload.threads,
                 "weights": memory.weights,
@@ -258,6 +271,7 @@ fn profile(a: &executor::ExpertStats, b: &executor::ExpertStats) -> Value {
         "device_uploads":b.device_uploads-a.device_uploads,
         "device_submissions":b.device_submissions-a.device_submissions,
         "gpu_submissions":b.gpu.submissions-a.gpu.submissions,
+        "upload_flushes":b.gpu.upload_flushes-a.gpu.upload_flushes,
         "gpu_buffer_creations":b.gpu.buffer_creations-a.gpu.buffer_creations,
         "gpu_weight_upload_bytes":b.gpu.weight_upload_bytes-a.gpu.weight_upload_bytes,
         "gpu_weight_upload_seconds":(b.gpu.weight_upload-a.gpu.weight_upload).as_secs_f64(),
@@ -275,6 +289,8 @@ fn device_memory(stats: &executor::ExpertStats) -> Value {
     }
     json!({
         "weight_limit":plan.weights,
+        "pending_weight_bytes":stats.gpu.pending_weight_bytes,
+        "peak_pending_weight_bytes":stats.gpu.peak_pending_weight_bytes,
         "overhead_allowance":plan.allowance,
         "pooled_workspace_bytes":stats.pooled_bytes,
         "packed_bytes": stats.device_bytes+stats.shared_bytes,

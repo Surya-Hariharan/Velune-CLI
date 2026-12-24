@@ -4,6 +4,9 @@
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct GpuStats {
     pub submissions: u64,
+    pub upload_flushes: u64,
+    pub pending_weight_bytes: u64,
+    pub peak_pending_weight_bytes: u64,
     pub buffer_creations: u64,
     pub weight_upload_bytes: u64,
     pub activation_upload_bytes: u64,

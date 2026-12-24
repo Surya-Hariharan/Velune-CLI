@@ -10,6 +10,9 @@ use wgpu::{Buffer, BufferUsages as Usage};
 pub use workspace::Pending;
 use workspace::Workspace;
 
+/// Maximum packed weight payload queued without a submission.
+pub const UPLOAD_BATCH: u64 = 32 << 20;
+
 pub struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -114,6 +117,28 @@ impl Gpu {
             })
     }
 
+    /// A CPU prompt can enqueue weights for many layers without any shader
+    /// dispatch. Submit those copies explicitly so their staging can retire.
+    pub fn flush_uploads(&self) -> Result<()> {
+        if self.stats.get().pending_weight_bytes == 0 {
+            return Ok(());
+        }
+        let start = Instant::now();
+        self.queue.submit([]);
+        self.record(|s| {
+            s.submissions += 1;
+            s.upload_flushes += 1;
+            s.submit += start.elapsed();
+        });
+        let wait = Instant::now();
+        self.device.poll(wgpu::PollType::Wait).map_err(failure)?;
+        self.record(|s| {
+            s.wait += wait.elapsed();
+            s.pending_weight_bytes = 0;
+        });
+        Ok(())
+    }
+
     pub fn upload(&self, m: &Matrix) -> Result<Resident> {
         let (cols, rows) = (m.columns(), m.rows());
         let (bytes, encoding) = m.packed_data();
@@ -127,15 +152,52 @@ impl Gpu {
                 "GPU projection exceeds device limits",
             ));
         }
+        let size = m.device_bytes();
+        if self.stats.get().pending_weight_bytes + size > UPLOAD_BATCH {
+            self.flush_uploads()?;
+        }
         self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let started = Instant::now();
-        let weights = self.buffer(bytes, Usage::STORAGE);
-        self.record(|s| {
-            s.weight_upload_bytes += bytes.len() as u64;
-            s.weight_upload += started.elapsed();
-        });
+        let weights = if size <= UPLOAD_BATCH {
+            self.buffer(bytes, Usage::STORAGE)
+        } else {
+            self.record(|s| s.buffer_creations += 1);
+            self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size,
+                usage: Usage::STORAGE | Usage::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
         if let Some(err) = pollster::block_on(self.device.pop_error_scope()) {
             return Err(failure(err));
+        }
+        self.record(|s| s.weight_upload += started.elapsed());
+        for (index, part) in bytes.chunks(UPLOAD_BATCH as usize).enumerate() {
+            if index != 0 {
+                self.flush_uploads()?;
+            }
+            let start = Instant::now();
+            if size > UPLOAD_BATCH {
+                let offset = index as u64 * UPLOAD_BATCH;
+                let aligned = part.len() / 4 * 4;
+                if aligned != 0 {
+                    self.queue.write_buffer(&weights, offset, &part[..aligned]);
+                }
+                if aligned < part.len() {
+                    let mut last = [0; 4];
+                    last[..part.len() - aligned].copy_from_slice(&part[aligned..]);
+                    self.queue
+                        .write_buffer(&weights, offset + aligned as u64, &last);
+                }
+            }
+            self.record(|s| {
+                s.weight_upload_bytes += part.len() as u64;
+                s.weight_upload += start.elapsed();
+                s.pending_weight_bytes += part.len().next_multiple_of(4) as u64;
+                s.peak_pending_weight_bytes =
+                    s.peak_pending_weight_bytes.max(s.pending_weight_bytes);
+            });
         }
         Ok(Resident {
             weights,
@@ -271,6 +333,7 @@ impl Gpu {
     fn submit(&self, encoder: wgpu::CommandEncoder, work: Workspace, len: u64) -> Pending {
         let start = Instant::now();
         self.queue.submit([encoder.finish()]);
+        self.record(|s| s.pending_weight_bytes = 0);
         self.record(|s| {
             s.submissions += 1;
             s.submit += start.elapsed();
@@ -316,6 +379,23 @@ impl Gpu {
 mod tests {
     use super::*;
     use artifacts::Encoding;
+
+    #[test]
+    #[ignore = "requires a discrete GPU"]
+    fn oversized_upload_preserves_unaligned_final_half() {
+        let gpu = Gpu::open().unwrap();
+        let n = 4097;
+        let mut bytes = vec![0; n * n * 2];
+        bytes[n * n * 2 - 2..].copy_from_slice(&0x3c00u16.to_le_bytes());
+        let matrix = Matrix::new(Encoding::F16, n, n, bytes).unwrap();
+        let resident = gpu.upload(&matrix).unwrap();
+        assert_eq!(gpu.stats().peak_pending_weight_bytes, UPLOAD_BATCH);
+        assert_eq!(gpu.stats().upload_flushes, 1);
+        let output = gpu.multiply(&resident, &vec![1.0; n]).unwrap();
+        assert_eq!(output[n - 1], 1.0);
+        assert!(output[..n - 1].iter().all(|v| *v == 0.0));
+        assert_eq!(gpu.stats().pending_weight_bytes, 0);
+    }
 
     #[test]
     #[ignore = "requires a discrete GPU"]

@@ -462,6 +462,14 @@ Resident experts from a layer share a GPU submission and readback in groups of u
 and 256 routed rows. Compare `device_submissions` with `device_forwards`. With the default policy,
 each newly promoted expert runs separately on its first use. Routing and attention run on CPU.
 
+GPU runs reserve 64 MiB of host capacity for transfers before sizing the expert cache.
+Queued weight data is limited to 32 MiB per batch. CPU-only promotions are submitted
+and drained at layer boundaries, including after errors. Larger matrices are copied in
+chunks. The phase counters include upload-only submissions in `gpu_submissions` and
+report them separately in `upload_flushes`. The device report includes current and peak
+queued weight bytes. Temporary driver allocations and process memory sampling can still
+produce short excursions above the host target.
+
 The weight limit counts packed matrices. Temporary workspaces, allocator blocks and driver memory
 consume additional space. On an unambiguous NVIDIA adapter the engine uses NVML to check admission
 and sample free VRAM between layers. Crossing the 15% reserve or losing an established reading releases

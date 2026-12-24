@@ -229,8 +229,12 @@ impl Model {
             let state = &mut sequence.layers[index];
             #[cfg(feature = "gpu")]
             self.experts.borrow_mut().check_device();
-            self.run_layer(layer, index, &mut x, position, state, observer)
-                .at(format_args!("layer {index}"))?;
+            let result = self.run_layer(layer, index, &mut x, position, state, observer);
+            // Retire CPU-only promotions, including partially uploaded layers
+            // on the rollback path. Preserve the first execution error.
+            #[cfg(feature = "gpu")]
+            let result = result.and(self.experts.borrow().flush_uploads());
+            result.at(format_args!("layer {index}"))?;
         }
         let logits = self.score_last_token(&x)?;
         self.experts.borrow_mut().check_pressure()?;

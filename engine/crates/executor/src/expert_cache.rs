@@ -221,6 +221,7 @@ impl ExpertCache {
             resident.insert(id, expert);
             self.stats.shared_bytes += bytes;
         }
+        gpu.flush_uploads()?;
         self.stats.device_budget = budget - self.stats.shared_bytes;
         let remaining = distribute(self.stats.device_budget, layers);
         self.stats.device_slots = remaining.iter().sum();
@@ -297,6 +298,14 @@ impl ExpertCache {
         self.drain_reads();
         self.readers.truncate(depth);
         self.depth = depth;
+        Ok(())
+    }
+
+    #[cfg(feature = "gpu")]
+    pub fn flush_uploads(&self) -> Result<()> {
+        if let Some(bank) = &self.device {
+            bank.gpu.flush_uploads()?;
+        }
         Ok(())
     }
 
@@ -502,6 +511,8 @@ impl ExpertCache {
         }
         // Convert all reservations to evictable entries before measuring.
         self.drain_reads();
+        #[cfg(feature = "gpu")]
+        self.flush_uploads()?;
         self.reclaim(Memory::measure)?;
         self.next_check = Instant::now() + Duration::from_millis(250);
         Ok(())
@@ -509,6 +520,20 @@ impl ExpertCache {
 
     fn reclaim(&mut self, mut measure: impl FnMut() -> Result<Memory>) -> Result<()> {
         let mut headroom = measure()?.headroom(&self.limits)?;
+        // Preserve transfer credit after a late resize too. Sampling RSS already
+        // includes the driver and any outstanding submitted activation buffers.
+        #[cfg(feature = "gpu")]
+        if self.device.is_some() {
+            let spare = 2 * kernels::gpu::UPLOAD_BATCH;
+            let target = (i128::from(self.used) + headroom - i128::from(spare)).max(0) as u64;
+            if target < self.used {
+                self.trim_to(target);
+                headroom = measure()?.headroom(&self.limits)?;
+            }
+            if headroom >= 0 {
+                headroom = (headroom - i128::from(spare)).max(0);
+            }
+        }
         let room = (i128::from(self.used) + headroom).clamp(0, i128::from(u64::MAX)) as u64;
         if room >= self.limit {
             // Require a full second of healthy samples and leave spare room for
