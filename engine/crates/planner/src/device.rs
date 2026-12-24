@@ -29,7 +29,15 @@ impl DevicePlan {
     pub fn new(weights: u64, initial: Option<DeviceReading>) -> Result<Self> {
         // Hardware/driver overhead varied with weight volume in local trials.
         // This is an admission estimate. Live readings still govern growth.
-        let allowance = (512 << 20).max(weights.div_ceil(3));
+        Self::with_allowance(weights, (512 << 20).max(weights.div_ceil(3)), initial)
+    }
+
+    /// For a caller that knows how much device memory it needs besides the weights.
+    pub fn with_allowance(
+        weights: u64,
+        allowance: u64,
+        initial: Option<DeviceReading>,
+    ) -> Result<Self> {
         if let Some(reading) = initial
             && weights
                 .checked_add(allowance)
