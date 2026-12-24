@@ -53,14 +53,21 @@ pub fn softmax(scores: &mut [f32]) {
 
 /// Positions of the `count` largest scores, best first. Equal scores keep the lower position.
 pub fn top_k(scores: &[f32], count: usize) -> Vec<usize> {
-    let mut order: Vec<usize> = (0..scores.len()).collect();
-    let compare = |&a: &usize, &b: &usize| scores[b].total_cmp(&scores[a]).then(a.cmp(&b));
-    if count < order.len() {
-        order.select_nth_unstable_by(count, compare);
-        order.truncate(count);
+    // Few scores enter this list, so one pass beats sorting positions.
+    let mut best: Vec<usize> = Vec::with_capacity(count.min(scores.len()) + 1);
+    for (index, score) in scores.iter().enumerate() {
+        if best.len() == count
+            && best
+                .last()
+                .is_none_or(|&last| score.total_cmp(&scores[last]).is_le())
+        {
+            continue;
+        }
+        let place = best.partition_point(|&other| scores[other].total_cmp(score).is_ge());
+        best.insert(place, index);
+        best.truncate(count);
     }
-    order.sort_unstable_by(compare);
-    order
+    best
 }
 
 pub fn all_finite(values: &[f32]) -> bool {
