@@ -69,8 +69,8 @@ fn sizes_match_a_calculation_by_hand() {
     assert_eq!(plan.weights, all_tensors - ALL_EXPERTS);
     // Two attention layers: keys and values of 2 heads x 4 numbers, for 20 tokens.
     let attention = 2 * 2 * (2 * 4) * 20 * 4;
-    // Two short convolutions: 2 earlier tokens of 16 numbers, and their checkpoint.
-    let convolution = 2 * 2 * (2 * 16) * 4;
+    // Two short convolutions: 2 earlier tokens of 16 numbers, their checkpoint and their mark.
+    let convolution = 2 * 3 * (2 * 16) * 4;
     assert_eq!(plan.history, attention + convolution);
     assert_eq!(plan.experts, ALL_EXPERTS, "never more than there is");
 }

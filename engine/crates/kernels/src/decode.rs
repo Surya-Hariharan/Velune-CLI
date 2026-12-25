@@ -39,8 +39,7 @@ fn decode_f16(packed: &[u8], values: &mut [f32]) {
 ///
 /// There are 8 groups of 32 values. The 12 bytes hold a 6-bit scale and a 6-bit offset for each
 /// group, and the 128 bytes hold the 4-bit values. `value = scale * number - offset`.
-#[inline]
-pub(crate) fn decode_q4_k(packed: &[u8], values: &mut [f32]) {
+fn decode_q4_k(packed: &[u8], values: &mut [f32]) {
     let blocks = packed.as_chunks::<144>().0;
     for (block, values) in blocks.iter().zip(values.as_chunks_mut::<256>().0) {
         let block_scale = f16_to_f32([block[0], block[1]]);
@@ -70,7 +69,7 @@ pub(crate) fn decode_q4_k(packed: &[u8], values: &mut [f32]) {
 ///
 /// The first four scales and offsets are the low 6 bits of bytes 0-3 and 4-7. The last four have
 /// their low 4 bits in bytes 8-11 and their top 2 bits in the unused top bits of bytes 0-7.
-fn q4_k_groups(bytes: &[u8; 12]) -> ([u8; 8], [u8; 8]) {
+pub(crate) fn q4_k_groups(bytes: &[u8; 12]) -> ([u8; 8], [u8; 8]) {
     let mut scales = [0; 8];
     let mut offsets = [0; 8];
     for i in 0..4 {
@@ -86,8 +85,7 @@ fn q4_k_groups(bytes: &[u8; 12]) -> ([u8; 8], [u8; 8]) {
 ///
 /// There are 16 groups of 16 values. The 128 bytes hold the low 4 bits of each value and the 64
 /// bytes hold the top 2 bits. `value = scale * group scale * (number - 32)`.
-#[inline]
-pub(crate) fn decode_q6_k(packed: &[u8], values: &mut [f32]) {
+fn decode_q6_k(packed: &[u8], values: &mut [f32]) {
     let blocks = packed.as_chunks::<210>().0;
     for (block, values) in blocks.iter().zip(values.as_chunks_mut::<256>().0) {
         let block_scale = f16_to_f32([block[208], block[209]]);
@@ -116,58 +114,8 @@ pub(crate) fn decode_q6_k(packed: &[u8], values: &mut [f32]) {
     }
 }
 
-/// Direct packed dot products keep the eight reduction lanes in the same order
-/// as the reference dot, without writing a temporary block of 256 floats.
-#[inline(always)]
-pub(crate) fn dot_q4_k(b: &[u8; 144], x: &[f32; 256], sums: &mut [f32; 8]) {
-    let d = f16_to_f32([b[0], b[1]]);
-    let m = f16_to_f32([b[2], b[3]]);
-    let (scales, mins) = q4_k_groups(b[4..16].try_into().unwrap());
-    for g in 0..8 {
-        let scale = d * f32::from(scales[g]);
-        let offset = m * f32::from(mins[g]);
-        let shift = 4 * (g % 2);
-        let start = 16 + 32 * (g / 2);
-        let packed = &b[start..start + 32];
-        for (bytes, input) in packed
-            .as_chunks::<8>()
-            .0
-            .iter()
-            .zip(x[g * 32..][..32].as_chunks::<8>().0)
-        {
-            for lane in 0..8 {
-                let value = scale * f32::from((bytes[lane] >> shift) & 15) - offset;
-                sums[lane] += value * input[lane];
-            }
-        }
-    }
-}
-
-#[inline(always)]
-pub(crate) fn dot_q6_k(b: &[u8; 210], x: &[f32; 256], sums: &mut [f32; 8]) {
-    let d = f16_to_f32([b[208], b[209]]);
-    for g in 0..16 {
-        let scale = d * f32::from(b[192 + g] as i8);
-        let quarter = (g / 2) % 4;
-        let low_shift = 4 * (quarter / 2);
-        let high_shift = 2 * quarter;
-        let lo = 64 * (g / 8) + 16 * (g % 4);
-        let hi = 128 + 32 * (g / 8) + 16 * (g % 2);
-        let low = &b[lo..lo + 16];
-        let high = &b[hi..hi + 16];
-        let input = &x[16 * g..][..16];
-        for start in [0, 8] {
-            for (lane, sum) in sums.iter_mut().enumerate() {
-                let i = start + lane;
-                let bits = ((low[i] >> low_shift) & 15) | (((high[i] >> high_shift) & 3) << 4);
-                *sum += (scale * f32::from(bits as i8 - 32)) * input[i];
-            }
-        }
-    }
-}
-
 /// Converts a 16-bit fraction: 1 sign bit, 5 exponent bits and 10 mantissa bits.
-fn f16_to_f32(bytes: [u8; 2]) -> f32 {
+pub(crate) fn f16_to_f32(bytes: [u8; 2]) -> f32 {
     let bits = u32::from(u16::from_le_bytes(bytes));
     let sign = (bits >> 15) << 31;
     let exponent = (bits >> 10) & 0x1f;

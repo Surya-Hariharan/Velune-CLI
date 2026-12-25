@@ -32,9 +32,12 @@ class Worker:
     def __init__(self, command):
         self.command = command
         self.child = None
+        # Whether the last request still has records to read.
+        self.busy = False
 
     def close(self):
         child, self.child = self.child, None
+        self.busy = False
         if child is not None:
             if child.poll() is None:
                 child.kill()
@@ -42,11 +45,22 @@ class Worker:
             child.stdin.close()
             child.stdout.close()
 
+    def send(self, line):
+        self.child.stdin.write(line)
+        self.child.stdin.flush()
+
     def read(self):
-        line = self.child.stdout.readline(8 * MAX_RECORD)
-        if not line.endswith(b"\n"):
-            raise OSError("worker closed")
-        return json.loads(line)
+        try:
+            line = self.child.stdout.readline(8 * MAX_RECORD)
+            if not line.endswith(b"\n"):
+                raise OSError("worker closed")
+            event = json.loads(line)
+        except (OSError, ValueError, RecursionError):
+            self.close()
+            raise
+        if "error" in event or event.get("done"):
+            self.busy = False
+        return event
 
     def start(self):
         if self.child is not None and self.child.poll() is None:
@@ -54,17 +68,25 @@ class Worker:
         self.close()
         self.child = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         if self.read().get("ready") is not True:
+            self.close()
             raise OSError("worker unavailable")
 
     def events(self, body):
         self.start()
-        self.child.stdin.write(body)
-        self.child.stdin.flush()
-        while True:
-            event = self.read()
-            yield event
-            if "error" in event or event.get("done"):
-                return
+        self.busy = True
+        self.send(body)
+        while self.busy:
+            yield self.read()
+
+    def cancel(self):
+        """Stops a request nobody waits for. The worker keeps its model and the conversation."""
+        try:
+            if self.busy:
+                self.send(b'{"cancel":true}\n')
+            while self.busy:
+                self.read()
+        except (OSError, ValueError, RecursionError):
+            self.close()
 
 
 def handler(worker, secret, alias):
@@ -144,7 +166,7 @@ def handler(worker, secret, alias):
                 self.respond(body, stream)
             except (OSError, ValueError, RecursionError):
                 # A disconnected client must never leave output for the next request.
-                worker.close()
+                worker.cancel()
                 if not getattr(self, "started", False):
                     self.reply(503, {"error": {"message": "Chat worker unavailable"}})
 
@@ -237,10 +259,8 @@ def main():
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--context", type=int, default=2048)
     parser.add_argument("--memory-mib", type=int, default=3000)
-    parser.add_argument("--gpu-mib", type=int, default=0)
-    parser.add_argument("--gpu-shared", action="store_true")
-    parser.add_argument("--gpu-graph", action="store_true")
-    parser.add_argument("--gpu-placement", choices=["first", "prompt", "prompt-cpu", "adaptive"])
+    parser.add_argument("--gpu-graph", action="store_true", help="Run the model on the GPU")
+    parser.add_argument("--gpu-mib", type=int, default=0, help="Lower the limit for GPU weights")
     parser.add_argument("--threads", type=int)
     parser.add_argument("--prefetch", choices=["off", "on", "1", "2", "3", "4"])
     parser.add_argument(
@@ -261,8 +281,10 @@ def main():
         )
     if not 0 <= args.gpu_mib < 2**32:
         parser.error("GPU budget must be a nonnegative 32-bit integer")
-    if (args.gpu_shared or args.gpu_placement or args.gpu_graph) and not args.gpu_mib:
-        parser.error("--gpu-shared, --gpu-placement and --gpu-graph require --gpu-mib")
+    if args.gpu_mib and not args.gpu_graph:
+        parser.error("--gpu-mib requires --gpu-graph")
+    if args.tuning and args.gpu_graph:
+        parser.error("--tuning is measured without the GPU, so it cannot be used with --gpu-graph")
     if args.threads is not None and args.threads < 1:
         parser.error("--threads must be positive")
     command = [
@@ -274,12 +296,8 @@ def main():
     ]
     if args.gpu_mib:
         command.append(f"--gpu-mib={args.gpu_mib}")
-    if args.gpu_shared:
-        command.append("--gpu-shared=on")
     if args.gpu_graph:
         command.append("--gpu-graph=on")
-    if args.gpu_placement:
-        command.append(f"--gpu-placement={args.gpu_placement}")
     if args.threads is not None:
         command.append(f"--threads={args.threads}")
     if args.prefetch:

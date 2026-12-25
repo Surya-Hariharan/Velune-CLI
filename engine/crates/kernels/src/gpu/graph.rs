@@ -3,7 +3,7 @@
 
 use contracts::{EngineError, Result};
 
-use super::resident::{Buffer, Compute, Step};
+use super::resident::{Buffer, Compute, Step, unroll};
 
 /// Tokens in the step and tokens before it, see [`Compute::uniform`].
 pub type Now = Buffer;
@@ -32,10 +32,14 @@ impl Compute {
         self.step("norm", source, &constants, &[x, weight, y, now], 1)
     }
 
-    /// Normalizes each head and rotates it by `turns`. `store` writes behind all earlier tokens.
+    /// Normalizes each head and rotates it by `turns`. Without a `weight` it only rotates, and as
+    /// [`Rotation::adjacent`] does. `store` writes behind all earlier tokens.
+    ///
+    /// [`Rotation::adjacent`]: crate::Rotation::adjacent
     pub fn heads(
         &self,
-        [x, weight, turns, y]: [&Buffer; 4],
+        [x, turns, y]: [&Buffer; 3],
+        weight: Option<&Buffer>,
         now: &Now,
         [heads, width]: [usize; 2],
         epsilon: f32,
@@ -47,9 +51,11 @@ impl Compute {
             ("HALF", (width / 2) as f64),
             ("EPSILON", f64::from(epsilon)),
             ("STORE", f64::from(u8::from(store))),
+            ("PLAIN", f64::from(u8::from(weight.is_none()))),
         ];
         let source = include_str!("shaders/heads.wgsl");
-        let buffers = [x, weight, turns, y, now];
+        let ones = self.values(&vec![1.0; width])?;
+        let buffers = [x, weight.unwrap_or(&ones), turns, y, now];
         self.step("heads", source, &constants, &buffers, heads as u32)
     }
 
@@ -70,10 +76,30 @@ impl Compute {
         [heads, shared, width]: [usize; 3],
     ) -> Result<Step> {
         multiple(width, 4)?;
-        let source = unroll(include_str!("shaders/attend.wgsl"), width / 4);
+        let quads = width / 4;
+        let source = include_str!("shaders/attend.wgsl");
+        let source = unroll(source, quads).replace("QUADS", &format!("{quads}u"));
         let constants = [("HEADS", heads as f64), ("SHARED", shared as f64)];
         let buffers = [queries, keys, values, y, now];
         self.step("attend", &source, &constants, &buffers, heads as u32)
+    }
+
+    /// The same for a step of several tokens.
+    pub fn attend_many(
+        &self,
+        [queries, keys, values, y]: [&Buffer; 4],
+        now: &Now,
+        [heads, shared, width]: [usize; 3],
+    ) -> Result<Step> {
+        multiple(width, 4)?;
+        multiple(32, heads / shared)?;
+        let quads = width / 4;
+        let source = include_str!("shaders/attend_many.wgsl");
+        let source = unroll(source, quads).replace("QUADS", &format!("{quads}u"));
+        let constants = [("HEADS", heads as f64), ("SHARED", shared as f64)];
+        let buffers = [queries, keys, values, y, now];
+        let step = self.step("attend", &source, &constants, &buffers, shared as u32)?;
+        Ok(step.shared_by((32 * shared / heads) as u32))
     }
 
     /// The short convolution's sum. `before` and `after` are the state of two steps in a row.
@@ -118,19 +144,6 @@ impl Compute {
         let groups = (width / GROUP) as u32;
         self.step("combine", source, &constants, &[parts, x], groups)
     }
-}
-
-/// Repeats the lines that start with `EACH`, see `attend.wgsl`.
-fn unroll(source: &str, quads: usize) -> String {
-    let mut out = String::new();
-    for line in source.lines() {
-        match line.trim_start().strip_prefix("EACH ") {
-            Some(line) => (0..quads).for_each(|i| out += &line.replace('$', &i.to_string())),
-            None => out += line,
-        }
-        out.push('\n');
-    }
-    out.replace("QUADS", &format!("{quads}u"))
 }
 
 fn multiple(width: usize, of: usize) -> Result<()> {
@@ -197,14 +210,27 @@ mod tests {
     #[ignore = "requires a discrete GPU"]
     fn attention_matches_the_processor() {
         let gpu = Compute::open().unwrap();
-        let (heads, shared, width, tokens) = (4, 2, 64, 3);
-        for position in [0usize, 1, 40, 5000] {
+        let (heads, shared, width) = (4, 2, 64);
+        // Several tokens take the other shader too, sixteen in each group.
+        for (position, tokens, normalized) in [
+            (0usize, 3, true),
+            (1, 3, true),
+            (40, 3, true),
+            (40, 3, false),
+            (5000, 3, true),
+            (0, 1, true),
+            (40, 37, true),
+        ] {
             let total = position + tokens;
             let rotation = Rotation::new(width, 5e6);
             let place = |x: &mut [f32], count: usize, weight: &[f32]| {
                 for (index, head) in x.chunks_exact_mut(width).enumerate() {
-                    rms_norm(head, weight, 1e-5);
-                    rotation.apply(head, position + index / count);
+                    if normalized {
+                        rms_norm(head, weight, 1e-5);
+                        rotation.apply(head, position + index / count);
+                    } else {
+                        rotation.adjacent(head, position + index / count);
+                    }
                 }
             };
             let (query_weight, key_weight) = (noise(width, 3), noise(width, 4));
@@ -251,16 +277,19 @@ mod tests {
             let placed = gpu.numbers(raw_queries.len()).unwrap();
             let y = gpu.numbers(raw_queries.len()).unwrap();
             let input = |values: &[f32]| gpu.values(values).unwrap();
+            let weight = |values: &[f32]| normalized.then(|| input(values));
             let steps = [
                 gpu.heads(
-                    [&input(&raw_queries), &input(&query_weight), &turns, &placed],
+                    [&input(&raw_queries), &turns, &placed],
+                    weight(&query_weight).as_ref(),
                     &now,
                     [heads, width],
                     1e-5,
                     false,
                 ),
                 gpu.heads(
-                    [&input(&raw_keys), &input(&key_weight), &turns, &keys],
+                    [&input(&raw_keys), &turns, &keys],
+                    weight(&key_weight).as_ref(),
                     &now,
                     [shared, width],
                     1e-5,
@@ -274,6 +303,13 @@ mod tests {
             let mut actual = vec![0.0; expected.len()];
             gpu.read(&work, &y, &mut actual).unwrap();
             assert_near(&actual, &expected, 5e-6);
+
+            let y = gpu.numbers(raw_queries.len()).unwrap();
+            let many = gpu.attend_many([&placed, &keys, &values, &y], &now, [heads, shared, width]);
+            gpu.read(&[(&many.unwrap(), tokens as u32)], &y, &mut actual)
+                .unwrap();
+            // One lane adds up all the old tokens, not every 32nd, so rounding adds up too.
+            assert_near(&actual, &expected, 1e-5);
         }
     }
 

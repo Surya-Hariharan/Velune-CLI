@@ -36,6 +36,25 @@ impl Backend {
         }
     }
 
+    /// Marks the end of the text as the place to go back to, instead of an earlier one.
+    pub fn mark(&self, sequence: &mut Sequence) -> Result<()> {
+        match self {
+            Self::Layers(model) => model.mark(sequence),
+            #[cfg(feature = "gpu")]
+            Self::Graph(graph) => graph.mark(sequence)?,
+        }
+        Ok(())
+    }
+
+    /// Forgets everything after the mark, which stays.
+    pub fn rewind(&self, sequence: &mut Sequence) -> Result<()> {
+        match self {
+            Self::Layers(model) => model.rewind(sequence),
+            #[cfg(feature = "gpu")]
+            Self::Graph(graph) => graph.rewind(sequence),
+        }
+    }
+
     pub fn advance(&self, sequence: &mut Sequence, tokens: &[u32]) -> Result<Vec<f32>> {
         match self {
             Self::Layers(model) => model.advance(sequence, tokens, &mut ()),

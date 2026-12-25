@@ -6,6 +6,8 @@ use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 
 pub struct Tokenizer {
+    /// The words the model's makers added to the vocabulary, such as `<think>`.
+    added: Regex,
     split: Regex,
     alphabet: [char; 256],
     vocab: HashMap<String, u32>,
@@ -16,6 +18,9 @@ pub struct Tokenizer {
     pub start: u32,
     pub end: u32,
 }
+
+/// The kind of an added word in the file. Control tokens are 3.
+const USER_DEFINED: Value = Value::Integer(4);
 
 fn alphabet() -> [char; 256] {
     let mut extra = 256;
@@ -92,6 +97,18 @@ impl Tokenizer {
                 .entry(pair)
                 .or_insert((rank, lookup(&format!("{a}{b}"))?));
         }
+        let mut added = Vec::new();
+        for (word, kind) in words.iter().zip(meta.list("tokenizer.ggml.token_type")?) {
+            let word = text(word)?;
+            // Converters fill unused places in the vocabulary with words like `[PAD7]`.
+            if *kind == USER_DEFINED && !word.starts_with("[PAD") {
+                added.push(regex::escape(word));
+            }
+        }
+        // If one word begins with another, the longer one counts.
+        added.sort_by_key(|word| Reverse(word.len()));
+        let added = Regex::new(&added.join("|"))
+            .map_err(|_| EngineError::invalid_artifact("too many added tokens"))?;
         let special = |key: &str| -> Result<u32> {
             let id = meta.u64(key)?;
             if id >= size as u64 {
@@ -107,6 +124,7 @@ impl Tokenizer {
         let end = lookup("<|im_end|>")?;
         let split=Regex::new(r"^(?:(?i:'(?:re|ve|ll|s|d|m|t))|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]|\s+)").expect("fixed tokenizer pattern");
         Ok(Self {
+            added,
             split,
             alphabet,
             vocab,
@@ -123,7 +141,20 @@ impl Tokenizer {
         &self.pieces[id as usize]
     }
 
-    pub fn encode(&self, mut input: &str, output: &mut Vec<u32>) -> Result<()> {
+    /// Added words become one token, as when the model wrote them. Control tokens such as
+    /// `<|im_end|>` stay plain text, so that a message cannot pretend to be several.
+    pub fn encode(&self, input: &str, output: &mut Vec<u32>) -> Result<()> {
+        let mut done = 0;
+        // Without added words the pattern is empty, and so are its matches.
+        for word in self.added.find_iter(input).filter(|word| !word.is_empty()) {
+            self.encode_plain(&input[done..word.start()], output)?;
+            output.push(self.vocab[word.as_str()]);
+            done = word.end();
+        }
+        self.encode_plain(&input[done..], output)
+    }
+
+    fn encode_plain(&self, mut input: &str, output: &mut Vec<u32>) -> Result<()> {
         while !input.is_empty() {
             let matched = self
                 .split
@@ -202,6 +233,7 @@ mod tests {
     #[test]
     fn overlapping_merges_skip_stale_candidates() {
         let tokenizer = Tokenizer {
+            added: Regex::new("").unwrap(),
             alphabet: alphabet(),
             split: Regex::new(r"^.+").unwrap(),
             vocab: [("a", 0), ("b", 1), ("c", 2), ("ab", 3), ("bc", 4)]

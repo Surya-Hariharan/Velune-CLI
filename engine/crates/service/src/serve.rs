@@ -1,18 +1,28 @@
 //! Private JSON-lines worker. The parent owns both pipes and the process lifetime.
+//!
+//! The line `{"cancel": true}` stops the request before it, and has no answer of its own.
 use std::io::{self, BufRead, Read, Write};
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, SyncSender};
 use std::time::Duration;
 
 use contracts::{EngineError, Result};
 use serde_json::{Value, json};
 
+use crate::chat::Chat;
 use crate::predict::Runtime;
 
 const MAX_LINE: u64 = 1 << 20;
 
-fn requests(tx: SyncSender<io::Result<Vec<u8>>>) {
+/// A line, and the flag that stops its answer.
+type Request = (Vec<u8>, Arc<AtomicBool>);
+
+fn requests(tx: SyncSender<io::Result<Request>>) {
     let mut input = io::stdin().lock();
+    // Each request has its own flag. A late cancellation must not stop the next one.
+    let mut stop = Arc::<AtomicBool>::default();
     loop {
         let mut line = Vec::new();
         match input
@@ -21,8 +31,10 @@ fn requests(tx: SyncSender<io::Result<Vec<u8>>>) {
             .read_until(b'\n', &mut line)
         {
             Ok(0) => return,
+            Ok(_) if is_cancel(&line) => stop.store(true, Ordering::Relaxed),
             Ok(n) => {
-                if tx.send(Ok(line)).is_err() || n as u64 > MAX_LINE {
+                stop = Arc::default();
+                if tx.send(Ok((line, Arc::clone(&stop)))).is_err() || n as u64 > MAX_LINE {
                     return;
                 }
             }
@@ -34,7 +46,13 @@ fn requests(tx: SyncSender<io::Result<Vec<u8>>>) {
     }
 }
 
-fn generate(worker: &Runtime, line: &[u8]) -> Result<String> {
+fn is_cancel(line: &[u8]) -> bool {
+    // Long lines are not read twice.
+    line.len() < 64
+        && serde_json::from_slice::<Value>(line).is_ok_and(|line| line == json!({"cancel": true}))
+}
+
+fn generate(worker: &Runtime, line: &[u8], stop: Arc<AtomicBool>) -> Result<String> {
     let invalid = || EngineError::invalid_request("expected tokens and count as unsigned integers");
     if line.len() as u64 > MAX_LINE {
         return Err(EngineError::invalid_request(
@@ -53,7 +71,7 @@ fn generate(worker: &Runtime, line: &[u8]) -> Result<String> {
         .ok_or_else(invalid)?;
     let tokens: Vec<u32> = serde_json::from_value(object.remove("tokens").ok_or_else(invalid)?)
         .map_err(|_| invalid())?;
-    worker.generate(&tokens, count, false)
+    worker.generate(&tokens, count, false, stop)
 }
 
 pub fn run(path: &Path, args: &[&str], chat: bool) -> Result<()> {
@@ -75,6 +93,7 @@ pub fn run(path: &Path, args: &[&str], chat: bool) -> Result<()> {
     }
     let capacity = context.ok_or_else(|| EngineError::invalid_request("--context is required"))?;
     let worker = Runtime::server(path, &limits, capacity, chat)?;
+    let mut chat = Chat::new(&worker);
     let mut output = io::stdout().lock();
     writeln!(output, "{}", worker.ready())?;
     output.flush()?;
@@ -82,11 +101,10 @@ pub fn run(path: &Path, args: &[&str], chat: bool) -> Result<()> {
     let (tx, rx) = mpsc::sync_channel(0);
     std::thread::Builder::new().spawn(move || requests(tx))?;
     while let Ok(record) = rx.recv_timeout(Duration::from_secs(300)) {
-        let line = record?;
-        let response = if chat && line.len() as u64 <= MAX_LINE {
-            crate::chat::stream(&worker, &line, &mut output)
-        } else {
-            generate(&worker, &line)
+        let (line, stop) = record?;
+        let response = match &mut chat {
+            Some(chat) if line.len() as u64 <= MAX_LINE => chat.answer(&line, stop, &mut output),
+            _ => generate(&worker, &line, stop),
         }
         .unwrap_or_else(|error| {
             json!({"error":{"code":error.code.name(), "message":error.message}}).to_string()

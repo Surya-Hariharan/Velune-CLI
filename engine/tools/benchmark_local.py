@@ -49,12 +49,6 @@ def usable_vram():
         return 0
 
 
-def device_required(mib):
-    """Mirror planner::DevicePlan. The selected adapter is checked again at load."""
-    weights = mib * MIB
-    return weights + max(512 * MIB, (weights + 2) // 3)
-
-
 def ollama_fits(arm, size, memory):
     # Reserve host RAM even for fully offloaded models. Leave room for KV and scratch.
     host = memory.available - max(1 << 30, memory.total * 15 // 100)
@@ -110,16 +104,6 @@ def benchmark(args, arm, text, ids):
             "start_free_mib": before,
             "skipped": "Insufficient estimated memory headroom",
         }
-    if (
-        not arm.startswith("ollama")
-        and args.gpu_mib
-        and device_required(args.gpu_mib) > usable_vram()
-    ):
-        return {
-            "arm": arm,
-            "gpu_mib": args.gpu_mib,
-            "skipped": "Insufficient measured GPU headroom",
-        }
     data = {"rss_mib": 0, "low_free_mib": before, "start_free_mib": before}
     stopped = threading.Event()
 
@@ -149,7 +133,7 @@ def benchmark(args, arm, text, ids):
     watcher = threading.Thread(target=monitor, daemon=True)
     watcher.start()
     gpu_watcher = None
-    if arm == "ollama_auto" or (not arm.startswith("ollama") and args.gpu_mib):
+    if arm == "ollama_auto":
         gpu_watcher = threading.Thread(target=monitor_gpu, args=(stopped, data), daemon=True)
         gpu_watcher.start()
     start = time.monotonic()
@@ -197,12 +181,6 @@ def benchmark(args, arm, text, ids):
             cmd.append(f"--prefetch={args.prefetch}")
             if args.threads is not None:
                 cmd.append(f"--threads={args.threads}")
-            if args.gpu_mib:
-                cmd.append(f"--gpu-mib={args.gpu_mib}")
-                if args.gpu_placement != "first":
-                    cmd.append(f"--gpu-placement={args.gpu_placement}")
-                if args.gpu_shared:
-                    cmd.append("--gpu-shared=on")
             process = psutil.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             stdout, stderr = process.communicate(timeout=420)
             if process.returncode:
@@ -215,16 +193,11 @@ def benchmark(args, arm, text, ids):
                 decode=r["decode_seconds"],
                 prompt=r["prompt_seconds"],
                 ids=r["generated"],
-                device=r.get("device"),
-                device_memory=r.get("device_memory"),
                 phases=r.get("phases"),
-                gpu_mib=args.gpu_mib,
                 memory=r["memory"],
                 experts=r["experts"],
             )
-        if (data.get("device_memory") or {}).get("bank_releases"):
-            data["error"] = "GPU bank released during inference"
-        elif data["prompt_tokens"] != len(ids) or data["tokens"] != 64:
+        if data["prompt_tokens"] != len(ids) or data["tokens"] != 64:
             data["error"] = "Token counts differ from the requested workload"
         elif data["decode"] > 0:
             data["rate"] = data["steps"] / data["decode"]
@@ -286,22 +259,14 @@ def main():
         p.add_argument("--" + field, required=True)
     p.add_argument("--arms", nargs="+", default=["ollama_auto", "ollama_cpu", "3000", "1000"])
     p.add_argument("--rounds", type=int, default=1)
-    p.add_argument(
-        "--gpu-sweep", action="store_true", help="Compare CPU and 1, 2, 4, 6 GiB placement"
-    )
     p.add_argument("--threads", type=int, help="CPU compute workers for engine arms only")
     p.add_argument("--prefetch", choices=["on", "off", "1", "2", "3", "4"], default="on")
-    p.add_argument(
-        "--gpu-placement", choices=["first", "prompt", "prompt-cpu", "adaptive"], default="first"
-    )
-    p.add_argument("--gpu-shared", action="store_true")
-    p.add_argument("--gpu-mib", type=int, default=0, help="Expert weight cap for engine arms")
     p.add_argument("--tune", choices=["threads", "prefetch"])
     p.add_argument("--worker-counts", type=int, nargs="+", default=[4, 6, 10])
     args = p.parse_args()
     if args.tune:
-        if len(args.arms) != 1 or args.arms[0].startswith("ollama") or args.gpu_sweep:
-            p.error("--tune requires one engine arm and a fixed GPU budget")
+        if len(args.arms) != 1 or args.arms[0].startswith("ollama"):
+            p.error("--tune requires one engine arm")
         if args.tune == "threads" and (args.threads is not None or min(args.worker_counts) < 1):
             p.error("Use positive --worker-counts without --threads during worker tuning")
         if args.tune == "prefetch" and args.prefetch != "on":
@@ -310,12 +275,6 @@ def main():
         p.error("--threads must be positive")
     args.engine = str(Path(args.engine).resolve(strict=True))
     args.server = str(Path(args.server).resolve(strict=True))
-    if args.gpu_sweep and args.gpu_mib:
-        p.error("Choose --gpu-sweep or --gpu-mib")
-    if not 0 <= args.gpu_mib < 2**32:
-        p.error("GPU budget must be a nonnegative 32-bit integer")
-    if (args.gpu_placement != "first" or args.gpu_shared) and not (args.gpu_sweep or args.gpu_mib):
-        p.error("GPU placement and shared weights require --gpu-mib or --gpu-sweep")
     if args.rounds < 1:
         p.error("Choose a positive round count")
     for arm in args.arms:
@@ -332,6 +291,8 @@ def main():
     text = Path(args.prompt).read_text(encoding="utf-8")
     args.server_log = out / "tokenizer.log"
     args.gpu_layers = 0
+    # The engine arms use the processor only. A selection file records that.
+    args.gpu_mib = 0
     args.server_option = ["--no-repack"]
     if args.tag not in {m["name"] for m in ollama("tags")["models"]}:
         raise RuntimeError("The specified tag is not locally installed")
@@ -348,10 +309,7 @@ def main():
         "threads": args.threads,
         "tune": args.tune,
         "worker_counts": args.worker_counts,
-        "gpu_mib": args.gpu_mib,
         "arms": args.arms,
-        "gpu_shared": args.gpu_shared,
-        "gpu_placement": args.gpu_placement,
         "model_bytes": Path(args.model).stat().st_size,
         "engine_sha256": hashlib.sha256(Path(args.engine).read_bytes()).hexdigest(),
         "ollama": ollama("version")["version"],
@@ -360,28 +318,17 @@ def main():
     print(len(ids), "prompt tokens", flush=True)
     if args.tune:
         return tune(args, out, text, ids)
-    budgets = [0, 1024, 2048, 4096, 6144] if args.gpu_sweep else [args.gpu_mib]
     for i in range(args.rounds):
         for arm in args.arms:
-            reference = None
-            for budget in [0] if arm.startswith("ollama") else budgets:
-                args.gpu_mib = budget
-                row = benchmark(args, arm, text, ids)
-                if "ids" in row and "error" not in row:
-                    if not budget:
-                        reference = row["ids"]
-                    elif args.gpu_sweep:
-                        row["matches_cpu"] = None if reference is None else reference == row["ids"]
-                        if row["matches_cpu"] is False:
-                            row["error"] = "Output differs from CPU reference"
-                row.update(round=i + 1, tag=args.tag, gpu_mib=budget)
-                with (out / "trials.jsonl").open("a", encoding="utf-8") as f:
-                    f.write(json.dumps(row) + "\n")
-                print(
-                    {k: v for k, v in row.items() if k not in ("text", "ids", "experts", "memory")},
-                    flush=True,
-                )
-                time.sleep(3)
+            row = benchmark(args, arm, text, ids)
+            row.update(round=i + 1, tag=args.tag)
+            with (out / "trials.jsonl").open("a", encoding="utf-8") as f:
+                f.write(json.dumps(row) + "\n")
+            print(
+                {k: v for k, v in row.items() if k not in ("text", "ids", "experts", "memory")},
+                flush=True,
+            )
+            time.sleep(3)
 
 
 if __name__ == "__main__":

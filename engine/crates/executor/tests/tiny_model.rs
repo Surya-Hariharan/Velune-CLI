@@ -193,6 +193,26 @@ fn a_stopped_step_leaves_no_trace() {
 }
 
 #[test]
+fn a_text_goes_back_to_its_mark() {
+    let expected = expected();
+    let model = load();
+    let (first, rest) = expected.prompt.split_at(2);
+    let mut sequence = model.new_sequence(16).unwrap();
+    assert!(model.rewind(&mut sequence).is_err());
+    model.advance(&mut sequence, first, &mut ()).unwrap();
+    model.mark(&mut sequence);
+    for other in [&[][..], &[7], &[7, 8, 9]] {
+        for token in other {
+            model.advance(&mut sequence, &[*token], &mut ()).unwrap();
+        }
+        model.rewind(&mut sequence).unwrap();
+        assert_eq!((sequence.length(), sequence.marked()), (2, Some(2)));
+        let logits = model.advance(&mut sequence, rest, &mut ()).unwrap();
+        assert_close("logits", &logits, expected.logits.last().unwrap());
+    }
+}
+
+#[test]
 fn wrong_requests_are_refused() {
     let model = load();
     assert!(model.new_sequence(0).is_err());

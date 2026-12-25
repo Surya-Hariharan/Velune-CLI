@@ -8,7 +8,7 @@ use contracts::{EngineError, ErrorCode, Result};
 use families::{ExpertSpec, RoutedSpec};
 use kernels::{Matrix, all_finite, sigmoid, top_k};
 
-use crate::expert_cache::{Admission, ExpertCache, Placement, expert_bytes};
+use crate::expert_cache::{ExpertCache, expert_bytes};
 use crate::observer::Observer;
 use crate::weights::{load_matrix, load_values};
 
@@ -30,22 +30,6 @@ pub(crate) struct Route {
 }
 
 impl Routed {
-    #[cfg(feature = "gpu")]
-    pub fn device_slots(&self) -> (u64, usize) {
-        let bytes = self
-            .experts
-            .iter()
-            .map(|spec| {
-                [&spec.gate, &spec.up, &spec.down]
-                    .iter()
-                    .map(|m| m.bytes.next_multiple_of(4))
-                    .sum()
-            })
-            .max()
-            .unwrap_or(0);
-        (bytes, self.experts.len())
-    }
-
     /// Size of the largest expert in bytes.
     pub fn largest_expert(&self) -> u64 {
         self.experts.iter().map(expert_bytes).max().unwrap_or(0)
@@ -126,54 +110,6 @@ impl Routed {
                 results[place..place + width].copy_from_slice(output);
             }
         };
-        #[cfg(feature = "gpu")]
-        let mut pending = None;
-        #[cfg(feature = "gpu")]
-        {
-            let mut resident = users
-                .keys()
-                .copied()
-                .filter(|&id| cache.on_device((layer, id)))
-                .collect::<Vec<_>>()
-                .into_iter()
-                .peekable();
-            while resident.peek().is_some() {
-                let mut group = Vec::new();
-                let mut rows = 0;
-                while let Some(&id) = resident.peek() {
-                    let size = users[&id].len();
-                    if rows + size > routes.len().max(8) || group.len() == 8 {
-                        break;
-                    }
-                    group.push((id, gather(&users[&id])));
-                    rows += size;
-                    resident.next();
-                }
-                let submission = cache.start_group(layer, &group, true)?;
-                let destinations = group
-                    .into_iter()
-                    .map(|(id, _)| users.remove(&id).unwrap())
-                    .collect::<Vec<_>>();
-                if resident.peek().is_none() {
-                    // Only the final resident group overlaps the remaining work.
-                    // A cold expert may use one additional workspace synchronously.
-                    pending = Some((submission, destinations));
-                } else {
-                    let outputs = cache.complete_resident(submission)?;
-                    scatter_group(&destinations, &outputs, width, &mut scatter);
-                }
-            }
-        }
-        let policy = cache.placement;
-        let ranked = routes.len() > 1 && policy != Placement::First;
-        let slots = cache.free_slots(layer);
-        let selected = if ranked && slots > 0 {
-            prompt_slots(users.iter().map(|(&id, uses)| (id, uses.len())), slots)
-        } else {
-            Vec::new()
-        };
-        #[cfg(feature = "gpu")]
-        let mut admitted = Vec::new();
         while let Some((expert, uses)) = users.pop_first() {
             let next = users.keys().map(|&i| ((layer, i), &self.experts[i]));
             let outputs = cache.execute(
@@ -182,62 +118,8 @@ impl Routed {
                 blob,
                 || gather(&uses),
                 next,
-                if !ranked {
-                    Admission::BeforeCompute
-                } else if selected.binary_search(&expert).is_err() {
-                    Admission::Skip
-                } else if matches!(policy, Placement::PromptCpu | Placement::Adaptive) {
-                    Admission::AfterCompute
-                } else {
-                    Admission::BeforeCompute
-                },
-            );
-            #[cfg(feature = "gpu")]
-            if outputs.is_err()
-                && let Some((submission, _)) = pending.take()
-            {
-                // Drain the independent submission even if a file read failed.
-                let _ = cache.complete_resident(submission);
-            }
-            match outputs? {
-                Some(output) => scatter(&uses, &output),
-                #[cfg(feature = "gpu")]
-                None => admitted.push((expert, uses)),
-                #[cfg(not(feature = "gpu"))]
-                None => unreachable!("only GPU work can be deferred"),
-            }
-        }
-        #[cfg(feature = "gpu")]
-        if let Some((submission, destinations)) = pending {
-            let outputs = cache.complete_resident(submission)?;
-            scatter_group(&destinations, &outputs, width, &mut scatter);
-        }
-        #[cfg(feature = "gpu")]
-        {
-            // The bank is immutable until refresh. Keep route indices rather
-            // than activation copies while collecting the new admissions.
-            let mut admitted = admitted.into_iter().peekable();
-            while admitted.peek().is_some() {
-                let mut rows = 0;
-                let mut group = Vec::new();
-                let mut destinations = Vec::new();
-                while let Some((_, uses)) = admitted.peek() {
-                    if group.len() == 8 || rows + uses.len() > routes.len().max(8) {
-                        break;
-                    }
-                    let (id, uses) = admitted.next().unwrap();
-                    rows += uses.len();
-                    group.push((id, gather(&uses)));
-                    destinations.push(uses);
-                }
-                let work = cache.start_group(layer, &group, false)?;
-                let outputs = cache.complete_resident(work)?;
-                scatter_group(&destinations, &outputs, width, &mut scatter);
-            }
-        }
-        #[cfg(feature = "gpu")]
-        if policy == Placement::Adaptive && routes.len() == 1 {
-            cache.refresh(layer, &routes[0].experts, &self.experts);
+            )?;
+            scatter(&uses, &outputs);
         }
         Ok(results)
     }
@@ -289,21 +171,6 @@ pub(crate) fn choose_for_token(
     Route { experts, weights }
 }
 
-#[cfg(feature = "gpu")]
-fn scatter_group(
-    destinations: &[Vec<(usize, usize)>],
-    mut output: &[f32],
-    width: usize,
-    scatter: &mut impl FnMut(&[(usize, usize)], &[f32]),
-) {
-    for uses in destinations {
-        let (rows, tail) = output.split_at(uses.len() * width);
-        scatter(uses, rows);
-        output = tail;
-    }
-    debug_assert!(output.is_empty());
-}
-
 fn report(routes: &[Route], layer: usize, observer: &mut dyn Observer) -> Result<()> {
     let chosen: Vec<f32> = routes
         .iter()
@@ -316,25 +183,4 @@ fn report(routes: &[Route], layer: usize, observer: &mut dyn Observer) -> Result
         .copied()
         .collect();
     observer.stage(layer, "expert_weights", &weights)
-}
-
-/// Preserve the read and reduction order. Only admission depends on popularity.
-fn prompt_slots(counts: impl Iterator<Item = (usize, usize)>, slots: usize) -> Vec<usize> {
-    let mut ranked: Vec<_> = counts.collect();
-    ranked.sort_unstable_by_key(|&(id, count)| (std::cmp::Reverse(count), id));
-    let mut ids: Vec<_> = ranked.into_iter().take(slots).map(|(id, _)| id).collect();
-    ids.sort_unstable();
-    ids
-}
-
-#[cfg(test)]
-mod tests {
-    use super::prompt_slots;
-    #[test]
-    fn prompt_counts_break_ties_by_id_and_respect_remaining_capacity() {
-        let counts = [(7, 8), (2, 1), (5, 8), (9, 12)];
-        assert!(prompt_slots(counts.into_iter(), 0).is_empty());
-        assert_eq!(prompt_slots(counts.into_iter(), 2), [5, 9]);
-        assert_eq!(prompt_slots(counts.into_iter(), 10), [2, 5, 7, 9]);
-    }
 }

@@ -99,11 +99,6 @@ impl Model {
         self.plan
     }
 
-    /// Affects only future admissions. Existing GPU entries remain resident.
-    pub fn set_placement(&self, placement: crate::Placement) {
-        self.experts.borrow_mut().placement = placement;
-    }
-
     pub fn set_prefetch(&self, enabled: bool) {
         self.set_prefetch_depth(usize::from(enabled))
             .expect("zero or one reader");
@@ -116,32 +111,6 @@ impl Model {
 
     pub fn expert_stats(&self) -> ExpertStats {
         self.experts.borrow().stats()
-    }
-
-    #[cfg(feature = "gpu")]
-    pub fn enable_gpu(&self, budget: u64) -> Result<String> {
-        self.configure_gpu(budget, false)
-    }
-
-    #[cfg(feature = "gpu")]
-    pub fn configure_gpu(&self, budget: u64, shared: bool) -> Result<String> {
-        let layers = self
-            .layers
-            .iter()
-            .map(|layer| match &layer.feed_forward {
-                FeedForward::Dense(_) => (0, 0),
-                FeedForward::Routed(routed) => routed.device_slots(),
-            })
-            .collect::<Vec<_>>();
-        let dense =
-            self.layers
-                .iter()
-                .enumerate()
-                .filter_map(|(index, layer)| match &layer.feed_forward {
-                    FeedForward::Dense(weights) if shared => Some((index, weights)),
-                    _ => None,
-                });
-        self.experts.borrow_mut().enable_gpu(budget, &layers, dense)
     }
 
     /// Starts an empty text of at most `capacity` tokens.
@@ -158,14 +127,22 @@ impl Model {
             )));
         }
         self.experts.borrow_mut().check_pressure()?;
-        #[cfg(feature = "gpu")]
-        self.experts.borrow_mut().reset_reuse();
         let new_state = |layer: &Layer| match &layer.mixer {
             Mixer::Attention(attention) => attention.new_state(capacity),
             Mixer::ShortConv(conv) => Ok(conv.new_state()),
         };
         let layers = self.layers.iter().map(new_state).collect::<Result<_>>()?;
         Ok(Sequence::new(Arc::clone(&self.owner), capacity, layers))
+    }
+
+    /// Marks the end of the text as the place to go back to, instead of an earlier one.
+    pub fn mark(&self, sequence: &mut Sequence) {
+        sequence.mark();
+    }
+
+    /// Forgets everything after the mark, which stays.
+    pub fn rewind(&self, sequence: &mut Sequence) -> Result<()> {
+        sequence.rewind()
     }
 
     /// Feeds `tokens` to the model and returns one score per possible next token.
@@ -195,7 +172,7 @@ impl Model {
         let result = self.run(sequence, tokens, observer);
         match &result {
             Ok(_) => sequence.commit(tokens.len()),
-            Err(_) => sequence.restore(checkpoint),
+            Err(_) => sequence.restore(&checkpoint),
         }
         result
     }
@@ -212,16 +189,11 @@ impl Model {
             .flat_map(|&token| self.embedding.row(token as usize))
             .collect();
         for (index, layer) in self.layers.iter().enumerate() {
+            sequence.check_stop()?;
             self.experts.borrow_mut().check_pressure()?;
             let state = &mut sequence.layers[index];
-            #[cfg(feature = "gpu")]
-            self.experts.borrow_mut().check_device();
-            let result = self.run_layer(layer, index, &mut x, position, state, observer);
-            // Retire CPU-only promotions, including partially uploaded layers
-            // on the rollback path. Preserve the first execution error.
-            #[cfg(feature = "gpu")]
-            let result = result.and(self.experts.borrow().flush_uploads());
-            result.at(format_args!("layer {index}"))?;
+            self.run_layer(layer, index, &mut x, position, state, observer)
+                .at(format_args!("layer {index}"))?;
         }
         let logits = self.score_last_token(&x)?;
         self.experts.borrow_mut().check_pressure()?;
@@ -255,7 +227,7 @@ impl Model {
 
         let normed = self.normalize(x, &layer.feed_forward_norm);
         let result = match &layer.feed_forward {
-            FeedForward::Dense(dense) => self.experts.borrow_mut().dense(index, dense, &normed)?,
+            FeedForward::Dense(dense) => dense.forward(&normed),
             FeedForward::Routed(routed) => {
                 routed.forward(&normed, &self.file.blob, &self.experts, index, observer)?
             }

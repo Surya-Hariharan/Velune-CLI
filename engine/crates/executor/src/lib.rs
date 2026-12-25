@@ -30,7 +30,7 @@ mod sequence;
 mod short_conv;
 mod weights;
 
-pub use expert_cache::{ExpertStats, Placement};
+pub use expert_cache::ExpertStats;
 #[cfg(feature = "gpu")]
 pub use graph::Graph;
 pub use model::Model;

@@ -46,7 +46,7 @@ fn final_token_needs_no_extra_expert_reads() {
             s["requests"].as_u64().unwrap(),
             s["host_hits"].as_u64().unwrap() + s["misses"].as_u64().unwrap()
         );
-        assert_eq!(s["gpu_submissions"], 0);
+        assert_eq!(s["device_submissions"], 0);
     }
     for key in ["bytes_read", "misses", "device_hits"] {
         assert_eq!(
@@ -57,8 +57,9 @@ fn final_token_needs_no_extra_expert_reads() {
     }
 }
 
+#[cfg(not(feature = "gpu"))]
 #[test]
-fn the_graph_needs_a_gpu_budget() {
+fn the_graph_needs_a_gpu_build() {
     let result = Command::new(env!("CARGO_BIN_EXE_velune-engine"))
         .arg("predict")
         .arg(fixtures::tiny_model())
@@ -67,10 +68,7 @@ fn the_graph_needs_a_gpu_budget() {
         .unwrap();
     assert!(!result.status.success());
     let error = String::from_utf8_lossy(&result.stderr).into_owned();
-    assert!(
-        error.contains("--gpu-graph=on requires --gpu-mib"),
-        "{error}"
-    );
+    assert!(error.contains("rebuild with --features gpu"), "{error}");
 }
 
 /// The tiny model is too narrow for the graph's shaders, so the usual path must answer.
@@ -78,15 +76,17 @@ fn the_graph_needs_a_gpu_budget() {
 #[test]
 #[ignore = "requires a discrete GPU"]
 fn a_model_the_graph_cannot_run_is_still_answered() {
-    let result = Command::new(env!("CARGO_BIN_EXE_velune-engine"))
-        .arg("predict")
-        .arg(fixtures::tiny_model())
-        .args(["--tokens=1,2,3", "--count=2", "--reserve-percent=0"])
-        .args(["--gpu-mib=64", "--gpu-graph=on"])
-        .output()
-        .unwrap();
-    let error = String::from_utf8_lossy(&result.stderr).into_owned();
-    assert!(error.contains("The GPU graph is not used"), "{error}");
-    let answer: Value = serde_json::from_slice(&result.stdout).unwrap();
-    assert_eq!(answer["generated"], serde_json::json!([6, 30]));
+    for options in [&["--gpu-graph=on"][..], &["--gpu-graph=on", "--gpu-mib=64"]] {
+        let result = Command::new(env!("CARGO_BIN_EXE_velune-engine"))
+            .arg("predict")
+            .arg(fixtures::tiny_model())
+            .args(["--tokens=1,2,3", "--count=2", "--reserve-percent=0"])
+            .args(options)
+            .output()
+            .unwrap();
+        let error = String::from_utf8_lossy(&result.stderr).into_owned();
+        assert!(error.contains("The GPU graph is not used"), "{error}");
+        let answer: Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(answer["generated"], serde_json::json!([6, 30]));
+    }
 }

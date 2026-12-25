@@ -411,6 +411,7 @@ work in the loop. `decode_steps / token_seconds` is the speed from one token to 
 the token. Older runs performed an extra forward pass, so remeasure before comparing speeds.
 
 The planner starts at the shorter of the prompt length and 256 tokens, then tries smaller steps if necessary.
+The GPU graph takes up to 512 tokens per step, or up to 2,048 if some experts are missing on the card.
 The executor checks the model's plan on load and enforces its context, step and thread limits. Each loaded model
 owns one active sequence. Drop that sequence before creating another. Separate loaded instances cannot exchange
 sequence state, even when they use the same file.
@@ -449,75 +450,40 @@ time. `prefetch_wait_seconds` measures the time spent waiting for those reads.
 `prefetch_discards` counts completed reads released before first use, and `evictions` counts host
 cache removals under pressure or to make room. The OS may serve these reads from its file cache.
 
-### Optional GPU expert execution
-
-Run `cargo build --release --locked --features gpu`. Add `--gpu-mib=256` to `predict` or `serve-tokens`.
-A discrete adapter and room for a whole expert are required. The budget covers aligned packed expert
-weights. Leave extra VRAM for the driver, temporary buffers and transfers. Host limits still apply.
-
-Slots are distributed across routed layers in rounds. By default the first experts selected
-keep their slots until model shutdown or a GPU memory fallback. A successful upload releases the host copy. A failed upload
-stops new promotions and keeps the host copy. Other experts use the frequency-aware host cache backed by the
-original file. The working set warning compares one token's upper bound with both budgets.
-Actual reuse depends on routing. Check `device_hits`, `device_forwards` and `device_fallbacks`.
-Each GPU expert uses two dispatches. The first pairs the gate and up projections and applies SiLU.
-The second computes the down projection. For batches of at least four inputs, a workgroup
-reuses each unpacked weight for four rows. A partial final group accesses only live rows. CPU single-row Q4_K and Q6_K pairs with matching
-formats also share the input traversal. Other CPU pairs use the separate matrix paths.
-GPU scratch buffers return to a per-device pool after readback and unmapping. At most two
-idle workspaces totaling 128 MiB are retained. The final resident group can run while the
-host computes or loads other experts in that layer. Results are combined in router rank order.
-Resident experts from a layer share a GPU submission and readback in groups of up to eight experts
-and 256 routed rows. Compare `device_submissions` with `device_forwards`. The default policy batches new admissions separately after their host lookups.
-Their first use counts as a host lookup and a GPU forward, without counting a GPU hit. Routing and attention run on CPU.
-
-GPU runs reserve 64 MiB of host capacity for transfers before sizing the expert cache.
-Queued weight data is limited to 32 MiB per batch. CPU-only promotions are submitted
-and drained at layer boundaries, including after errors. Larger matrices are copied in
-chunks. The phase counters include upload-only submissions in `gpu_submissions` and
-report them separately in `upload_flushes`. The device report includes current and peak
-queued weight bytes. Temporary driver allocations and process memory sampling can still
-produce short excursions above the host target.
-
-The weight limit counts packed matrices. Temporary workspaces, allocator blocks and driver memory
-consume additional space. On an unambiguous NVIDIA adapter the engine uses NVML to check admission
-and sample free VRAM between layers. Crossing the 15% reserve or losing an established reading releases
-the GPU bank and continues on the host for the worker lifetime. Admission also sets aside
-the larger of 512 MiB and one third of the packed budget for estimated overhead. Without an initial reading, only the
-weight cap applies. `device_memory` reports this distinction, device-wide samples and optional backend
-allocator totals in bytes. These overlapping readings cannot be added. Neither estimates nor sampling
-guarantee a hard VRAM ceiling. The benchmark skips ambiguous multi-card preflights.
-
-`--gpu-shared=on` enables GPU execution for whole dense feed-forward blocks shared by all tokens.
-At most one quarter of `--gpu-mib` goes to these weights, while preserving room for an expert.
-The original host weights remain allocated. `shared_bytes` and `shared_forwards` track placement
-and execution. This option has no effect on a model without dense feed-forward layers.
-Transfers can cost more than the saved computation.
-
-On a discrete GPU run `cargo test --release --workspace --all-features --locked -- --include-ignored`
-to compare packed projection results and mixed placement with CPU scores.
-
 ### The whole model as a GPU graph
 
-`--gpu-graph=on` runs every step of an LFM2 mixture-of-experts model on the graphics card, not only its experts. It is
-off by default and needs `--gpu-mib`, a card with 32-lane subgroups (NVIDIA) and Vulkan.
+`--gpu-graph=on` runs every step of a mixture-of-experts model (LFM2, Qwen3 or Llama) on the graphics card. Build with
+`cargo build --release --locked --features gpu`. The graph is off by default and needs a card with 32-lane subgroups
+(NVIDIA) and Vulkan. Only LFM2 has been compared with a real model. Qwen3 and Llama were checked with small random models.
 
 ```powershell
-& $exe predict $blob --tokens=1,2,3 --count=8 --gpu-mib=5120 --gpu-graph=on
+& $exe predict $blob --tokens=1,2,3 --count=8 --gpu-graph=on
 ```
 
-`--gpu-mib` limits the weights on the card, and is never exceeded. History, scratch space and the driver come on top, and
-15% of the card stays free. What the limit leaves after everything else becomes slots for experts:
+The weights get the card's free memory, except the 15% of the card that stays free and an allowance for history, scratch
+space and the driver. `--gpu-mib` can lower this limit. It is required if the card's free memory cannot be read, and is
+refused without the graph. What is left after all other weights becomes slots for experts:
 
 - **Every expert has a slot** (`lfm2.5:8b` from about 4,920 MiB): all weights load at the start, and a token is one
   submission.
-- **Some have** (`lfm2.5:24b`): the host reads the router's scores in each layer and brings the missing experts from the
-  file. They replace the experts used least. The engine keeps no copies, so the speed depends on the drive and on the
-  memory Windows has left for its file cache.
-- **Too few for one token, or another kind of model**: a message on standard error says why, and the usual path runs.
+- **Some have** (`lfm2.5:24b`): the host reads the router's scores in each layer. For a single token, the card runs the
+  experts that have a slot, and the processor runs the others at the same time. In a prompt, every expert runs on the
+  card, and missing ones replace those used least.
+- **Less than one slot in each layer, or another kind of model**: a message on standard error says why, and the whole
+  model runs on the processor.
 
-`--gpu-shared`, `--gpu-placement`, `--prefetch` and `--threads` do not change the graph. In its statistics, a model with
-every expert on the card counts one hit for each expert and token.
+Experts without a slot are kept in RAM, as many as `--memory-mib` and `--reserve-percent` allow. Without `--memory-mib`, that
+is all free RAM except the reserve, if there are enough experts to fill it. The rest are read from the file each time, so
+more RAM means more speed. An expert that is used often moves to the card. While the engine works, it checks once per second
+and gives RAM back if other programs need it. An idle worker keeps its RAM until it exits.
+
+```powershell
+& $exe predict $blob --tokens=1,2,3 --count=8 --gpu-graph=on --gpu-mib=3000 --memory-mib=1900
+```
+
+`--prefetch` does not change the graph. In its statistics, `device_hits` are experts found on the card, the other `hits`
+were in RAM, and `misses` came from the file. A model with every expert on the card counts one hit for each expert and
+token.
 
 Results differ from the processor's in the last bits, because sums run in another order. On prompts of up to 512 tokens the
 ten best log-probabilities stayed within 0.0001. In longer texts two experts can score so nearly the same that the last bit
@@ -528,38 +494,17 @@ The first run of a newly built program loads about 9 seconds slower, once, when 
 measurements.
 
 Start with `crates/executor/src/graph.rs`. Each shader in `crates/kernels/src/gpu/shaders` is tested against the
-processor's function, and `crates/executor/tests/graph.rs` compares a whole small model.
-
-### Expert placement experiments
-
-With a GPU budget, `--gpu-placement=first` keeps the original first-admitted policy.
-`--gpu-placement=prompt` ranks new candidates in a multi-token chunk by how many
-tokens selected them. Ties prefer lower expert IDs. `--gpu-placement=prompt-cpu`
-uses that ranking and computes cold expert rows on CPU before uploading selected
-weights for later steps. Device hits always use GPU execution. Single-token steps
-still fill free slots normally. Earlier chunks and earlier requests retain their
-slots. These policies change admission only, leaving router scores and reduction
-order intact. Use the same option on `tools/benchmark_local.py` to compare them.
-Use `device_uploads` to count promotions even when the first computation is on CPU.
-
-Experimental `--gpu-placement=adaptive` starts with the `prompt-cpu` policy. Every
-eight single-token steps, each full layer can exchange one GPU entry for an expert
-already in RAM. A candidate needs at least two more hits than the victim in the current
-window and a lead of four points when current hits count twice and previous hits once.
-It needs four current hits or two hits in both consecutive windows. This adds
-no immediate file reads. A future request for an evicted expert may require one.
-The window resets on a new sequence. `device_evictions` and `device_uploads` track churn.
-A failed upload disables further promotions for that bank.
+processor's function, and `crates/executor/tests/graph.rs` compares a whole small model. These tests need a discrete GPU:
+`cargo test --release --workspace --all-features --locked -- --include-ignored`.
 
 ### Reading the phase profile
 
 `predict` and `serve-tokens` return request-local `phases.prompt` and `phases.decode`.
 One request is a distinct expert in one layer of a step. Row counters include all tokens using
 that expert. Host hits, device hits and misses sum to requests. Read bytes are logical file reads.
-`device_submissions` counts routed groups while `gpu_submissions` includes dense GPU passes.
-GPU wait measures host time waiting for mapped results. Weight upload time measures host-side
-buffer setup. Neither is shader duration. CPU expert time excludes the router, attention and
-dense layers. Overlapping timers must not be added to estimate wall time.
+`device_submissions` counts the times work was sent to the card. GPU wait is the time the program waited for results, and
+the shader time is a part of it. Weight upload time is the program's own work, not the copy on the card. CPU expert time
+excludes the router, attention and dense layers. Overlapping timers must not be added to estimate wall time.
 
 ### Persistent token worker
 
@@ -589,8 +534,13 @@ code is never executed. Tokenizer and template parity still require validation.
 Send one line after readiness. Each response line contains a text delta, an error or a final
 `done` record with token counts. Supply the complete history on each request. An optional system
 message may precede alternating user and assistant messages ending with the user. Only greedy text
-is supported. Tool calls, images, template delimiters inside messages and unsupported sampling
-options are rejected. The request limit is 1 MiB. Use explicit context and completion limits.
+is supported. Tool calls, images and unsupported sampling options are rejected. Template delimiters
+inside messages are read as plain text. The request limit is 1 MiB. Use explicit context and
+completion limits.
+
+The worker keeps the newest conversation. If a request continues it, only the new part is read, and
+`reused_tokens` in the `done` record says how much was kept. The line `{"cancel":true}` stops the
+request before it, which then ends with `"finish_reason":"cancelled"`.
 
 The separate Python bridge binds to 127.0.0.1 and prints the selected port at startup. Supply a
 fresh bearer credential via `VELUNE_CHAT_TOKEN`. Keep it private. Run from the engine directory.
@@ -606,10 +556,13 @@ Use an Authorization bearer header with the same credential on `GET /v1/models` 
 worker after idle expiry. It does not implement the installed provider's management endpoints.
 Keep the installed provider in place while evaluating this separate bridge.
 
-The bridge forwards optional `--threads 4` and `--prefetch 2` to the worker.
-For a GPU build, `--gpu-mib 2048 --gpu-placement prompt-cpu` selects a packed
-weight budget and admission policy. These settings apply at worker startup
-and cannot be changed by individual chat requests.
+If a client disconnects during a streamed answer, the bridge cancels the request. The worker keeps the model and the
+conversation. The bridge notices this only when it sends the next piece of text, so not while a long prompt is read. A
+request without `"stream":true` runs to its end.
+
+The bridge forwards optional `--threads 4` and `--prefetch 2` to the worker. With a GPU build, `--gpu-graph` runs the
+model on the card, and `--gpu-mib 5000` lowers the limit for its weights. These settings apply at worker startup and
+cannot be changed by individual chat requests.
 
 ### Comparing local runtimes
 
@@ -620,32 +573,29 @@ first. The benchmark uses Python with psutil and runs the bundled tokenizer on l
 python tools/benchmark_local.py --server $server --model $blob --tag lfm2.5:24b --engine $exe --prompt $prompt --out $privateDirectory --rounds 3
 ```
 
-Add `--arms 3000 --gpu-sweep` to collect a CPU reference and 1024, 2048, 4096 and 6144 MiB
-GPU trials per round. GPU trials require sufficient measured NVML headroom, including a 15% device reserve and estimated overhead of one third of packed weight capacity (minimum 512 MiB). Skips and token mismatches are recorded. GPU readings
-cover all activity on the device. An unavailable reading is distinct from measured zero use.
-Use `--gpu-shared` to include shared feed-forward weights or `--prefetch off` to disable read-ahead.
+Use `--prefetch off` to disable read-ahead. This benchmark runs the engine on the processor only. For the GPU graph, use
+`compare_backends.py` or `compare_total.py` below.
 Use a fresh output directory for each comparison.
 
 ### Optional local calibration
 
 With one fixed engine arm, add `--arms 2000 --tune prefetch --rounds 3` to compare demand
 reads and one to four readers. Alternatively use `--arms 2000 --tune threads --worker-counts 6 10 --rounds 3`.
-Each round reverses the order of settings. Use the same GPU budget and placement as the target worker.
-The tool estimates energy using Windows package 0 power samples and a single NVIDIA GPU energy counter.
+Each round reverses the order of settings. The tool estimates energy using Windows package 0 power samples and a single NVIDIA GPU energy counter.
 Background activity contributes to both. The fastest valid median total time sets a 10% tolerance.
 Within it the lowest median energy wins. Missing counters, fewer than three rounds, mismatched
 output IDs, fallback or incomplete runs disqualify a setting. The default must qualify too.
 
 To apply a result at startup, pass `--tuning path/to/selection.json` to `tools/chat_server.py`
-with the same explicit memory budget and settings. The bridge checks the binary hash, model
+with the same explicit memory budget and settings, without `--gpu-graph`. The bridge checks the binary hash, model
 filename, size and modification time, CPU count and budgets before applying a thread or reader
 count. A null selection leaves the defaults intact. Recalibrate after changing hardware or power
 mode. These measurements cover fresh predictions and may differ from sustained chat workloads.
 
 The prompt file should contain the raw template and user text. Each trial requests 64 tokens with greedy decoding.
 The default arms use automatic Ollama placement, CPU-only Ollama and CPU prediction at 3000 and 1000 MiB.
-Add `--gpu-mib 256` to exercise GPU experts in a separate engine run. The benchmark skips Ollama arms
-when estimated free memory would leave less than the host reserve, device reserve or 1 GiB of scratch.
+The benchmark skips Ollama arms when estimated free memory would leave less than the host reserve, device reserve or
+1 GiB of scratch.
 Only automatic placement gets credit for free VRAM, using optional NVML readings from a single GPU.
 This preflight cannot guarantee actual placement or prevent pressure during a run.
 Automatic placement can mix CPU and GPU. Inspect the actual placement before making GPU speed claims.
@@ -660,7 +610,7 @@ token list and greedy decoding. It fails if any run generates different tokens. 
 beside llama-server and a device from `llama-server --list-devices`.
 
 ```powershell
-python tools/compare_backends.py $blob --tokens tokens.json --engine $exe --server $server --backend cuda_v13=CUDA0 --backend vulkan=Vulkan1 --engine-option=--gpu-mib=4096 --out $privateDirectory
+python tools/compare_backends.py $blob --tokens tokens.json --engine $exe --server $server --backend cuda_v13=CUDA0 --backend vulkan=Vulkan1 --engine-option=--gpu-graph=on --out $privateDirectory
 ```
 
 Compare warm results only, from one session: the first request to a server and other programs change them a lot.
