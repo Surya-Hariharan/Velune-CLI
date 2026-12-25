@@ -12,6 +12,7 @@ pub enum Meta {
     F32(f32),
     Text(&'static str),
     U32List(Vec<u32>),
+    TextList(Vec<String>),
 }
 
 struct TensorEntry {
@@ -141,6 +142,14 @@ fn write_meta(out: &mut Vec<u8>, value: &Meta) {
             out.extend((values.len() as u64).to_le_bytes());
             for value in values {
                 out.extend(value.to_le_bytes());
+            }
+        }
+        Meta::TextList(values) => {
+            out.extend(9u32.to_le_bytes());
+            out.extend(8u32.to_le_bytes());
+            out.extend((values.len() as u64).to_le_bytes());
+            for value in values {
+                write_text(out, value);
             }
         }
     }

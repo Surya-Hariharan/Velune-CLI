@@ -7,8 +7,9 @@ use artifacts::Encoding;
 use contracts::{EngineError, Result};
 use rayon::prelude::*;
 
-use crate::decode::{Decoder, decoder, dot_q4_k, dot_q6_k};
+use crate::decode::{Decoder, decoder};
 use crate::math::dot;
+use crate::packed::{Input, product};
 
 /// Rows one thread takes at a time.
 const ROWS_PER_TASK: usize = 16;
@@ -24,15 +25,11 @@ pub struct Matrix {
 }
 
 impl Matrix {
-    #[cfg(feature = "gpu")]
-    pub fn device_bytes(&self) -> u64 {
-        self.packed.len().next_multiple_of(4) as u64
+    /// The bytes of the file.
+    pub fn packed(&self) -> &[u8] {
+        &self.packed
     }
 
-    #[cfg(feature = "gpu")]
-    pub(crate) fn packed_data(&self) -> (&[u8], Encoding) {
-        (&self.packed, self.encoding)
-    }
     pub fn new(encoding: Encoding, columns: usize, rows: usize, packed: Vec<u8>) -> Result<Matrix> {
         let row_bytes = encoding.row_bytes(columns as u64)? as usize;
         if row_bytes.checked_mul(rows) != Some(packed.len()) {
@@ -77,18 +74,21 @@ impl Matrix {
         if count == 0 {
             return Vec::new();
         }
-        // Accumulate directly from packed blocks for single-token inference.
-        // Prefill still unpacks a complete row once across all prompt tokens.
-        if count == 1 {
-            match self.encoding {
-                Encoding::Q4_K => return self.packed_vector::<144>(inputs, dot_q4_k),
-                Encoding::Q6_K => return self.packed_vector::<210>(inputs, dot_q6_k),
-                _ => {}
-            }
+        // Unpacking a row only pays if several inputs share it.
+        if count == 1
+            && let Some(product) = product(self.encoding)
+        {
+            let input = Input::new(inputs);
+            let mut results = vec![0.0; self.rows];
+            results
+                .par_chunks_mut(ROWS_PER_TASK)
+                .zip(self.tasks())
+                .for_each(|(results, rows)| product(rows, &input, results));
+            return results;
         }
 
         // A small router during decode otherwise wakes the pool for only
-        // two to four tasks. Keep packed Q4/Q6 on their specialized paths.
+        // two to four tasks.
         if count == 1 && self.rows <= 64 && self.columns <= 4096 {
             return cpu.dispatch(|| {
                 let mut weights = vec![0.0; self.columns];
@@ -134,79 +134,40 @@ impl Matrix {
         by_input
     }
 
-    /// Compute SiLU(gate) * up. A single packed row pair shares the input
-    /// traversal, scheduling and output allocation without reordering either sum.
+    /// `silu(gate(x)) * up(x)`, where this matrix is the gate.
     pub fn gated(&self, up: &Self, x: &[f32]) -> Vec<f32> {
         assert_eq!((self.rows, self.columns), (up.rows, up.columns));
-        if self.encoding == up.encoding && x.len() == self.columns {
-            match self.encoding {
-                Encoding::Q4_K => return self.packed_pair::<144>(up, x, dot_q4_k),
-                Encoding::Q6_K => return self.packed_pair::<210>(up, x, dot_q6_k),
-                _ => {}
+        let gated = |gate: &mut [f32], up: &[f32]| {
+            for (gate, up) in gate.iter_mut().zip(up) {
+                *gate = crate::silu(*gate) * up;
             }
+        };
+        if x.len() == self.columns
+            && let (Some(gate_product), Some(up_product)) =
+                (product(self.encoding), product(up.encoding))
+        {
+            let input = Input::new(x);
+            let mut results = vec![0.0; self.rows];
+            results
+                .par_chunks_mut(ROWS_PER_TASK)
+                .zip(self.tasks().zip(up.tasks()))
+                .for_each(|(results, (gate_rows, up_rows))| {
+                    let mut up = [0.0; ROWS_PER_TASK];
+                    let up = &mut up[..results.len()];
+                    gate_product(gate_rows, &input, results);
+                    up_product(up_rows, &input, up);
+                    gated(results, up);
+                });
+            return results;
         }
         let mut gate = self.multiply(x);
-        for (g, u) in gate.iter_mut().zip(up.multiply(x)) {
-            *g = crate::silu(*g) * u;
-        }
+        gated(&mut gate, &up.multiply(x));
         gate
     }
 
-    fn packed_pair<const BYTES: usize>(
-        &self,
-        up: &Self,
-        x: &[f32],
-        accumulate: impl Fn(&[u8; BYTES], &[f32; 256], &mut [f32; 8]) + Sync,
-    ) -> Vec<f32> {
-        let arch = pulp::Arch::new();
-        self.packed
-            .par_chunks_exact(self.row_bytes)
-            .zip(up.packed.par_chunks_exact(self.row_bytes))
-            .with_min_len(ROWS_PER_TASK)
-            .map(|(g, u)| {
-                arch.dispatch(|| {
-                    let mut gate = [0.0; 8];
-                    let mut value = [0.0; 8];
-                    for ((a, b), input) in g
-                        .as_chunks::<BYTES>()
-                        .0
-                        .iter()
-                        .zip(u.as_chunks::<BYTES>().0)
-                        .zip(x.as_chunks::<256>().0)
-                    {
-                        accumulate(a, input, &mut gate);
-                        accumulate(b, input, &mut value);
-                    }
-                    crate::silu(gate.iter().sum()) * value.iter().sum::<f32>()
-                })
-            })
-            .collect()
-    }
-
-    fn packed_vector<const BYTES: usize>(
-        &self,
-        input: &[f32],
-        accumulate: impl Fn(&[u8; BYTES], &[f32; 256], &mut [f32; 8]) + Sync,
-    ) -> Vec<f32> {
-        let cpu = pulp::Arch::new();
-        self.packed
-            .par_chunks_exact(self.row_bytes)
-            .with_min_len(ROWS_PER_TASK)
-            .map(|row| {
-                cpu.dispatch(|| {
-                    let mut sums = [0.0f32; 8];
-                    for (block, x) in row
-                        .as_chunks::<BYTES>()
-                        .0
-                        .iter()
-                        .zip(input.as_chunks::<256>().0)
-                    {
-                        accumulate(block, x, &mut sums);
-                    }
-                    sums.iter().sum()
-                })
-            })
-            .collect()
+    /// The packed rows of each task.
+    fn tasks(&self) -> rayon::slice::Chunks<'_, u8> {
+        self.packed.par_chunks(ROWS_PER_TASK * self.row_bytes)
     }
 
     fn decode_row(&self, index: usize, values: &mut [f32]) {
@@ -232,34 +193,51 @@ mod tests {
     }
 
     #[test]
-    fn packed_vector_matches_prefill_for_mixed_blocks() {
+    fn packed_products_match_the_unpacked_rows() {
         for (encoding, bytes) in [(Encoding::Q4_K, 144), (Encoding::Q6_K, 210)] {
-            let mut packed: Vec<u8> = (0..33 * 3 * bytes).map(|i| (i * 37) as u8).collect();
-            for block in packed.chunks_exact_mut(bytes) {
+            // Every byte takes many values, so each group has its own scale, offset and numbers.
+            let mut state = 1_u32;
+            let mut packed: Vec<u8> = std::iter::repeat_with(|| {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (state >> 24) as u8
+            })
+            .take(66 * 3 * bytes)
+            .collect();
+            // The 16-bit scales become small ordinary numbers of both signs.
+            for (index, block) in packed.chunks_exact_mut(bytes).enumerate() {
+                let scale = [index as u8, 40 + 128 * (index % 2) as u8];
                 if bytes == 144 {
-                    block[..4].copy_from_slice(&[0, 48, 0, 40]);
+                    block[..2].copy_from_slice(&scale);
+                    block[2..4].copy_from_slice(&[7, 44]);
                 } else {
-                    block[208..].copy_from_slice(&[0, 40]);
+                    block[208..].copy_from_slice(&scale);
                 }
             }
-            let matrix = Matrix::new(encoding, 768, 33, packed).unwrap();
+            let up = Matrix::new(encoding, 768, 33, packed.split_off(33 * 3 * bytes)).unwrap();
+            let gate = Matrix::new(encoding, 768, 33, packed).unwrap();
             let x: Vec<f32> = (0..768).map(|i| (i as f32).sin()).collect();
-            let reference = matrix.multiply(&x.repeat(2));
-            let mut other = matrix.packed.clone();
-            other.rotate_left(bytes);
-            let up = Matrix::new(encoding, 768, 33, other).unwrap();
-            let paired = matrix.gated(&up, &x);
-            let scalar = matrix
-                .multiply(&x)
-                .into_iter()
-                .zip(up.multiply(&x))
-                .map(|(g, u)| crate::silu(g) * u)
-                .collect::<Vec<_>>();
-            assert_eq!(paired, scalar);
-            assert_eq!(matrix.multiply(&x), reference[..33]);
-            for (i, score) in reference[..33].iter().enumerate() {
-                assert_eq!(*score, dot(&matrix.row(i), &x));
+
+            // The size of the numbers that are added up, not of the sum, sets the rounding error.
+            let near = |value: f32, row: &[f32], expected: f32| {
+                let size: f32 = row.iter().zip(&x).map(|(w, x)| (w * x).abs()).sum();
+                assert!(
+                    (value - expected).abs() <= 1e-5 * size,
+                    "{value} instead of {expected}, size {size}"
+                );
+            };
+            let (gates, ups) = (gate.multiply(&x), up.multiply(&x));
+            for index in 0..33 {
+                for (matrix, values) in [(&gate, &gates), (&up, &ups)] {
+                    let row = matrix.row(index);
+                    near(values[index], &row, dot(&row, &x));
+                }
             }
+            let expected: Vec<f32> = gates
+                .iter()
+                .zip(&ups)
+                .map(|(gate, up)| crate::silu(*gate) * up)
+                .collect();
+            assert_eq!(gate.gated(&up, &x), expected);
         }
     }
 

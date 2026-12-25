@@ -189,8 +189,8 @@ fn unpacked(tensor: &Tensor) -> u64 {
 fn history(layer: &LayerSpec, workload: &Workload) -> u64 {
     match &layer.mixer {
         Mixer::Attention(a) => 2 * key_width(a) * workload.context * NUMBER,
-        // The second copy is the checkpoint of a running step.
-        Mixer::ShortConv(c) => 2 * recent_numbers(c) * NUMBER,
+        // The other copies are the checkpoint of a running step and the marked place in the text.
+        Mixer::ShortConv(c) => 3 * recent_numbers(c) * NUMBER,
     }
 }
 

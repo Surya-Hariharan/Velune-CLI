@@ -2,19 +2,22 @@
 //!
 //! The steps are those of `model.rs`, in the same order. If every expert fits, a token is one
 //! submission: the host writes the token's embedding, and the scores of the next token come back.
-//! If not, each layer has slots for some of its experts. Then the host reads the router's scores,
-//! brings the missing experts and lets the layer continue.
+//! If not, each layer has slots for some of its experts and the store keeps others in the computer's
+//! memory. Then the host reads the router's scores. For a prompt it brings the missing experts to the
+//! card. For one token the processor runs them.
 //!
 //! ```text
 //! graph.rs         one step of the model, and the device buffers it needs
 //! graph/layers.rs  the shader steps of each layer
-//! graph/slots.rs   experts that come and go, if they do not all fit
+//! graph/slots.rs   the experts of one layer, if they do not all fit
+//! graph/store.rs   experts in the computer's memory
 //! graph/load.rs    reads the weights from the file while the shaders compile
 //! ```
 
 mod layers;
 mod load;
 mod slots;
+mod store;
 
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
@@ -22,21 +25,28 @@ use std::time::Instant;
 
 use artifacts::{Blob, ModelFile, Tensor};
 use contracts::{Context, EngineError, ErrorCode, Result};
-use families::{FeedForward, Mixer, ModelSpec};
-use kernels::gpu::resident::{Buffer, Compute, Step, Uploader, Work};
+use families::{ExpertSpec, FeedForward, Mixer, ModelSpec};
+use kernels::gpu::resident::{Awake, Buffer, Compute, Step, Uploader, Work};
 use planner::{DevicePlan, DeviceReading, Limits, Memory, Plan, Workload};
 
-use crate::expert_cache::ExpertStats;
+use crate::expert_cache::{ExpertStats, expert_bytes};
 use crate::model::{check_numbers, check_tokens};
 use crate::sequence::Sequence;
 use layers::Layer;
 use load::Placement;
+pub(crate) use load::Reads;
+use slots::Shared;
+use store::Store;
 
-/// Memory of the driver and the compiled shaders, on the device and on the host.
-const OVERHEAD: u64 = 256 << 20;
+/// Host memory of the driver and the compiled shaders.
+const HOST_OVERHEAD: u64 = 256 << 20;
+/// The same on the device, with what its allocator adds by rounding up. Local runs of an 8B model
+/// needed up to 280 MiB, including the buffers counted separately.
+const DEVICE_OVERHEAD: u64 = 320 << 20;
 
 pub struct Graph {
     gpu: Compute,
+    awake: Awake,
     /// The file, opened once for each thread that reads.
     readers: Vec<Blob>,
     embedding: Tensor,
@@ -52,98 +62,95 @@ pub struct Graph {
     /// Which of its two states each short convolution reads next.
     turn: Cell<usize>,
     uploader: RefCell<Uploader>,
+    store: RefCell<Store>,
     stats: RefCell<ExpertStats>,
 }
+
+/// The most tokens in one step if every expert fits. Longer steps are hardly faster.
+const STEP: u64 = 512;
+/// The same if experts are missing. A step reads each of them at most once, so longer steps read
+/// less from the drive.
+const LONG_STEP: u64 = 2048;
+/// Jobs of single experts in one submission. Enough to keep the device busy, and `hidden` stays
+/// small.
+const JOBS: usize = 1024;
 
 /// Numbers in the device buffers that all layers share.
 struct Sizes {
     /// The longest text, in tokens.
     context: usize,
+    /// The longest step, up to a multiple of the eight tokens that share a matrix.
+    tokens: usize,
     x: usize,
-    /// Three parts of a short convolution, or the queries.
-    mixed: usize,
-    /// Result of the short convolution or of the attention.
-    joined: usize,
+    /// Three parts of a short convolution, or the queries. Later the results of single experts.
+    parts: usize,
+    /// Result of the short convolution or of the attention. Later that of `gate` and `up`.
+    hidden: usize,
     queries: usize,
     shared: usize,
-    hidden: usize,
     routes: usize,
+    /// Four words for each job.
     jobs: usize,
-    /// Results of single experts, only for layers with slots.
-    parts: usize,
 }
 
 impl Sizes {
     fn new(spec: &ModelSpec, tokens: usize, context: usize) -> Self {
+        let tokens = tokens.next_multiple_of(8);
         let mut sizes = Self {
             context,
-            x: spec.width,
-            mixed: 0,
-            joined: spec.width,
-            queries: 0,
-            shared: 0,
-            hidden: 0,
-            routes: 0,
-            jobs: 4,
-            parts: 0,
+            tokens,
+            x: spec.width * tokens,
+            parts: 1,
+            hidden: spec.width * tokens,
+            queries: 1,
+            shared: 1,
+            routes: 1,
+            jobs: 1,
         };
+        let grow = |size: &mut usize, to: usize| *size = to.max(*size);
         let rows = |tensor: &Tensor| tensor.dims[1] as usize;
         for layer in &spec.layers {
             match &layer.mixer {
                 Mixer::Attention(a) => {
-                    sizes.queries = sizes.queries.max(rows(&a.query));
-                    sizes.shared = sizes.shared.max(rows(&a.key));
+                    grow(&mut sizes.parts, rows(&a.query) * tokens);
+                    grow(&mut sizes.hidden, rows(&a.query) * tokens);
+                    grow(&mut sizes.queries, rows(&a.query) * tokens);
+                    grow(&mut sizes.shared, rows(&a.key) * tokens);
                 }
-                Mixer::ShortConv(c) => sizes.mixed = sizes.mixed.max(rows(&c.input)),
+                Mixer::ShortConv(c) => grow(&mut sizes.parts, rows(&c.input) * tokens),
             }
             match &layer.feed_forward {
-                FeedForward::Dense(d) => sizes.hidden = sizes.hidden.max(rows(&d.gate)),
+                FeedForward::Dense(d) => grow(&mut sizes.hidden, rows(&d.gate) * tokens),
                 FeedForward::Routed(r) => {
-                    sizes.hidden = sizes.hidden.max(rows(&r.experts[0].gate) * r.used);
-                    sizes.routes = sizes.routes.max(r.experts.len());
-                    sizes.jobs = sizes.jobs.max(4 * r.used);
-                    sizes.parts = sizes.parts.max(r.used * spec.width);
+                    let jobs = JOBS.min(r.used * tokens);
+                    grow(&mut sizes.parts, r.used * spec.width * tokens);
+                    grow(&mut sizes.hidden, rows(&r.experts[0].gate) * jobs);
+                    grow(&mut sizes.routes, r.experts.len() * tokens);
+                    grow(&mut sizes.jobs, 4 * jobs);
                 }
             }
-        }
-        sizes.mixed = sizes.mixed.max(sizes.queries);
-        sizes.joined = sizes.joined.max(sizes.queries);
-        for size in [
-            &mut sizes.x,
-            &mut sizes.mixed,
-            &mut sizes.joined,
-            &mut sizes.queries,
-            &mut sizes.shared,
-            &mut sizes.hidden,
-            &mut sizes.routes,
-            &mut sizes.jobs,
-            &mut sizes.parts,
-        ] {
-            *size = (*size).max(1) * tokens;
         }
         sizes
     }
 
     fn total(&self) -> usize {
-        // `x` has a normalized copy, keys and values are both `shared`, and dense layers have
-        // their own jobs.
+        // `x` has a normalized copy, and keys and values are both `shared`.
         2 * self.x
-            + self.mixed
-            + self.joined
+            + self.parts
+            + self.hidden
             + self.queries
             + 2 * self.shared
-            + self.hidden
             + self.routes
-            + 2 * self.jobs
-            + self.parts
+            + self.jobs
+            + 4 * self.tokens
     }
 }
 
-/// Numbers of the history: keys, values, both states of the short convolutions and the turns.
+/// Numbers of the history: keys, values, three states of each short convolution and the turns.
 fn history(spec: &ModelSpec, context: usize) -> usize {
     let of_layer = |layer: &families::LayerSpec| match &layer.mixer {
         Mixer::Attention(a) => 2 * context * a.key_value_heads * a.head_width,
-        Mixer::ShortConv(c) => 2 * (c.length - 1) * spec.width,
+        Mixer::ShortConv(c) => 3 * (c.length - 1) * spec.width,
     };
     let turns = spec.layers.iter().map(|layer| match &layer.mixer {
         Mixer::Attention(a) => context * a.head_width,
@@ -153,23 +160,26 @@ fn history(spec: &ModelSpec, context: usize) -> usize {
 }
 
 impl Graph {
-    /// Puts the model on the graphics card. `weights` limits the bytes of its weights there. What
-    /// is left after everything else becomes slots for experts.
+    /// Puts the model on the graphics card, with as many experts as its free memory has room for.
+    /// `most` lowers the bytes of weights there, and is needed if the free memory is unknown.
+    /// `workload` has the longest prompt as its step, and the graph may choose a shorter one.
     ///
     /// Nothing is read before the plan fits. An error leaves no device memory behind.
     pub fn load(
         file: &ModelFile,
-        workload: Workload,
-        weights: u64,
+        mut workload: Workload,
+        most: Option<u64>,
         limits: Limits,
     ) -> Result<Self> {
         let spec = families::read_model(file)?;
         if workload.context == 0
             || workload.context > spec.context as u64
-            || !(1..=256).contains(&workload.tokens_per_step)
+            || workload.tokens_per_step == 0
         {
             return Err(EngineError::invalid_request("invalid context or step size"));
         }
+        let longest = workload.tokens_per_step;
+        workload.tokens_per_step = longest.min(LONG_STEP);
         let plan = host_plan(&spec, workload);
         let available = Memory::measure()?.available(&limits)?;
         if plan.total() > available {
@@ -186,17 +196,45 @@ impl Graph {
         let readers = (0..load::READERS)
             .map(|_| file.blob.reopen())
             .collect::<Result<Vec<_>>>()?;
-        let placement = Placement::new(&spec, weights)?;
         let gpu = Compute::open()?;
         let context = workload.context as usize;
-        let sizes = Sizes::new(&spec, workload.tokens_per_step as usize, context);
-        let numbers = history(&spec, context) + sizes.total() + spec.vocabulary;
-        let reading = || {
-            gpu.memory()
-                .map(|(total, free)| DeviceReading { total, free })
+        // The allocator rounds small buffers up to a power of two. The keys and values of a layer
+        // can be that small, and would then take almost twice what is counted.
+        let history = history(&spec, context.next_power_of_two());
+        let initial = gpu
+            .memory()
+            .map(|(total, free)| DeviceReading { total, free });
+        let divide = |step: u64| -> Result<_> {
+            let sizes = Sizes::new(&spec, step as usize, context);
+            let numbers = history + sizes.total() + spec.vocabulary;
+            let allowance = numbers as u64 * 4 + DEVICE_OVERHEAD;
+            let limit = DevicePlan::weight_limit(most, allowance, initial)?;
+            let placement = Placement::new(&spec, limit)?;
+            Ok((step, sizes, allowance, limit, placement))
         };
-        let device_plan =
-            DevicePlan::with_allowance(placement.bytes, numbers as u64 * 4 + OVERHEAD, reading())?;
+        let mut divided = divide(longest.min(STEP))?;
+        if !divided.4.complete
+            && let Ok(long) = divide(longest.min(LONG_STEP))
+        {
+            divided = long;
+        }
+        let (step, sizes, allowance, limit, placement) = divided;
+        workload.tokens_per_step = step;
+        let mut plan = host_plan(&spec, workload);
+        // The rest of the memory is for the experts without a slot on the device.
+        let experts = || spec.layers.iter().map(|layer| experts(&layer.feed_forward));
+        let left_out = experts().zip(&placement.slots);
+        let left_out = left_out.flat_map(|(experts, &slots)| &experts[slots..]);
+        let left_out: u64 = left_out.map(expert_bytes).sum();
+        let least = plan.experts;
+        let room = available - (plan.total() - least);
+        plan.experts = if placement.complete {
+            0
+        } else {
+            left_out.max(least).min(room)
+        };
+        let counts = experts().map(<[_]>::len).collect::<Vec<_>>();
+        let store = Store::new(&counts, [plan.experts, least, plan.working], limits);
 
         let now = gpu.uniform()?;
         let x = gpu.numbers(sizes.x)?;
@@ -214,10 +252,14 @@ impl Graph {
         };
         let (layers, end) = load::load(&gpu, &readers, &spec, &placement, build)?;
 
-        let free = reading().map(|reading| reading.free);
+        let free = gpu.memory().map(|(_, free)| free);
         let stats = ExpertStats {
-            device_plan,
-            device_budget: weights,
+            device_plan: DevicePlan {
+                weights: placement.bytes,
+                allowance,
+                initial,
+            },
+            device_budget: limit,
             device_bytes: placement.bytes,
             device_slots: placement.slots.iter().sum(),
             device_free: free,
@@ -237,7 +279,9 @@ impl Graph {
             end,
             turn: Cell::new(0),
             uploader: RefCell::new(gpu.uploader()),
+            store: RefCell::new(store),
             stats: RefCell::new(stats),
+            awake: gpu.awake()?,
             gpu,
         })
     }
@@ -255,6 +299,9 @@ impl Graph {
         let times = self.gpu.times();
         (stats.gpu.submit, stats.gpu.wait) = (times.submit, times.wait);
         stats.gpu.shaders = times.shaders;
+        let store = self.store.borrow();
+        (stats.resident_bytes, stats.limit_bytes) = (store.bytes(), store.limit());
+        (stats.peak_bytes, stats.evictions) = (store.peak, store.evictions);
         stats
     }
 
@@ -274,7 +321,7 @@ impl Graph {
         }
         self.turn.set(0);
         for layer in &self.layers {
-            if let Some(state) = &layer.state {
+            if let Some([state, ..]) = &layer.states {
                 self.gpu
                     .write(state, &vec![0f32; state.size() as usize / 4]);
             }
@@ -287,15 +334,41 @@ impl Graph {
         Ok(Sequence::new(Arc::clone(&self.owner), capacity, Vec::new()))
     }
 
-    /// Feeds `tokens` to the model and returns one score per possible next token.
-    ///
-    /// If this fails, the sequence is unchanged and can be used again.
-    pub fn advance(&self, sequence: &mut Sequence, tokens: &[u32]) -> Result<Vec<f32>> {
+    /// Marks the end of the text as the place to go back to. The history before it stays as it is,
+    /// so only the states of the short convolutions are copied.
+    pub fn mark(&self, sequence: &mut Sequence) -> Result<()> {
+        self.check_owner(sequence)?;
+        let states = self.layers.iter().filter_map(|layer| layer.states.as_ref());
+        self.gpu
+            .copy(states.map(|states| [&states[self.turn.get()], &states[2]]));
+        sequence.mark();
+        Ok(())
+    }
+
+    /// Forgets everything after the mark, which stays.
+    pub fn rewind(&self, sequence: &mut Sequence) -> Result<()> {
+        self.check_owner(sequence)?;
+        sequence.rewind()?;
+        let states = self.layers.iter().filter_map(|layer| layer.states.as_ref());
+        self.gpu
+            .copy(states.map(|states| [&states[2], &states[self.turn.get()]]));
+        Ok(())
+    }
+
+    fn check_owner(&self, sequence: &Sequence) -> Result<()> {
         if !Arc::ptr_eq(&sequence.owner, &self.owner) {
             return Err(EngineError::invalid_request(
                 "sequence belongs to a different model instance",
             ));
         }
+        Ok(())
+    }
+
+    /// Feeds `tokens` to the model and returns one score per possible next token.
+    ///
+    /// If this fails, the sequence is unchanged and can be used again.
+    pub fn advance(&self, sequence: &mut Sequence, tokens: &[u32]) -> Result<Vec<f32>> {
+        self.check_owner(sequence)?;
         check_tokens(tokens, self.embedding.dims[1] as usize)?;
         sequence.check_room(tokens.len())?;
         if tokens.len() as u64 > self.plan.workload.tokens_per_step {
@@ -303,47 +376,72 @@ impl Graph {
                 "step exceeds the planned token limit",
             ));
         }
-        let scores = self.run(sequence.length(), tokens)?;
+        let scores = self.run(sequence, tokens)?;
         // Until here the step only wrote behind the history and to the unused states.
         sequence.commit(tokens.len());
         self.turn.set(1 - self.turn.get());
         Ok(scores)
     }
 
-    fn run(&self, position: usize, tokens: &[u32]) -> Result<Vec<f32>> {
+    fn run(&self, sequence: &Sequence, tokens: &[u32]) -> Result<Vec<f32>> {
         let started = Instant::now();
         self.gpu.write(&self.x, &self.embed(tokens)?);
         let count = tokens.len() as u32;
-        self.gpu.write(&self.now, &[count, position as u32, 0, 0]);
+        let several = usize::from(count > 1);
+        let position = sequence.length() as u32;
+        self.gpu.write(&self.now, &[count, position, 0, 0]);
 
         let mut stats = self.stats.borrow_mut();
         stats.embed_time += started.elapsed();
         let mut uploader = self.uploader.borrow_mut();
-        let mut slots: Vec<_> = self.layers.iter().map(Layer::slots).collect();
+        let mut store = self.store.borrow_mut();
+        store.check_memory()?;
         let mut work: Vec<Work> = Vec::new();
-        for (index, (layer, slots)) in self.layers.iter().zip(&mut slots).enumerate() {
+        for (index, layer) in self.layers.iter().enumerate() {
+            sequence.check_stop()?;
             let steps = layer.mixer[self.turn.get()].iter();
             let steps = steps.chain(&layer.feed_forward);
-            work.extend(steps.map(|(step, each)| (step, each * count)));
-            if let Some(slots) = slots {
-                let mut scores = vec![0.0; tokens.len() * slots.experts.len()];
-                self.gpu.read(&work, &slots.steps.routes, &mut scores)?;
-                check_numbers(&scores, "router").at(format_args!("layer {index}"))?;
-                work = slots
-                    .run(&self.gpu, &self.readers, &mut uploader, &scores, &mut stats)
-                    .at(format_args!("layer {index}"))?;
-            } else {
-                let used = u64::from(count) * layer.experts_per_token;
-                stats.hits += used;
-                stats.device_hits += used;
-                stats.gpu_expert_rows += used;
+            work.extend(steps.map(|pair| (&pair[several], count)));
+            let Some((steps, slots)) = &layer.experts else {
+                // Windows stops a submission that runs for seconds, so a prompt goes by layers.
+                if count > 1 {
+                    self.gpu.submit(&work);
+                    stats.device_submissions += 1;
+                    work.clear();
+                }
+                continue;
+            };
+            if count == 1
+                && let Some(chosen) = steps.on_device()
+            {
+                stats.hits += steps.used() as u64;
+                stats.device_hits += steps.used() as u64;
+                stats.gpu_expert_rows += steps.used() as u64;
+                work.extend(chosen);
+                continue;
             }
-            // Windows stops a submission that runs for seconds, so a prompt goes by layers.
-            if count > 1 {
-                self.gpu.submit(&work);
-                stats.device_submissions += 1;
-                work.clear();
-            }
+            let mut slots = slots.borrow_mut();
+            let mut scores = vec![0.0; tokens.len() * slots.experts.len()];
+            // The processor may need the input of the experts if there is one token.
+            let mut x = vec![0.0; if count == 1 { self.width } else { 0 }];
+            let results = &mut [
+                (&steps.routes, &mut scores[..]),
+                (&steps.normed, &mut x[..]),
+            ];
+            self.gpu.read_all(&work, results)?;
+            uploader.released();
+            check_numbers(&scores, "router").at(format_args!("layer {index}"))?;
+            let mut shared = Shared {
+                gpu: &self.gpu,
+                awake: &self.awake,
+                readers: &self.readers,
+                uploader: &mut uploader,
+                store: &mut store,
+                stats: &mut stats,
+            };
+            work = slots
+                .run(steps, &mut shared, &scores, &x)
+                .at(format_args!("layer {index}"))?;
         }
         work.extend(self.end.iter().map(|step| (step, 1)));
         let mut scores = vec![0.0; self.scores.size() as usize / 4];
@@ -369,15 +467,27 @@ impl Graph {
     }
 }
 
+fn experts(feed_forward: &FeedForward) -> &[ExpertSpec] {
+    match feed_forward {
+        FeedForward::Dense(_) => &[],
+        FeedForward::Routed(routed) => &routed.experts,
+    }
+}
+
+/// With room for the fewest experts, those of one token in one layer.
 fn host_plan(spec: &ModelSpec, workload: Workload) -> Plan {
     let tokens = workload.tokens_per_step * spec.width as u64;
+    let experts = spec.layers.iter().map(|layer| match &layer.feed_forward {
+        FeedForward::Dense(_) => 0,
+        FeedForward::Routed(routed) => routed.used as u64 * expert_bytes(&routed.experts[0]),
+    });
     Plan {
         workload,
         weights: 0,
         history: 0,
-        working: (tokens + 2 * spec.vocabulary as u64) * 4 + load::HOST_BYTES,
-        margin: OVERHEAD,
-        experts: 0,
+        working: (tokens + 2 * spec.vocabulary as u64) * 4 + load::host_bytes(spec),
+        margin: HOST_OVERHEAD,
+        experts: experts.max().unwrap_or(0),
         expert_working_set: 0,
     }
 }

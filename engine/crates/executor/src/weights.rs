@@ -6,10 +6,14 @@ use kernels::{Matrix, decoder};
 
 /// A matrix, still packed as it is in the file.
 pub fn load_matrix(blob: &Blob, tensor: &Tensor) -> Result<Matrix> {
+    matrix(tensor, read(blob, tensor)?)
+}
+
+/// The same from bytes that are already in memory.
+pub fn matrix(tensor: &Tensor, packed: Vec<u8>) -> Result<Matrix> {
     let &[columns, rows] = tensor.dims.as_slice() else {
         return Err(EngineError::unsupported("this is not a matrix")).at(&tensor.name);
     };
-    let packed = read(blob, tensor)?;
     Matrix::new(tensor.encoding, columns as usize, rows as usize, packed).at(&tensor.name)
 }
 

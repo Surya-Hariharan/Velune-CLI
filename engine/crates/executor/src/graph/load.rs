@@ -10,19 +10,31 @@ use std::time::{Duration, Instant};
 
 use artifacts::{Blob, Tensor};
 use contracts::{Context, EngineError, ErrorCode, Result};
-use families::{FeedForward, Mixer, ModelSpec, RoutedSpec};
+use families::{ExpertSpec, FeedForward, Mixer, ModelSpec, RoutedSpec};
 use kernels::gpu::UPLOAD_BATCH;
 use kernels::gpu::resident::{Compute, Table};
 
 use super::slots::tensors;
-use crate::expert_cache::distribute;
 
 /// Threads that read at once, each with its own handle of the file.
 pub const READERS: usize = 8;
 /// The most bytes read at once.
 const PART: u64 = 4 << 20;
 /// Host memory for parts being read, waiting and uploaded, and for the upload batches.
-pub const HOST_BYTES: u64 = (READERS as u64 + 3) * PART + 2 * UPLOAD_BATCH;
+pub fn host_bytes(spec: &ModelSpec) -> u64 {
+    let experts = spec
+        .layers
+        .iter()
+        .filter_map(|layer| match &layer.feed_forward {
+            FeedForward::Dense(_) => None,
+            FeedForward::Routed(routed) => tensors(&routed.experts[0])
+                .map(|t| t.bytes)
+                .into_iter()
+                .max(),
+        });
+    let part = experts.max().unwrap_or(0).max(PART);
+    (READERS as u64 + 3) * part + 2 * UPLOAD_BATCH
+}
 
 /// The tables by the place of their first matrix in the file.
 #[derive(Default)]
@@ -67,21 +79,14 @@ impl Placement {
             });
         }
         let slots = distribute(limit.saturating_sub(fixed), &layers);
-        let few = spec.layers.iter().zip(&slots).any(|(layer, &slots)| {
-            matches!(&layer.feed_forward, FeedForward::Routed(r) if slots < r.used)
-        });
-        if few || fixed > limit {
-            let least = spec.layers.iter().zip(&layers).map(|(layer, (bytes, _))| {
-                match &layer.feed_forward {
-                    FeedForward::Dense(_) => 0,
-                    FeedForward::Routed(routed) => bytes * routed.used as u64,
-                }
-            });
+        // A prompt needs one slot in each layer.
+        let least = fixed + layers.iter().map(|(bytes, _)| bytes).sum::<u64>();
+        if least > limit {
             return Err(EngineError::new(
                 ErrorCode::DoesNotFit,
                 format!(
-                    "the graph needs at least {} MiB of weights on the GPU, --gpu-mib allows {}",
-                    (fixed + least.sum::<u64>()).div_ceil(1 << 20),
+                    "the graph needs at least {} MiB of weights on the GPU, {} MiB may be used",
+                    least.div_ceil(1 << 20),
                     limit >> 20
                 ),
             ));
@@ -98,6 +103,24 @@ impl Placement {
                 .all(|(slots, (_, all))| slots == all),
             slots,
         })
+    }
+}
+
+/// Gives every layer one slot before any layer gets a second, so that no layer is left without.
+/// `layers` are the size of an expert and how many there are.
+fn distribute(mut budget: u64, layers: &[(u64, usize)]) -> Vec<usize> {
+    let mut slots = vec![0; layers.len()];
+    loop {
+        let before = budget;
+        for (count, &(size, capacity)) in slots.iter_mut().zip(layers) {
+            if size != 0 && size <= budget && *count < capacity {
+                budget -= size;
+                *count += 1;
+            }
+        }
+        if before == budget {
+            return slots;
+        }
     }
 }
 
@@ -127,6 +150,17 @@ pub struct Part {
     bytes: u64,
 }
 
+/// The matrices of an expert in one part each, so that they can be kept without a copy.
+pub fn whole(expert: &ExpertSpec, index: usize) -> [Part; 3] {
+    let tensors = tensors(expert);
+    std::array::from_fn(|matrix| Part {
+        matrix: 3 * index + matrix,
+        start: 0,
+        from: tensors[matrix].offset,
+        bytes: tensors[matrix].bytes,
+    })
+}
+
 pub fn split(tensor: &Tensor, matrix: usize) -> Result<Vec<Part>> {
     let most = Table::whole_blocks(tensor.encoding, PART)?;
     let part = |start: u64| Part {
@@ -139,9 +173,12 @@ pub fn split(tensor: &Tensor, matrix: usize) -> Result<Vec<Part>> {
     Ok(starts.map(part).collect())
 }
 
-/// How long the caller of [`stream`] waited, and the read calls of all threads added up.
+/// What [`stream`] did.
 #[derive(Default)]
-pub struct ReadTimes {
+pub struct Reads {
+    pub bytes: u64,
+    pub time: Duration,
+    /// How long the caller waited, and the read calls of all threads added up.
     pub waited: Duration,
     pub busy: Duration,
 }
@@ -150,10 +187,11 @@ pub struct ReadTimes {
 pub fn stream(
     readers: &[Blob],
     parts: &[Part],
-    mut arrived: impl FnMut(&Part, &[u8]) -> Result<()>,
-) -> Result<ReadTimes> {
+    mut arrived: impl FnMut(&Part, Vec<u8>) -> Result<()>,
+) -> Result<Reads> {
     let next = AtomicUsize::new(0);
-    let mut times = ReadTimes::default();
+    let started = Instant::now();
+    let mut reads = Reads::default();
     rayon::in_place_scope(|scope| {
         let (sender, receiver) = mpsc::sync_channel::<Result<(&Part, Vec<u8>, Duration)>>(1);
         for blob in &readers[..readers.len().min(parts.len())] {
@@ -175,12 +213,14 @@ pub fn stream(
         let mut asked = Instant::now();
         while let Ok(part) = receiver.recv() {
             let (part, bytes, busy) = part?;
-            times.waited += asked.elapsed();
-            times.busy += busy;
-            arrived(part, &bytes)?;
+            reads.waited += asked.elapsed();
+            reads.busy += busy;
+            reads.bytes += part.bytes;
+            arrived(part, bytes)?;
             asked = Instant::now();
         }
-        Ok(times)
+        reads.time = started.elapsed();
+        Ok(reads)
     })
 }
 
@@ -225,7 +265,7 @@ pub fn load<T>(
         let upload = scope.spawn(move || {
             stream(readers, &parts, |part, bytes| {
                 let (table, start) = &places[part.matrix];
-                uploader.fill(table, start + part.start, bytes)
+                uploader.fill(table, start + part.start, &bytes)
             })?;
             uploader.flush()
         });
@@ -250,5 +290,20 @@ fn same_form(routed: &RoutedSpec, index: usize) -> Result<Vec<&Tensor>> {
     match all.iter().find(|tensor| form(tensor) != form(all[0])) {
         None => Ok(all),
         Some(other) => Err(EngineError::unsupported("experts differ in form")).at(&other.name),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::distribute;
+
+    #[test]
+    fn placement_spreads_whole_experts_and_skips_dense_layers() {
+        let layers = [(0, 0), (12, 2), (16, 3), (12, 1)];
+        assert_eq!(distribute(11, &layers), [0, 0, 0, 0]);
+        assert_eq!(distribute(40, &layers), [0, 1, 1, 1]);
+        assert_eq!(distribute(51, &layers), [0, 1, 1, 1]);
+        assert_eq!(distribute(52, &layers), [0, 2, 1, 1]);
+        assert_eq!(distribute(u64::MAX, &layers), [0, 2, 3, 1]);
     }
 }

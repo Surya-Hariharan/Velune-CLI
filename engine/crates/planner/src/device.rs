@@ -1,6 +1,6 @@
 //! Discrete device limits, independent of the host working set.
 //! All sizes are bytes. Packed weights and device-wide telemetry are separate.
-use contracts::{EngineError, ErrorCode, Result};
+use contracts::{EngineError, Result};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DeviceReading {
@@ -26,63 +26,44 @@ pub struct DevicePlan {
 }
 
 impl DevicePlan {
-    pub fn new(weights: u64, initial: Option<DeviceReading>) -> Result<Self> {
-        // Hardware/driver overhead varied with weight volume in local trials.
-        // This is an admission estimate. Live readings still govern growth.
-        Self::with_allowance(weights, (512 << 20).max(weights.div_ceil(3)), initial)
-    }
-
-    /// For a caller that knows how much device memory it needs besides the weights.
-    pub fn with_allowance(
-        weights: u64,
+    /// The most bytes of weights for a caller that takes as many as fit and needs `allowance`
+    /// bytes besides them. `most` can only lower it, and is all there is without a reading.
+    pub fn weight_limit(
+        most: Option<u64>,
         allowance: u64,
-        initial: Option<DeviceReading>,
-    ) -> Result<Self> {
-        if let Some(reading) = initial
-            && weights
-                .checked_add(allowance)
-                .is_none_or(|n| n > reading.room())
-        {
-            return Err(EngineError::new(
-                ErrorCode::DoesNotFit,
-                format!(
-                    "GPU needs {} MiB of weights plus {} MiB estimated overhead, {} MiB available after reserve",
-                    weights.div_ceil(1 << 20),
-                    allowance.div_ceil(1 << 20),
-                    reading.room() >> 20
-                ),
-            ));
+        reading: Option<DeviceReading>,
+    ) -> Result<u64> {
+        let room = reading.map(|reading| reading.room().saturating_sub(allowance));
+        match (most, room) {
+            (Some(most), Some(room)) => Ok(most.min(room)),
+            (Some(limit), None) | (None, Some(limit)) => Ok(limit),
+            (None, None) => Err(EngineError::unsupported(
+                "the free memory of this GPU is unknown, set --gpu-mib",
+            )),
         }
-        Ok(Self {
-            weights,
-            allowance,
-            initial,
-        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use contracts::ErrorCode;
+
     #[test]
-    fn admission_includes_reserve_and_volume_dependent_overhead() {
-        let weights = 4096_u64 << 20;
-        let needed = weights + weights.div_ceil(3);
-        let mut r = DeviceReading {
-            total: 8192 << 20,
-            free: 0,
+    fn weights_take_the_room_that_is_left() {
+        let mib = |n: u64| n << 20;
+        let mut reading = DeviceReading {
+            total: mib(8000),
+            free: mib(7200),
         };
-        r.free = r.reserve() + needed;
-        assert!(DevicePlan::new(weights, Some(r)).is_ok());
-        r.free -= 1;
-        assert_eq!(
-            DevicePlan::new(weights, Some(r)).unwrap_err().code,
-            ErrorCode::DoesNotFit
-        );
-        assert!(DevicePlan::new(u64::MAX, Some(r)).is_err());
-        assert_eq!(
-            DevicePlan::new(256 << 20, None).unwrap().allowance,
-            512 << 20
-        );
+        // 1,200 MiB stay free and 500 are needed for other things.
+        let limit = |most, reading| DevicePlan::weight_limit(most, mib(500), reading);
+        assert_eq!(limit(None, Some(reading)).unwrap(), mib(5500));
+        assert_eq!(limit(Some(mib(6000)), Some(reading)).unwrap(), mib(5500));
+        assert_eq!(limit(Some(mib(4000)), Some(reading)).unwrap(), mib(4000));
+        assert_eq!(limit(Some(mib(4000)), None).unwrap(), mib(4000));
+        assert_eq!(limit(None, None).unwrap_err().code, ErrorCode::Unsupported);
+        reading.free = mib(1600);
+        assert_eq!(limit(None, Some(reading)).unwrap(), 0);
     }
 }

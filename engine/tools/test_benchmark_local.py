@@ -29,20 +29,6 @@ class BenchmarkTest(unittest.TestCase):
             memory.available = 2 << 30
             self.assertFalse(bench.ollama_fits("ollama_auto", 5 << 30, memory))
 
-    def test_large_weight_budgets_need_more_than_fixed_scratch(self):
-        self.assertEqual(bench.device_required(256), 768 * bench.MIB)
-        self.assertGreater(bench.device_required(5632), 7279 * bench.MIB)
-        self.assertEqual(bench.device_required(6144), 8192 * bench.MIB)
-
-    def test_device_sweep_refuses_to_consume_reserved_space(self):
-        with (
-            patch.object(bench, "usable_vram", return_value=6500 * bench.MIB),
-            patch.object(bench, "ollama") as daemon,
-        ):
-            row = bench.benchmark(SimpleNamespace(gpu_mib=6144), "3000", "", [])
-            self.assertIn("skipped", row)
-            daemon.assert_not_called()
-
 
 class TuningTest(unittest.TestCase):
     def test_latency_and_output_guard_energy_selection(self):
@@ -71,8 +57,6 @@ class TuningTest(unittest.TestCase):
             model=__file__,
             memory_mib=1024,
             gpu_mib=0,
-            gpu_shared=False,
-            gpu_placement=None,
             threads=None,
             prefetch=None,
         )

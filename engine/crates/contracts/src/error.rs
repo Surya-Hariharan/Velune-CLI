@@ -28,6 +28,8 @@ pub enum ErrorCode {
     ContextExceeded,
     /// The calculation failed.
     ExecutionFailed,
+    /// The caller no longer wants the answer.
+    Cancelled,
 }
 
 impl ErrorCode {
@@ -40,6 +42,7 @@ impl ErrorCode {
             ErrorCode::DoesNotFit => "DOES_NOT_FIT",
             ErrorCode::ContextExceeded => "CONTEXT_EXCEEDED",
             ErrorCode::ExecutionFailed => "EXECUTION_FAILED",
+            ErrorCode::Cancelled => "CANCELLED",
         }
     }
 }

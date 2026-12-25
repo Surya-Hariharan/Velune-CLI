@@ -10,6 +10,8 @@ use std::{
     borrow::Cow,
     cell::RefCell,
     collections::HashMap,
+    sync::{Arc, Weak, mpsc},
+    thread::JoinHandle,
     time::{Duration, Instant},
 };
 pub use wgpu::Buffer;
@@ -22,6 +24,8 @@ use crate::GpuStats;
 const Q6_K_WORDS: usize = 53;
 /// Two clock readings of 64 bits.
 const CLOCK_BYTES: u64 = 16;
+/// Between two pieces of work of `Awake`. With 2 ms, the card slowed down all the same.
+const PAUSE: Duration = Duration::from_micros(500);
 const NUMBERS: Usage = Usage::STORAGE.union(Usage::COPY_DST).union(Usage::COPY_SRC);
 
 pub struct Compute {
@@ -59,7 +63,9 @@ pub struct Table {
 pub struct Step {
     pipeline: wgpu::ComputePipeline,
     group: wgpu::BindGroup,
+    /// Workgroups for each `share` of tokens or jobs.
     groups: u32,
+    share: u32,
 }
 
 /// A step and how many tokens or jobs it handles.
@@ -78,6 +84,13 @@ pub struct Job {
 impl Job {
     pub fn words(self) -> [u32; 4] {
         [self.slot, self.token, self.weight.to_bits(), self.place]
+    }
+}
+
+impl Step {
+    /// One workgroup in the second direction handles `share` tokens or jobs.
+    pub(super) fn shared_by(self, share: u32) -> Self {
+        Self { share, ..self }
     }
 }
 
@@ -143,6 +156,43 @@ impl Uploader {
         }
         Ok(())
     }
+
+    /// Call this after [`Compute::read`] on the same thread. It also sent the queued copies and
+    /// waited for them, so `flush` has nothing left to do.
+    pub fn released(&mut self) {
+        self.pending = 0;
+    }
+}
+
+/// Keeps the card from slowing down while the host waits for a drive.
+///
+/// After about ten seconds of light work, a laptop card lowered its clock from 2,500 to 350 MHz. The
+/// short work of each layer then took several times as long. A little work in between prevents that.
+pub struct Awake {
+    requests: Option<mpsc::Sender<Weak<()>>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Awake {
+    /// Keeps the card awake while `wait` runs.
+    pub fn during<T>(&self, wait: impl FnOnce() -> T) -> T {
+        let running = Arc::new(());
+        if let Some(requests) = &self.requests {
+            // If the thread is gone, the card is only slower.
+            let _ = requests.send(Arc::downgrade(&running));
+        }
+        wait()
+    }
+}
+
+impl Drop for Awake {
+    /// The thread has a share of the device, so it must end first.
+    fn drop(&mut self) {
+        self.requests = None;
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
 }
 
 impl Compute {
@@ -172,6 +222,8 @@ impl Compute {
             required_features: Features::SUBGROUP | timed,
             // The defaults cap one binding at 128 MiB, less than a vocabulary matrix.
             required_limits: limits,
+            // Otherwise buffers under 32 MiB, such as tables of a few experts, are rounded up a lot.
+            memory_hints: wgpu::MemoryHints::MemoryUsage,
             ..Default::default()
         }))
         .map_err(failure)?;
@@ -218,6 +270,28 @@ impl Compute {
             queue: self.queue.clone(),
             pending: 0,
         }
+    }
+
+    pub fn awake(&self) -> Result<Awake> {
+        let y = self.numbers(4096)?;
+        let step = self.step("awake", include_str!("shaders/awake.wgsl"), &[], &[&y], 64)?;
+        let (device, queue) = (self.device.clone(), self.queue.clone());
+        let (requests, received) = mpsc::channel::<Weak<()>>();
+        let thread = std::thread::spawn(move || {
+            for running in received {
+                std::thread::sleep(PAUSE);
+                while running.strong_count() > 0 {
+                    let mut encoder = device.create_command_encoder(&Default::default());
+                    record(&mut encoder, &[(&step, 1)], None);
+                    queue.submit([encoder.finish()]);
+                    std::thread::sleep(PAUSE);
+                }
+            }
+        });
+        Ok(Awake {
+            requests: Some(requests),
+            thread: Some(thread),
+        })
     }
 
     /// Reserves space for `count` matrices.
@@ -335,21 +409,34 @@ impl Compute {
         self.product(label, &source, a, &ranks, &[&a.buffer, x, y, jobs])
     }
 
-    /// One weighted expert result per job, for tokens whose experts do not run together.
-    pub fn single(
+    /// The two products above for eight jobs at once: `gated` with two matrices, otherwise
+    /// `y[place] = weight * a x` with one. Eight jobs in a row must have the same slot. `gated` writes
+    /// its results in the order of the jobs, and `x` of the other product is in that order.
+    pub fn eight(
         &self,
         label: &'static str,
-        a: &Table,
-        x: &Buffer,
-        y: &Buffer,
-        jobs: &Buffer,
+        matrices: &[&Table],
+        [x, y, jobs]: [&Buffer; 3],
+        add: bool,
     ) -> Result<Step> {
-        let entry = [
-            include_str!("shaders/jobs.wgsl"),
-            include_str!("shaders/single_entry.wgsl"),
+        let a = matrices[0];
+        let gated = matrices.len() == 2;
+        let rows = if gated { 4 } else { 8 };
+        let same = |b: &&Table| (a.encoding, a.columns, a.rows) == (b.encoding, b.columns, b.rows);
+        if !matrices.iter().all(same) || !a.rows.is_multiple_of(rows) {
+            return Err(EngineError::unsupported("matrix shape for a prompt"));
+        }
+        let source = eight_source(a.encoding, gated);
+        let constants = [
+            ("BLOCKS", f64::from(a.columns / block_values(a.encoding))),
+            ("ROWS", f64::from(a.rows)),
+            ("ADD", f64::from(u8::from(add))),
         ];
-        let source = source(a.encoding, &["a"], &entry);
-        self.product(label, &source, a, &[], &[&a.buffer, x, y, jobs])
+        let constants = &constants[..if gated { 2 } else { 3 }];
+        let mut buffers = vec![&a.buffer, x, y, jobs];
+        buffers.extend(matrices[1..].iter().map(|b| &b.buffer));
+        let step = self.step(label, &source, constants, &buffers, a.rows / rows)?;
+        Ok(step.shared_by(8))
     }
 
     fn product(
@@ -408,6 +495,7 @@ impl Compute {
             pipeline,
             group,
             groups,
+            share: 1,
         })
     }
 
@@ -437,6 +525,15 @@ impl Compute {
             })
     }
 
+    /// Copies whole buffers after the submissions so far.
+    pub fn copy<'a>(&self, pairs: impl Iterator<Item = [&'a Buffer; 2]>) {
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        for [from, to] in pairs {
+            encoder.copy_buffer_to_buffer(from, 0, to, 0, from.size());
+        }
+        self.queue.submit([encoder.finish()]);
+    }
+
     /// Runs the steps in order in one submission without waiting for them.
     pub fn submit(&self, work: &[Work]) {
         let started = Instant::now();
@@ -448,8 +545,16 @@ impl Compute {
 
     /// Like `submit`, then waits and fills `values` from the start of `result`.
     pub fn read(&self, work: &[Work], result: &Buffer, values: &mut [f32]) -> Result<()> {
+        self.read_all(work, &mut [(result, values)])
+    }
+
+    /// The same for several results.
+    pub fn read_all(&self, work: &[Work], results: &mut [(&Buffer, &mut [f32])]) -> Result<()> {
         let started = Instant::now();
-        let bytes = size_of_val(values) as u64;
+        let bytes = results
+            .iter()
+            .map(|(_, values)| size_of_val(*values) as u64);
+        let bytes: u64 = bytes.sum();
         // The clock's readings follow the result, at a multiple of their size.
         let clock_at = bytes.next_multiple_of(8);
         let all = clock_at + CLOCK_BYTES;
@@ -460,14 +565,19 @@ impl Compute {
         let readback = kept.as_ref().expect("made above");
         let mut encoder = self.device.create_command_encoder(&Default::default());
         record(&mut encoder, work, self.clock.as_ref());
-        encoder.copy_buffer_to_buffer(result, 0, readback, 0, bytes);
+        let mut at = 0;
+        for (result, values) in &*results {
+            let bytes = size_of_val(*values) as u64;
+            encoder.copy_buffer_to_buffer(result, 0, readback, at, bytes);
+            at += bytes;
+        }
         if let Some(clock) = &self.clock {
             encoder.resolve_query_set(&clock.queries, 0..2, &clock.resolved, 0);
             encoder.copy_buffer_to_buffer(&clock.resolved, 0, readback, clock_at, CLOCK_BYTES);
         }
         self.queue.submit([encoder.finish()]);
         let submitted = Instant::now();
-        let (sender, receiver) = std::sync::mpsc::channel();
+        let (sender, receiver) = mpsc::channel();
         readback
             .slice(..all)
             .map_async(wgpu::MapMode::Read, move |result| {
@@ -480,7 +590,13 @@ impl Compute {
         times.wait += submitted.elapsed();
         {
             let mapped = readback.slice(..all).get_mapped_range();
-            bytemuck::cast_slice_mut(values).copy_from_slice(&mapped[..bytes as usize]);
+            let mut rest = &mapped[..];
+            for (_, values) in results {
+                let values = bytemuck::cast_slice_mut(values);
+                let (own, others) = rest.split_at(values.len());
+                values.copy_from_slice(own);
+                rest = others;
+            }
             if let Some(clock) = &self.clock {
                 let ticks: [u64; 2] = bytemuck::pod_read_unaligned(&mapped[clock_at as usize..]);
                 let ticks = ticks[1].saturating_sub(ticks[0]);
@@ -504,7 +620,7 @@ fn record(encoder: &mut wgpu::CommandEncoder, work: &[Work], clock: Option<&Cloc
     for (step, count) in work {
         pass.set_pipeline(&step.pipeline);
         pass.set_bind_group(0, &step.group, &[]);
-        pass.dispatch_workgroups(step.groups, *count, 1);
+        pass.dispatch_workgroups(step.groups, count.div_ceil(step.share), 1);
     }
 }
 
@@ -534,6 +650,50 @@ fn source(encoding: Encoding, names: &[&str], entry: &[&str]) -> String {
     }
     source.extend(entry.iter().copied());
     source
+}
+
+fn eight_source(encoding: Encoding, gated: bool) -> String {
+    let (format, row) = match encoding {
+        Encoding::Q4_K => (
+            include_str!("shaders/eight_q4_k.wgsl"),
+            include_str!("shaders/eight_q4_k_row.wgsl"),
+        ),
+        Encoding::Q6_K => (
+            include_str!("shaders/eight_q6_k.wgsl"),
+            include_str!("shaders/eight_q6_k_row.wgsl"),
+        ),
+        _ => (
+            include_str!("shaders/eight_f32.wgsl"),
+            include_str!("shaders/eight_f32_row.wgsl"),
+        ),
+    };
+    let table = |name, place| row.replace("NAME", name).replace("PLACE", place);
+    let mut source = format.to_owned() + &table("a", "0");
+    let (entry, more) = if gated {
+        source += &table("b", "4");
+        (include_str!("shaders/eight_gated.wgsl"), "b")
+    } else {
+        (include_str!("shaders/eight_plain.wgsl"), "a")
+    };
+    source += include_str!("shaders/eight.wgsl");
+    source += entry;
+    source
+        + &unroll(include_str!("shaders/eight_main.wgsl"), 4)
+            .replace("row_MORE", &format!("row_{more}"))
+            .replace("weights_MORE", &format!("weights_{more}"))
+}
+
+/// Repeats the lines that start with `EACH` for `$` = 0 to `times` - 1.
+pub(super) fn unroll(source: &str, times: usize) -> String {
+    let mut out = String::new();
+    for line in source.lines() {
+        match line.trim_start().strip_prefix("EACH ") {
+            Some(line) => (0..times).for_each(|i| out += &line.replace('$', &i.to_string())),
+            None => out += line,
+        }
+        out.push('\n');
+    }
+    out
 }
 
 /// Pads each 210-byte block to whole words and unpacks its block scale. Nothing is lost.
@@ -624,7 +784,7 @@ mod tests {
             (Encoding::Q6_K, 256),
             (Encoding::F32, 2048),
         ] {
-            let (rows, tokens) = (36, 3);
+            let (rows, tokens) = (40, 3);
             let bytes = packed(encoding, blocks(encoding, columns, rows), 5);
             let matrix = Matrix::new(encoding, columns, rows, bytes.clone()).unwrap();
             let table = load(&gpu, encoding, [columns, rows, 1], &bytes);
@@ -648,6 +808,78 @@ mod tests {
                 assert_eq!(*now, times * once, "row {row}");
             }
         }
+    }
+
+    #[test]
+    #[ignore = "requires a discrete GPU"]
+    fn eight_tokens_share_a_matrix() {
+        let gpu = Compute::open().unwrap();
+        for (encoding, columns) in [
+            (Encoding::Q4_K, 2048),
+            (Encoding::Q4_K, 1792),
+            (Encoding::Q6_K, 2048),
+            (Encoding::Q6_K, 1792),
+            (Encoding::Q6_K, 256),
+            (Encoding::F32, 2048),
+            (Encoding::F32, 128),
+        ] {
+            // Two groups. The second is not full, but there is room for all of it.
+            let (rows, tokens, room) = (40, 11, 16);
+            let bytes = packed(encoding, blocks(encoding, columns, rows), 5);
+            let matrix = Matrix::new(encoding, columns, rows, bytes.clone()).unwrap();
+            let table = load(&gpu, encoding, [columns, rows, 1], &bytes);
+            let values = input(columns * room);
+            let x = gpu.values(&values).unwrap();
+            let y = gpu.numbers(rows * room).unwrap();
+            // The results go to other places than they come from.
+            let place = |token: usize| (token + 5) % room;
+            let list: Vec<Job> = (0..room)
+                .map(|token| Job {
+                    slot: 0,
+                    token: 99,
+                    weight: 1.0 + token as f32,
+                    place: place(token) as u32,
+                })
+                .collect();
+            let list = jobs(&gpu, &list);
+            let step = |add| gpu.eight("test", &[&table], [&x, &y, &list], add).unwrap();
+            let mut actual = vec![0.0; rows * room];
+            gpu.read(&[(&step(false), tokens as u32)], &y, &mut actual)
+                .unwrap();
+            let mut expected = matrix.multiply(&values);
+            for (token, result) in expected.chunks_exact_mut(rows).enumerate() {
+                let x: Vec<f32> = values[token * columns..][..columns]
+                    .iter()
+                    .map(|x| x * (1.0 + token as f32))
+                    .collect();
+                result.iter_mut().for_each(|r| *r *= 1.0 + token as f32);
+                assert_close(&matrix, &x, &actual[place(token) * rows..][..rows], result);
+            }
+            let once = actual.clone();
+            gpu.read(&[(&step(true), 1)], &y, &mut actual).unwrap();
+            for token in 0..room {
+                let times = if token < 8 { 2.0 } else { 1.0 };
+                for row in place(token) * rows..(place(token) + 1) * rows {
+                    assert_eq!(actual[row], times * once[row], "token {token}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a discrete GPU"]
+    fn keeping_the_card_awake_ends_with_the_wait() {
+        let gpu = Compute::open().unwrap();
+        let awake = gpu.awake().unwrap();
+        for wait in [0, 5, 0] {
+            let answer = awake.during(|| {
+                std::thread::sleep(Duration::from_millis(wait));
+                7
+            });
+            assert_eq!(answer, 7);
+        }
+        // This waits for the thread, which would go on forever if it missed the end.
+        drop(awake);
     }
 
     #[test]
@@ -714,16 +946,26 @@ mod tests {
                 .unwrap();
             check(&actual);
 
-            // The same jobs in two parts and in another order.
-            let mut mixed = list.clone();
-            mixed.rotate_left(3);
+            // The same jobs by slot, eight for each. The last one of a slot fills the empty places.
+            let mut sorted = Vec::new();
+            for slot in 0..experts as u32 {
+                let same: Vec<Job> = list.iter().filter(|j| j.slot == slot).copied().collect();
+                if let Some(last) = same.last() {
+                    sorted.extend((0..8).map(|i| *same.get(i).unwrap_or(last)));
+                }
+            }
             let parts = gpu.numbers(tokens * used * columns).unwrap();
+            let hidden = gpu.numbers(16 * inner).unwrap();
             let y = gpu.numbers(columns * tokens).unwrap();
-            for part in mixed.chunks(5) {
+            for part in sorted.chunks(16) {
                 let some = jobs(&gpu, part);
                 let count = part.len() as u32;
-                let first = gpu.gated("gate", [&gate, &up], &x, &hidden, &some).unwrap();
-                let second = gpu.single("down", &last, &hidden, &parts, &some).unwrap();
+                let first = gpu
+                    .eight("gate", &[&gate, &up], [&x, &hidden, &some], false)
+                    .unwrap();
+                let second = gpu
+                    .eight("down", &[&last], [&hidden, &parts, &some], false)
+                    .unwrap();
                 gpu.submit(&[(&first, count), (&second, count)]);
             }
             let sum = gpu.combine([&parts, &y], [columns, used]).unwrap();

@@ -113,7 +113,6 @@ def choose(rows, rounds):
             r.get("error")
             or r.get("skipped")
             or r.get("ids") != reference
-            or r.get("experts", {}).get("device_fallbacks")
             or not all(
                 math.isfinite(r.get(k, 0)) and r.get(k, 0) > 0 for k in ("total", "energy_j")
             )
@@ -142,8 +141,6 @@ def configuration(args, memory):
         "cpu_count": os.cpu_count(),
         "memory_mib": str(memory),
         "gpu_mib": args.gpu_mib,
-        "shared": args.gpu_shared,
-        "placement": args.gpu_placement or "first",
         "threads": args.threads,
         "prefetch": args.prefetch or "on",
     }

@@ -1,6 +1,7 @@
 //! What the model remembers about one text.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use contracts::{EngineError, ErrorCode, Result};
 
@@ -10,6 +11,9 @@ pub struct Sequence {
     /// The most tokens it can read. The memory for all of them is reserved at the start.
     capacity: usize,
     pub(crate) layers: Vec<LayerState>,
+    /// A place in the text to go back to, and the state there.
+    mark: Option<(usize, Checkpoint)>,
+    stop: Arc<AtomicBool>,
     // Drop the lease after the allocated history.
     pub(crate) owner: Arc<()>,
 }
@@ -36,7 +40,42 @@ impl Sequence {
             length: 0,
             capacity,
             layers,
+            mark: None,
+            stop: Arc::default(),
         }
+    }
+
+    /// Steps fail with `Cancelled` once `stop` is set. The text stays as it was before the step.
+    pub fn stop_on(&mut self, stop: Arc<AtomicBool>) {
+        self.stop = stop;
+    }
+
+    pub(crate) fn check_stop(&self) -> Result<()> {
+        if self.stop.load(Ordering::Relaxed) {
+            return Err(EngineError::new(ErrorCode::Cancelled, "stopped on request"));
+        }
+        Ok(())
+    }
+
+    /// The length of the text at the marked place.
+    pub fn marked(&self) -> Option<usize> {
+        self.mark.as_ref().map(|(length, _)| *length)
+    }
+
+    /// Marks the end of the text as the place to go back to, instead of an earlier one.
+    pub(crate) fn mark(&mut self) {
+        self.mark = Some((self.length, self.checkpoint()));
+    }
+
+    /// Forgets everything after the mark, which stays.
+    pub(crate) fn rewind(&mut self) -> Result<()> {
+        let Some((length, checkpoint)) = self.mark.take() else {
+            return Err(EngineError::invalid_request("no place is marked"));
+        };
+        self.length = length;
+        self.restore(&checkpoint);
+        self.mark = Some((length, checkpoint));
+        Ok(())
     }
 
     pub fn length(&self) -> usize {
@@ -72,14 +111,16 @@ impl Sequence {
         Checkpoint(self.layers.iter().map(save).collect())
     }
 
-    pub(crate) fn restore(&mut self, checkpoint: Checkpoint) {
-        for (layer, saved) in self.layers.iter_mut().zip(checkpoint.0) {
+    pub(crate) fn restore(&mut self, checkpoint: &Checkpoint) {
+        for (layer, saved) in self.layers.iter_mut().zip(&checkpoint.0) {
             match (layer, saved) {
                 (LayerState::Attention { keys, values }, SavedLayer::Attention(length)) => {
-                    keys.truncate(length);
-                    values.truncate(length);
+                    keys.truncate(*length);
+                    values.truncate(*length);
                 }
-                (LayerState::ShortConv { recent }, SavedLayer::ShortConv(old)) => *recent = old,
+                (LayerState::ShortConv { recent }, SavedLayer::ShortConv(old)) => {
+                    recent.clone_from(old);
+                }
                 _ => unreachable!("a checkpoint has the same layers as its sequence"),
             }
         }
