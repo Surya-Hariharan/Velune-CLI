@@ -474,10 +474,17 @@ HTTP bridge with the space-separated option syntax too.
 
 CPU inference caps batches at 32 tokens and uses one to three readers for confirmed
 expert misses. CPU utilization and RAM are checked during loading and between layers.
-CPU package temperature is unavailable. CPU and portable profiles keep the laptop RAM
-cap on machines up to 16 GiB. Larger hosts can add the lesser of a third of RAM above
-16 GiB and half of free RAM above 8 GiB. The ceiling is 16 GiB and explicit smaller
-limits win. Weights outside the expert layers still need to fit.
+CPU package temperature is unavailable. During hybrid generation the CPU can run
+selected experts while the remaining weights arrive. Results are summed in the
+original order.
+
+The CPU and portable profiles start with a 2,688 MiB process ceiling. They allow
+3,584 MiB when free RAM exceeds the required reserve by at least 4,352 MiB
+(7,424 MiB free with the 3 GiB reserve). The native CLI checks before launch and
+the worker checks again after opening the model. Larger hosts can use a higher
+ceiling of 2,688 MiB plus the lesser of a third of installed RAM above 16 GiB
+and half of free RAM above 8 GiB. The maximum is 16 GiB. Available memory and
+explicit smaller limits still apply. Weights outside the expert layers must fit.
 
 ### Laptop profile
 

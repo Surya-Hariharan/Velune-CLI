@@ -202,7 +202,7 @@ pub fn stream_beside(
     parts: &[Part],
     work: impl FnMut(Option<(&Part, Vec<u8>)>) -> Result<bool>,
 ) -> Result<Reads> {
-    stream_with(readers, parts, |_| None, work)
+    stream_with(readers, parts, 1, |_| None, work)
 }
 
 /// Each reader takes its own destination once. Only complete reads leave
@@ -210,6 +210,7 @@ pub fn stream_beside(
 pub(super) fn stream_with(
     readers: &[Blob],
     parts: &[Part],
+    capacity: usize,
     buffer: impl Fn(&Part) -> Option<Vec<u8>> + Sync,
     mut work: impl FnMut(Option<(&Part, Vec<u8>)>) -> Result<bool>,
 ) -> Result<Reads> {
@@ -217,7 +218,7 @@ pub(super) fn stream_with(
     let started = Instant::now();
     let mut reads = Reads::default();
     rayon::in_place_scope(|scope| {
-        let (sender, receiver) = mpsc::sync_channel::<Result<(&Part, Vec<u8>, Duration)>>(1);
+        let (sender, receiver) = mpsc::sync_channel::<Result<(&Part, Vec<u8>, Duration)>>(capacity);
         for blob in &readers[..readers.len().min(parts.len())] {
             let (sender, next, buffer) = (sender.clone(), &next, &buffer);
             scope.spawn(move |_| {
@@ -351,6 +352,47 @@ mod tests {
     use super::{Blob, Part, distribute, stream_with};
 
     #[test]
+    fn token_queue_delivers_each_reserved_part_once_during_parallel_work() {
+        use rayon::prelude::*;
+        let file = Blob::open(&fixtures::tiny_model()).unwrap();
+        let readers = [file.reopen().unwrap(), file];
+        let parts: Vec<_> = (0..12)
+            .map(|matrix| Part {
+                matrix,
+                start: 0,
+                from: matrix as u64,
+                bytes: 1,
+            })
+            .collect();
+        let mut received = [false; 12];
+        let mut worked = false;
+        let reads = stream_with(
+            &readers,
+            &parts,
+            parts.len(),
+            |_| Some(vec![0]),
+            |part| {
+                if let Some((part, bytes)) = part {
+                    assert!(!received[part.matrix]);
+                    received[part.matrix] = true;
+                    if part.matrix < 4 {
+                        assert_eq!(bytes[0], b"GGUF"[part.matrix]);
+                    }
+                }
+                if !worked {
+                    assert_eq!((0..32).into_par_iter().sum::<usize>(), 496);
+                    worked = true;
+                    return Ok(true);
+                }
+                Ok(false)
+            },
+        )
+        .unwrap();
+        assert!(worked && received.into_iter().all(|seen| seen));
+        assert_eq!(reads.bytes, 12);
+    }
+
+    #[test]
     fn a_short_read_never_delivers_leftover_weights() {
         let file = Blob::open(&fixtures::tiny_model()).unwrap();
         let part = Part {
@@ -362,6 +404,7 @@ mod tests {
         let result = stream_with(
             &[file],
             &[part],
+            1,
             |_| Some(vec![42; 4]),
             |next| {
                 assert!(next.is_none());

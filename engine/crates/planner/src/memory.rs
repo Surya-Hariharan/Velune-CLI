@@ -79,12 +79,22 @@ impl Memory {
     }
 
     /// Larger hosts can cache more experts, but only when memory is actually free.
-    /// Preserve the laptop ceiling through 16 GiB, use at most a third of extra
-    /// installed memory and half of available memory above 8 GiB.
+    /// Allow a 3584 MiB process when the reserve plus 768 MiB of slack
+    /// will remain free. Retain larger hosts' existing scaling above that.
     pub fn portable_limits(&self, limits: Limits) -> Result<Limits> {
         let extra =
             (self.total.saturating_sub(16 << 30) / 3).min(self.free.saturating_sub(8 << 30) / 2);
-        self.guarded_limits(limits, ((2688 << 20) + extra).min(16 << 30))
+        let scaled = (2688 << 20) + extra;
+        let room = self
+            .free
+            .min(self.total)
+            .saturating_sub(limits.reserve(self.total)?);
+        let cap = if room >= (4352 << 20) {
+            scaled.max(3584 << 20)
+        } else {
+            scaled
+        };
+        self.guarded_limits(limits, cap.min(16 << 30))
     }
 
     fn guarded_limits(&self, mut limits: Limits, cap: u64) -> Result<Limits> {
@@ -131,10 +141,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn portable_cache_only_grows_on_larger_idle_hosts() {
+    fn portable_cache_respects_available_memory_and_reserves() {
         let mut memory = Memory {
             total: 16 << 30,
-            free: 12 << 30,
+            free: (7424 << 20) - 1,
             used_by_engine: 64 << 20,
         };
         let base = 2688 << 20;
@@ -142,7 +152,37 @@ mod tests {
             memory.portable_limits(Limits::default()).unwrap().most,
             Some(base)
         );
+        memory.free += 1;
+        assert_eq!(
+            memory.portable_limits(Limits::default()).unwrap().most,
+            Some(3584 << 20)
+        );
+        assert_eq!(
+            memory
+                .portable_limits(Limits {
+                    most: None,
+                    reserve_percent: Some(20)
+                })
+                .unwrap()
+                .most,
+            Some(base)
+        );
+        assert_eq!(
+            memory
+                .portable_limits(Limits {
+                    most: Some(3000 << 20),
+                    ..Limits::default()
+                })
+                .unwrap()
+                .most,
+            Some(3000 << 20)
+        );
+        assert_eq!(
+            memory.laptop_limits(Limits::default()).unwrap().most,
+            Some(base)
+        );
         memory.total = 32 << 30;
+        memory.free = 12 << 30;
         assert_eq!(
             memory.portable_limits(Limits::default()).unwrap().most,
             Some(base + (2 << 30))

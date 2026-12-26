@@ -151,17 +151,25 @@ impl Slots {
             shared.gpu.submit(&on_card);
         }
 
-        self.read(missing, shared)?;
+        // Keep reduction order independent of matrix arrival order.
+        let mut results = vec![None; missing.len()];
+        self.read(missing, shared, x, &mut results)?;
         let started = Instant::now();
         let store = &*shared.store;
-        // All at once, so that fewer threads fall asleep in between.
-        let results: Vec<Vec<f32>> = missing
-            .par_iter()
-            .map(|&expert| store.get((self.layer, expert)).expect("read above"))
-            .map(|matrices| feed_forward::run(matrices, x))
-            .collect();
+        if results.iter().any(Option::is_none) {
+            results
+                .par_iter_mut()
+                .zip(missing)
+                .for_each(|(result, &expert)| {
+                    result.get_or_insert_with(|| {
+                        let matrices = store.get((self.layer, expert)).expect("read above");
+                        feed_forward::run(matrices, x)
+                    });
+                });
+        }
         let mut sum = vec![0.0; x.len()];
         for (&expert, result) in missing.iter().zip(&results) {
+            let result = result.as_ref().expect("completed expert");
             let weight = uses[expert][0].weight;
             for (sum, value) in sum.iter_mut().zip(result) {
                 *sum += weight * value;
@@ -184,7 +192,13 @@ impl Slots {
     }
 
     /// Reads the `missing` experts of one token into the store, if they are not there.
-    fn read(&self, missing: &[usize], shared: &mut Shared) -> Result<()> {
+    fn read(
+        &self,
+        missing: &[usize],
+        shared: &mut Shared,
+        x: &[f32],
+        results: &mut [Option<Vec<f32>>],
+    ) -> Result<()> {
         let needed: Vec<ExpertId> = missing.iter().map(|&expert| (self.layer, expert)).collect();
         let absent = self.absent(missing, shared);
         if absent.is_empty() {
@@ -201,10 +215,16 @@ impl Slots {
                 reuse.iter().flatten().map(|b| b.len() as u64).sum::<u64>();
             buffers.extend(reuse.map(std::sync::Mutex::new));
         }
+        let parts = self.parts(&absent);
+        let mut pending = parts.len();
         let reads = shared.awake.during(|| {
+            // A nested Rayon matrix operation may need the reader threads.
+            // Every part already has space reserved by admit_token. Let all
+            // readers finish without waiting on the consumer.
             stream_with(
                 shared.readers,
-                &self.parts(&absent),
+                &parts,
+                parts.len(),
                 |part| {
                     buffers[part.matrix]
                         .lock()
@@ -213,8 +233,21 @@ impl Slots {
                 },
                 |next| {
                     let Some((part, bytes)) = next else {
+                        if pending > 0 {
+                            for (&expert, result) in missing.iter().zip(results.iter_mut()) {
+                                if result.is_none()
+                                    && let Some(matrices) = shared.store.get((self.layer, expert))
+                                {
+                                    let started = Instant::now();
+                                    *result = Some(feed_forward::run(matrices, x));
+                                    shared.stats.cpu_expert_time += started.elapsed();
+                                    return Ok(true);
+                                }
+                            }
+                        }
                         return Ok(false);
                     };
+                    pending -= 1;
                     let (expert, matrix) = (absent[part.matrix / 3], part.matrix % 3);
                     let tensor = tensors(&self.experts[expert])[matrix];
                     shared

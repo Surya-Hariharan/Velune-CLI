@@ -84,6 +84,34 @@ async def test_rejects_workers_without_laptop_protection(local, monkeypatch, fie
     assert not engine_manager.is_running()
 
 
+@pytest.mark.parametrize(
+    ("free", "budget", "allowed"),
+    [
+        (7424, 3584, True),
+        (7423, 3584, False),
+        (7423, 2688, True),
+        (7424, 3585, False),
+    ],
+)
+async def test_portable_budget_checked_before_launch(local, monkeypatch, free, budget, allowed):
+    ram = native.engine_resources.Memory(16 << 30, free << 20)
+    monkeypatch.setattr(native.engine_resources, "host_memory", lambda: ram)
+    launch = Mock(wraps=native._launch)
+    monkeypatch.setattr(native, "_launch", launch)
+    field = '"process_budget_bytes":'
+    monkeypatch.setitem(
+        globals(), "SCRIPT", SCRIPT.replace(field + "100", field + str(budget << 20))
+    )
+    (model,) = await local.list_models()
+    if allowed:
+        assert (await local.infer(req(model, "ok"))).content == "ok"
+    else:
+        with pytest.raises(ProviderConnectionError, match="guarded laptop"):
+            await local.infer(req(model, "ok"))
+        assert not engine_manager.is_running()
+    assert launch.call_args.args[-1] == (3584 if free >= 7424 else 2688)
+
+
 async def test_abort_and_reuse(local):
     (model,) = await local.list_models()
     task = asyncio.create_task(local.infer(req(model, "stall")))

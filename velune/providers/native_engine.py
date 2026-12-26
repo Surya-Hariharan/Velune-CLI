@@ -71,7 +71,16 @@ async def native_models() -> list[ModelDescriptor]:
     return [model for model, _ in await asyncio.to_thread(catalog)]
 
 
-def _launch(path: Path, context: int) -> subprocess.Popen[bytes]:
+def _portable_ceiling_mib(ram: engine_resources.Memory) -> int:
+    # Snapshot before launch. The worker rechecks after opening the model.
+    reserve = max(3 << 30, ram.total * 15 // 100)
+    room = min(ram.total, ram.free) - reserve
+    base = 3584 if room >= 4352 << 20 else 2688
+    extra = min(max(0, ram.total - (16 << 30)) // 3, max(0, ram.free - (8 << 30)) // 2)
+    return min(16 << 10, max(base, 2688 + (extra >> 20)))
+
+
+def _launch(path: Path, context: int, ceiling_mib: int) -> subprocess.Popen[bytes]:
     return subprocess.Popen(
         [
             str(engine_manager.native_binary()),
@@ -79,6 +88,7 @@ def _launch(path: Path, context: int) -> subprocess.Popen[bytes]:
             str(path),
             f"--context={context}",
             "--profile=portable",
+            f"--memory-mib={ceiling_mib}",
         ],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
@@ -143,7 +153,8 @@ class _Worker:
             if self.child and self.running() and self.key == model.model_id:
                 return self.child
             self.stop()
-            self.child = child = _launch(path, model.context_length)
+            ceiling_mib = _portable_ceiling_mib(engine_resources.host_memory())
+            self.child = child = _launch(path, model.context_length, ceiling_mib)
             self.key = model.model_id
         ready = await _read(child)
         plan = ready.get("resources", {})
@@ -159,15 +170,13 @@ class _Worker:
             and plan.get("placement") == "cpu"
             and ready.get("device_memory") is None
         )
-        ram = engine_resources.host_memory()
-        ceiling = min(16 << 30, (2688 << 20) + max(0, ram.total - (16 << 30)) // 3)
         if not (
             ready.get("ready") is True
             and (gpu or cpu)
             and ready.get("context") == model.context_length
             and plan.get("load_guard") is True
             and 1 <= plan.get("threads", 0) <= 6
-            and 0 < plan.get("process_budget_bytes", 0) <= ceiling
+            and 0 < plan.get("process_budget_bytes", 0) <= (ceiling_mib << 20)
         ):
             raise ProviderConnectionError(
                 "Rust worker did not confirm the guarded laptop or CPU profile"
