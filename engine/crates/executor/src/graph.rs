@@ -18,6 +18,7 @@ mod layers;
 mod load;
 mod slots;
 mod store;
+mod thermal;
 
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
@@ -50,6 +51,7 @@ const SAMPLE_INTERVAL: Duration = Duration::from_millis(100);
 pub struct Graph {
     gpu: Compute,
     sampled: Cell<Instant>,
+    guard: Option<thermal::Guard>,
     awake: Awake,
     /// The file, opened once for each thread that reads.
     readers: Vec<Blob>,
@@ -168,15 +170,26 @@ fn history(spec: &ModelSpec, context: usize) -> usize {
 
 impl Graph {
     /// Puts the model on the graphics card, with as many experts as its free memory has room for.
-    /// `most` lowers the bytes of weights there, and is needed if the free memory is unknown.
+    /// `most` lowers the bytes of weights there, but cannot replace free memory readings.
     /// `workload` has the longest prompt as its step, and the graph may choose a shorter one.
     ///
     /// Nothing is read before the plan fits. An error leaves no device memory behind.
     pub fn load(
         file: &ModelFile,
+        workload: Workload,
+        most: Option<u64>,
+        limits: Limits,
+    ) -> Result<Self> {
+        Self::load_with_guard(file, workload, most, limits, false)
+    }
+
+    /// Guarded execution requires GPU temperature telemetry throughout inference.
+    pub fn load_with_guard(
+        file: &ModelFile,
         mut workload: Workload,
         most: Option<u64>,
         limits: Limits,
+        guarded: bool,
     ) -> Result<Self> {
         let spec = families::read_model(file)?;
         if workload.context == 0
@@ -204,6 +217,10 @@ impl Graph {
             .map(|_| file.blob.reopen())
             .collect::<Result<Vec<_>>>()?;
         let gpu = Compute::open()?;
+        let guard = guarded.then(thermal::Guard::default);
+        if let Some(guard) = &guard {
+            guard.check(&gpu, None)?;
+        }
         let context = workload.context as usize;
         // The allocator rounds small buffers up to a power of two. The keys and values of a layer
         // can be that small, and would then take almost twice what is counted.
@@ -259,6 +276,9 @@ impl Graph {
         };
         let (layers, end) = load::load(&gpu, &readers, &spec, &placement, build)?;
 
+        if let Some(guard) = &guard {
+            guard.check(&gpu, None)?;
+        }
         let awake = gpu.awake()?;
         let free = Some(device_reading(&gpu)?.free);
         Memory::measure()?.check_floor()?;
@@ -291,6 +311,7 @@ impl Graph {
             store: RefCell::new(store),
             stats: RefCell::new(stats),
             awake,
+            guard,
             sampled: Cell::new(Instant::now()),
             gpu,
         })
@@ -307,6 +328,12 @@ impl Graph {
     pub fn expert_stats(&self) -> ExpertStats {
         let mut stats = *self.stats.borrow();
         let times = self.gpu.times();
+        if let Some(guard) = &self.guard {
+            stats.peak_gpu_c = Some(guard.peak.get());
+            stats.cooling_holds = guard.holds.get();
+            stats.cooling_time = guard.paused.get();
+            stats.pacing_time = guard.paced.get();
+        }
         stats.device_submissions = times.submissions;
         stats.device_buffers = self.gpu.buffer_bytes();
         stats.gpu = kernels::GpuStats {
@@ -422,6 +449,9 @@ impl Graph {
         let mut work: Vec<Work> = Vec::new();
         for (index, layer) in self.layers.iter().enumerate() {
             sequence.check_stop()?;
+            if let Some(guard) = &self.guard {
+                guard.pace(&self.gpu, stats.gpu.weight_upload, sequence)?;
+            }
             if self.sampled.get().elapsed() >= SAMPLE_INTERVAL {
                 self.sample_device(&mut stats)?;
             }
@@ -458,6 +488,8 @@ impl Graph {
             uploader.released();
             check_numbers(&scores, "router").at(format_args!("layer {index}"))?;
             let mut shared = Shared {
+                guard: self.guard.as_ref(),
+                sequence,
                 gpu: &self.gpu,
                 awake: &self.awake,
                 readers: &self.readers,
@@ -473,6 +505,9 @@ impl Graph {
         let mut scores = vec![0.0; self.scores.size() as usize / 4];
         self.gpu.read(&work, &self.scores, &mut scores)?;
         check_numbers(&scores, "scores")?;
+        if let Some(guard) = &self.guard {
+            guard.pace(&self.gpu, stats.gpu.weight_upload, sequence)?;
+        }
         if self.sampled.get().elapsed() >= SAMPLE_INTERVAL {
             self.sample_device(&mut stats)?;
         }

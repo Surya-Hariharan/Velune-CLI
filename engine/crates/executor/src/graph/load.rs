@@ -200,6 +200,17 @@ pub fn stream(
 pub fn stream_beside(
     readers: &[Blob],
     parts: &[Part],
+    work: impl FnMut(Option<(&Part, Vec<u8>)>) -> Result<bool>,
+) -> Result<Reads> {
+    stream_with(readers, parts, |_| None, work)
+}
+
+/// Each reader takes its own destination once. Only complete reads leave
+/// the worker, so an interrupted read cannot expose the previous weights.
+pub(super) fn stream_with(
+    readers: &[Blob],
+    parts: &[Part],
+    buffer: impl Fn(&Part) -> Option<Vec<u8>> + Sync,
     mut work: impl FnMut(Option<(&Part, Vec<u8>)>) -> Result<bool>,
 ) -> Result<Reads> {
     let next = AtomicUsize::new(0);
@@ -208,11 +219,13 @@ pub fn stream_beside(
     rayon::in_place_scope(|scope| {
         let (sender, receiver) = mpsc::sync_channel::<Result<(&Part, Vec<u8>, Duration)>>(1);
         for blob in &readers[..readers.len().min(parts.len())] {
-            let (sender, next) = (sender.clone(), &next);
+            let (sender, next, buffer) = (sender.clone(), &next, &buffer);
             scope.spawn(move |_| {
                 while let Some(part) = parts.get(next.fetch_add(1, Ordering::Relaxed)) {
                     let started = Instant::now();
-                    let mut bytes = vec![0; part.bytes as usize];
+                    let mut bytes = buffer(part)
+                        .filter(|b| b.len() as u64 == part.bytes)
+                        .unwrap_or_else(|| vec![0; part.bytes as usize]);
                     let read = blob.read_exact_at(&mut bytes, part.from);
                     let busy = started.elapsed();
                     // The other side stops listening after an error.
@@ -319,7 +332,28 @@ fn same_form(routed: &RoutedSpec, index: usize) -> Result<Vec<&Tensor>> {
 
 #[cfg(test)]
 mod tests {
-    use super::distribute;
+    use super::{Blob, Part, distribute, stream_with};
+
+    #[test]
+    fn a_short_read_never_delivers_leftover_weights() {
+        let file = Blob::open(&fixtures::tiny_model()).unwrap();
+        let part = Part {
+            matrix: 0,
+            start: 0,
+            from: file.len() - 1,
+            bytes: 4,
+        };
+        let result = stream_with(
+            &[file],
+            &[part],
+            |_| Some(vec![42; 4]),
+            |next| {
+                assert!(next.is_none());
+                Ok(false)
+            },
+        );
+        assert!(result.is_err());
+    }
 
     #[test]
     fn placement_spreads_whole_experts_and_skips_dense_layers() {

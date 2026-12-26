@@ -44,6 +44,22 @@ struct Entry {
     bytes: u64,
 }
 
+impl Entry {
+    fn recycle(self, spec: &ExpertSpec, buffers: &mut [Option<Vec<u8>>; 3]) {
+        let tensors = super::slots::tensors(spec);
+        for ((target, old), tensor) in buffers.iter_mut().zip(self.parts).zip(tensors) {
+            if target.is_none()
+                && let Some(matrix) = old
+            {
+                let packed = matrix.into_packed();
+                if packed.capacity() as u64 == tensor.bytes && packed.len() == packed.capacity() {
+                    *target = Some(packed);
+                }
+            }
+        }
+    }
+}
+
 impl Store {
     /// `experts` has the number of experts in each layer.
     pub fn new(experts: &[usize], [planned, least, spare]: [u64; 3], limits: Limits) -> Self {
@@ -97,12 +113,41 @@ impl Store {
         score: f32,
         needed: &[ExpertId],
     ) -> bool {
+        self.reserve(id, spec, score, needed, None)
+    }
+
+    /// Reuse only allocations displaced by this admission. The new expert's
+    /// reservation covers them, even before the reader fills them.
+    pub fn admit_token(
+        &mut self,
+        id: ExpertId,
+        spec: &ExpertSpec,
+        needed: &[ExpertId],
+    ) -> Option<[Option<Vec<u8>>; 3]> {
+        let mut buffers = [None, None, None];
+        self.reserve(id, spec, f32::INFINITY, needed, Some(&mut buffers))
+            .then_some(buffers)
+    }
+
+    fn reserve(
+        &mut self,
+        id: ExpertId,
+        spec: &ExpertSpec,
+        score: f32,
+        needed: &[ExpertId],
+        mut reuse: Option<&mut [Option<Vec<u8>>; 3]>,
+    ) -> bool {
         self.remove(id);
         let bytes = expert_bytes(spec);
         while self.bytes + bytes > self.limit {
             let least = self.least_used(needed);
             match least.filter(|&least| self.score(least) < score) {
-                Some(least) => self.evict(least),
+                Some(least) => {
+                    let removed = self.evict(least);
+                    if let Some(buffers) = reuse.as_deref_mut() {
+                        removed.recycle(spec, buffers);
+                    }
+                }
                 None => return false,
             }
         }
@@ -154,9 +199,11 @@ impl Store {
         Ok(())
     }
 
-    fn evict(&mut self, id: ExpertId) {
-        self.remove(id);
+    fn evict(&mut self, id: ExpertId) -> Entry {
+        let entry = self.experts.remove(&id).expect("chosen from the store");
+        self.bytes -= entry.bytes;
         self.evictions += 1;
+        entry
     }
 
     fn least_used(&self, needed: &[ExpertId]) -> Option<ExpertId> {
@@ -224,6 +271,34 @@ mod tests {
         store.remove((0, 1));
         store.remove((0, 3));
         assert_eq!(store.bytes(), 0);
+    }
+
+    #[test]
+    fn token_reuses_only_displaced_buffers_and_never_exposes_old_weights() {
+        let (mut store, experts, file) = store();
+        for expert in [1, 2] {
+            let buffers = store
+                .admit_token((0, expert), &experts[expert], &[])
+                .unwrap();
+            assert!(buffers.iter().all(Option::is_none));
+            fill(&mut store, expert, &experts[expert], &file);
+        }
+        let old = store.get((0, 2)).unwrap().map(|m| m.packed().as_ptr());
+        let buffers = store.admit_token((0, 0), &experts[0], &[(0, 1)]).unwrap();
+        assert_eq!(store.bytes(), store.limit());
+        assert!(store.get((0, 1)).is_some() && store.get((0, 2)).is_none());
+        assert!(store.get((0, 0)).is_none());
+        for (part, (tensor, buffer)) in super::super::slots::tensors(&experts[0])
+            .into_iter()
+            .zip(buffers)
+            .enumerate()
+        {
+            let mut bytes = buffer.unwrap();
+            assert_eq!(bytes.as_ptr(), old[part]);
+            file.blob.read_exact_at(&mut bytes, tensor.offset).unwrap();
+            store.fill((0, 0), part, tensor, bytes).unwrap();
+            assert_eq!(store.get((0, 0)).is_some(), part == 2);
+        }
     }
 
     #[test]

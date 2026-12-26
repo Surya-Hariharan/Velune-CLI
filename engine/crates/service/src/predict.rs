@@ -29,6 +29,7 @@ struct Options {
     threads: Option<usize>,
     prefetch: usize,
     graph: GraphMode,
+    guarded: bool,
 }
 
 /// Whether the whole model runs as one graph on the GPU.
@@ -100,7 +101,7 @@ impl Runtime {
                 tokens_per_step: prompt.max(1) as u64,
                 threads: rayon::current_num_threads() as u64,
             };
-            match executor::Graph::load(&file, workload, most, limits) {
+            match executor::Graph::load_with_guard(&file, workload, most, limits, options.guarded) {
                 Ok(graph) => {
                     let limit = graph.expert_stats().device_budget;
                     if most.is_some_and(|most| limit < most) {
@@ -298,6 +299,7 @@ fn profile(a: &executor::ExpertStats, b: &executor::ExpertStats) -> Value {
         "bytes_read":b.bytes_read-a.bytes_read,
         "read_seconds":(b.read_time-a.read_time).as_secs_f64(),
         "prefetch_wait_seconds":(b.prefetch_wait-a.prefetch_wait).as_secs_f64(),
+        "reused_buffer_bytes":b.reused_bytes-a.reused_bytes,
         "cpu_expert_rows":b.cpu_expert_rows-a.cpu_expert_rows,
         "cpu_expert_seconds":(b.cpu_expert_time-a.cpu_expert_time).as_secs_f64(),
         "gpu_expert_rows":b.gpu_expert_rows-a.gpu_expert_rows,
@@ -307,6 +309,9 @@ fn profile(a: &executor::ExpertStats, b: &executor::ExpertStats) -> Value {
         "gpu_weight_upload_seconds":(b.gpu.weight_upload-a.gpu.weight_upload).as_secs_f64(),
         "gpu_submit_seconds":(b.gpu.submit-a.gpu.submit).as_secs_f64(),
         "gpu_wait_seconds":(b.gpu.wait-a.gpu.wait).as_secs_f64(),
+        "pacing_seconds": (b.pacing_time-a.pacing_time).as_secs_f64(),
+        "cooling_holds": b.cooling_holds-a.cooling_holds,
+        "cooling_seconds": (b.cooling_time-a.cooling_time).as_secs_f64(),
         "gpu_readbacks": b.gpu.readbacks-a.gpu.readbacks,
         "gpu_download_bytes": b.gpu.download_bytes-a.gpu.download_bytes,
         "gpu_write_bytes": b.gpu.write_bytes-a.gpu.write_bytes,
@@ -335,6 +340,8 @@ fn device_memory(stats: &executor::ExpertStats) -> Value {
     json!({
         "weight_limit":plan.weights,
         "overhead_allowance":plan.allowance,
+        "guard_enabled":stats.peak_gpu_c.is_some(),
+        "peak_gpu_c":stats.peak_gpu_c,
         "packed_bytes":stats.device_bytes,
         "buffer_bytes":stats.device_buffers,
         "non_weight_buffer_bytes":stats.device_buffers.saturating_sub(stats.device_bytes),
@@ -369,6 +376,7 @@ impl Options {
             threads: None,
             prefetch: 1,
             graph: GraphMode::Auto,
+            guarded: false,
         };
         for arg in args {
             match arg.split_once('=') {
@@ -377,6 +385,8 @@ impl Options {
                 }
                 Some(("--count", count)) if !server => options.count = number(count)?,
                 Some(("--threads", n)) => options.threads = Some(number(n)?),
+                Some(("--gpu-guard", "on")) => options.guarded = true,
+                Some(("--gpu-guard", "off")) => options.guarded = false,
                 Some(("--gpu-graph", "auto")) => options.graph = GraphMode::Auto,
                 Some(("--gpu-graph", "on")) => options.graph = GraphMode::On,
                 Some(("--gpu-graph", "off")) => options.graph = GraphMode::Off,
@@ -405,6 +415,11 @@ impl Options {
                     )));
                 }
             }
+        }
+        if options.guarded && options.graph != GraphMode::On {
+            return Err(EngineError::invalid_request(
+                "--gpu-guard=on requires --gpu-graph=on",
+            ));
         }
         if options.gpu_mib.is_some() && options.graph == GraphMode::Off {
             return Err(EngineError::invalid_request(

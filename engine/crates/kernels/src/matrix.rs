@@ -30,6 +30,12 @@ impl Matrix {
         &self.packed
     }
 
+    /// Consume an evicted matrix so its allocation can receive another full read.
+    #[cfg(feature = "gpu")]
+    pub fn into_packed(self) -> Vec<u8> {
+        self.packed
+    }
+
     pub fn new(encoding: Encoding, columns: usize, rows: usize, packed: Vec<u8>) -> Result<Matrix> {
         let row_bytes = encoding.row_bytes(columns as u64)? as usize;
         if row_bytes.checked_mul(rows) != Some(packed.len()) {

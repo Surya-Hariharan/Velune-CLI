@@ -45,6 +45,14 @@ impl Monitor {
         Some(Self { api, uuid })
     }
 
+    pub(super) fn temperature(&self) -> Option<u32> {
+        self.api
+            .device_by_uuid(self.uuid.as_str())
+            .ok()?
+            .temperature(nvml_wrapper::enum_wrappers::device::TemperatureSensor::Gpu)
+            .ok()
+    }
+
     pub(super) fn read(&self) -> Option<(u64, u64)> {
         let memory = self
             .api

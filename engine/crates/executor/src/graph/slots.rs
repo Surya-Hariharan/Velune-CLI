@@ -15,7 +15,7 @@ use families::ExpertSpec;
 use kernels::gpu::resident::{Awake, Buffer, Compute, Job, Step, Table, Uploader, Work};
 use rayon::prelude::*;
 
-use super::load::{Part, READERS, stream, stream_beside, whole};
+use super::load::{Part, READERS, stream_beside, stream_with, whole};
 use super::store::Store;
 use crate::expert_cache::{ExpertId, ExpertStats};
 use crate::feed_forward;
@@ -82,6 +82,8 @@ impl Steps {
 
 /// What the experts of all layers share.
 pub struct Shared<'a> {
+    pub guard: Option<&'a super::thermal::Guard>,
+    pub sequence: &'a crate::sequence::Sequence,
     pub gpu: &'a Compute,
     pub awake: &'a Awake,
     pub readers: &'a [Blob],
@@ -188,20 +190,39 @@ impl Slots {
         if absent.is_empty() {
             return Ok(());
         }
+        let mut buffers = Vec::with_capacity(absent.len() * 3);
         for &expert in &absent {
-            let (id, spec) = ((self.layer, expert), &self.experts[expert]);
-            if !shared.store.admit(id, spec, f32::INFINITY, &needed) {
-                return Err(EngineError::unsupported("too little memory for one token"));
-            }
+            let id = (self.layer, expert);
+            let reuse = shared
+                .store
+                .admit_token(id, &self.experts[expert], &needed)
+                .ok_or_else(|| EngineError::unsupported("too little memory for one token"))?;
+            shared.stats.reused_bytes +=
+                reuse.iter().flatten().map(|b| b.len() as u64).sum::<u64>();
+            buffers.extend(reuse.map(std::sync::Mutex::new));
         }
         let reads = shared.awake.during(|| {
-            stream(shared.readers, &self.parts(&absent), |part, bytes| {
-                let (expert, matrix) = (absent[part.matrix / 3], part.matrix % 3);
-                let tensor = tensors(&self.experts[expert])[matrix];
-                shared
-                    .store
-                    .fill((self.layer, expert), matrix, tensor, bytes)
-            })
+            stream_with(
+                shared.readers,
+                &self.parts(&absent),
+                |part| {
+                    buffers[part.matrix]
+                        .lock()
+                        .expect("one reader per part")
+                        .take()
+                },
+                |next| {
+                    let Some((part, bytes)) = next else {
+                        return Ok(false);
+                    };
+                    let (expert, matrix) = (absent[part.matrix / 3], part.matrix % 3);
+                    let tensor = tensors(&self.experts[expert])[matrix];
+                    shared
+                        .store
+                        .fill((self.layer, expert), matrix, tensor, bytes)?;
+                    Ok(true)
+                },
+            )
         })?;
         shared.stats.add_reads(&reads);
         Ok(())
@@ -232,6 +253,9 @@ impl Slots {
         missing: &[usize],
     ) -> Result<()> {
         shared.stats.gpu_expert_rows += uses.iter().map(Vec::len).sum::<usize>() as u64;
+        if let Some(guard) = shared.guard {
+            guard.pace(shared.gpu, shared.stats.gpu.weight_upload, shared.sequence)?;
+        }
         self.run_group(shared.gpu, steps, uses, present);
         // Parts of several experts arrive at once. With few slots, take fewer experts at a time.
         let most = if self.holds.len() >= 2 * READERS {
@@ -253,6 +277,11 @@ impl Slots {
             let mut left = vec![3; absent.len()];
             let readers = shared.readers;
             let reads = stream_beside(readers, &self.parts(&absent), |next| {
+                // Readers use a bounded channel. A cooling pause cannot accumulate
+                // an unbounded queue of uploads, and an error drops the receiver.
+                if let Some(guard) = shared.guard {
+                    guard.pace(shared.gpu, shared.stats.gpu.weight_upload, shared.sequence)?;
+                }
                 let slot = if let Some((part, bytes)) = next {
                     let (index, matrix) = (part.matrix / 3, part.matrix % 3);
                     let expert = absent[index];

@@ -462,6 +462,24 @@ that an error, and `off` always uses the processor. The `ready` line of a worker
 & $exe predict $blob --tokens=1,2,3 --count=8
 ```
 
+For experimental temperature control, pass `--gpu-graph=on --gpu-guard=on` to the
+engine. This requires NVIDIA temperature readings and defaults to off. The guard
+adds short pauses based on host time spent uploading weights and waiting for GPU
+results. It samples at work boundaries, pauses at 70 °C until readings stay at
+or below 65 °C for half a second, and fails on a missing reading, a reading of
+75 °C or a five-second cooling timeout. A guarded execution failure ends the worker.
+The guard can materially reduce throughput. It cannot cap instantaneous CPU or
+GPU use, interrupt queued work or prevent temperature spikes between readings.
+Use independent monitoring for trials. The JSON reports `device_memory.peak_gpu_c`
+over the graph lifetime and `pacing_seconds`, `cooling_holds` and `cooling_seconds`
+per phase.
+
+During single-token generation the GPU graph can reuse a displaced CPU expert's
+packed matrix allocation for an equally sized incoming matrix. This uses the new
+expert's memory budget. Each matrix is read in full. The per-phase JSON field
+`reused_buffer_bytes` counts bytes read into reused storage. These bytes still
+count toward `bytes_read`.
+
 The weights get the card's free memory, except the 15% of the card that stays free and an allowance for history, scratch
 space, the driver and an extra 128 MiB of headroom. `--gpu-mib` can lower this limit. It is refused with
 `--gpu-graph=off`. The GPU graph requires device memory readings even with a weight cap. Without them, auto mode

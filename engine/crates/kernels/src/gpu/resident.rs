@@ -297,6 +297,11 @@ impl Compute {
         })
     }
 
+    /// Temperature in degrees Celsius on the same adapter used for memory readings.
+    pub fn temperature(&self) -> Option<u32> {
+        self.monitor.as_ref()?.temperature()
+    }
+
     /// Total and free bytes of the device, other programs included.
     pub fn memory(&self) -> Option<(u64, u64)> {
         self.monitor.as_ref()?.read()

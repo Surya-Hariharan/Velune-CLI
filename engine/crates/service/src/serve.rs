@@ -119,8 +119,12 @@ pub fn run(path: &Path, args: &[&str], chat: bool) -> Result<()> {
             Some(chat) if line.len() as u64 <= MAX_LINE => chat.answer(&line, stop, &mut output),
             _ => generate(&worker, &line, stop),
         };
-        // A worker holding fixed GPU allocations cannot restore the reserve in place.
-        let stop = matches!(&response, Err(e) if e.code == ErrorCode::DoesNotFit);
+        // Release fixed allocations after a reserve breach or guarded execution failure.
+        let stop = response.as_ref().is_err_and(|error| {
+            error.code == ErrorCode::DoesNotFit
+                || (error.code == ErrorCode::ExecutionFailed
+                    && worker.model.expert_stats().peak_gpu_c.is_some())
+        });
         let response = response.unwrap_or_else(|error| {
             json!({"error":{"code":error.code.name(), "message":error.message}}).to_string()
         });

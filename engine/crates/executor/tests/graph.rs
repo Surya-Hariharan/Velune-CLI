@@ -211,3 +211,21 @@ fn a_model_that_does_not_fit_is_refused() {
     let error = Graph::load(&narrow, workload, None, LIMITS).err().unwrap();
     assert_eq!(error.code, ErrorCode::Unsupported);
 }
+
+#[test]
+#[ignore = "requires a discrete GPU with temperature readings"]
+fn guarded_streaming_keeps_the_processor_scores() {
+    let path = fixtures::lfm2_moe().save();
+    let tokens = prompt();
+    let steps = [&tokens[..50], &tokens[50..51]];
+    let expected = on_processor(&path, &steps);
+    let file = ModelFile::open(&path).unwrap();
+    let graph = Graph::load_with_guard(&file, workload(64), Some(4 << 20), LIMITS, true).unwrap();
+    let mut sequence = graph.new_sequence(64).unwrap();
+    for (step, expected) in steps.iter().zip(expected) {
+        assert_close(&graph.advance(&mut sequence, step).unwrap(), &expected);
+    }
+    let stats = graph.expert_stats();
+    assert!(matches!(stats.peak_gpu_c, Some(1..=74)));
+    assert!(stats.misses > 0);
+}

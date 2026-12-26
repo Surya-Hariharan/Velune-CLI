@@ -98,3 +98,21 @@ fn a_model_the_graph_cannot_run_is_still_answered() {
         assert_eq!(answer["generated"], serde_json::json!([6, 30]));
     }
 }
+
+#[test]
+fn thermal_guard_disallows_unmonitored_fallback() {
+    for mode in ["auto", "off"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_velune-engine"))
+            .arg("predict")
+            .arg(fixtures::tiny_model())
+            .args([
+                "--tokens=1",
+                "--gpu-guard=on",
+                &format!("--gpu-graph={mode}"),
+            ])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("requires --gpu-graph=on"));
+    }
+}

@@ -23,10 +23,11 @@ Commands:
                     Stream greedy LFM2 text responses on private JSON lines.
   serve-tokens <file> --context=<n> [memory and GPU options]
                     Serve a sequence of JSON requests on private standard input and output.
-  predict <file> --tokens=1,2,3 [--count=<n>] [--memory-mib=<n>] [--reserve-percent=<n>] [--threads=<n>] [--prefetch=off|on|1..4] [--gpu-graph=auto|on|off] [--gpu-mib=<n>]
+  predict <file> --tokens=1,2,3 [--count=<n>] [--memory-mib=<n>] [--reserve-percent=<n>] [--threads=<n>] [--prefetch=off|on|1..4] [--gpu-graph=auto|on|off] [--gpu-guard=on|off] [--gpu-mib=<n>]
                     Continue a text given as token numbers, to check and measure the engine.
                     It budgets --memory-mib for the process and checks the system memory
                     reserve periodically (default 15 percent, and at least 3 GiB).
+                    --gpu-guard=on requires --gpu-graph=on. Pause at 70 C and stop at 75 C.
                     --gpu-graph runs the whole model on the GPU, with as many experts as fit
                     there. --gpu-mib can lower the memory for its weights. The processor runs
                     the other experts from RAM, within --memory-mib. The default is auto: a
