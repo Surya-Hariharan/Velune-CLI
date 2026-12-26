@@ -280,6 +280,7 @@ def main():
     parser.add_argument("--alias", default="local-lfm2")
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--context", type=int, default=2048)
+    parser.add_argument("--profile", choices=["laptop"], help="Require guarded laptop limits")
     parser.add_argument("--memory-mib", type=int, default=3000)
     parser.add_argument(
         "--gpu-graph",
@@ -287,9 +288,7 @@ def main():
         default="auto",
         help="Run the model on the GPU (auto: if the card and the model are suitable)",
     )
-    parser.add_argument(
-        "--gpu-guard", choices=["on", "off"], default="off", help="Enable GPU thermal pacing"
-    )
+    parser.add_argument("--gpu-guard", choices=["on", "off"], help="Enable GPU thermal pacing")
     parser.add_argument("--gpu-mib", type=int, default=0, help="Lower the limit for GPU weights")
     parser.add_argument("--threads", type=int)
     parser.add_argument("--prefetch", choices=["off", "on", "1", "2", "3", "4"])
@@ -297,6 +296,10 @@ def main():
         "--tuning", type=Path, help="Local selection.json from a matching benchmark"
     )
     args = parser.parse_args()
+    if args.profile == "laptop":
+        if args.gpu_graph == "off" or args.gpu_guard == "off":
+            parser.error("--profile laptop requires GPU graph and guard")
+        args.gpu_graph = "on"
     if args.gpu_guard == "on" and args.gpu_graph != "on":
         parser.error("--gpu-guard on requires --gpu-graph on")
     if args.tuning and args.gpu_graph != "off":
@@ -327,6 +330,8 @@ def main():
         f"--memory-mib={args.memory_mib}",
         f"--gpu-graph={args.gpu_graph}",
     ]
+    if args.profile:
+        command.append(f"--profile={args.profile}")
     if args.gpu_guard == "on":
         command.append("--gpu-guard=on")
     if args.gpu_mib:

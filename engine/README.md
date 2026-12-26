@@ -436,6 +436,27 @@ This count determines the planner's per-worker memory allowance. It excludes fil
 GPU driver threads. The local benchmark accepts `--threads 4` for engine runs and records the
 effective count in `memory.threads`. Ollama runs keep their own settings.
 
+### Laptop profile
+
+Pass `--profile=laptop` to `predict`, `serve-tokens` or `serve-chat`, or `--profile laptop`
+to the HTTP bridge. This opt-in policy requires a GPU build, a compatible GPU graph and
+working NVIDIA temperature and memory readings. It refuses disabled safeguards or CPU
+fallback. Standard launches are unchanged.
+
+- Use half the available logical processors rounded down, with at least one and at most
+  ten Rayon workers. A smaller explicit thread count wins.
+- Budget at most 2,688 MiB for the process. At startup, reduce that ceiling if needed to
+  leave another 512 MiB free above the normal RAM reserve. A smaller explicit RAM cap wins.
+  The reserve remains at least 3 GiB. The extra startup margin can be consumed by other apps.
+- Apply the existing GPU planner, 15% reserve and thermal guard. Keep tighter GPU weight limits.
+  These settings do not enforce instantaneous utilization limits.
+
+The worker's ready record and token results include `resources` with the selected profile,
+thread count, process budget, planned host bytes, host expert budget and placement
+(`gpu` for all experts on the card, `hybrid` for partial placement, or `cpu`).
+The reported budgets are estimates. The independent watchdog used during laptop benchmarks
+is external to the worker.
+
 The decoder accumulates Q4_K and Q6_K dot products from packed bytes. By default one
 background reader fetches the next selected expert. Use `--prefetch=off` to disable this
 or `--prefetch=2`, `3` or `4` to try more readers. Only known misses in the same layer

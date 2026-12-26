@@ -22,6 +22,9 @@ Commands:
   inspect <file>    Print what a GGUF model file contains
   serve-chat <file> --context=<n> [memory and GPU options]
                     Stream greedy or sampled LFM2 text responses on private JSON lines.
+                    --profile=laptop requires a monitored GPU, limits threads to half
+                    (at most 10) and budgets up to 2688 MiB of process RAM.
+                    Also available for serve-tokens and predict.
   serve-tokens <file> --context=<n> [memory and GPU options]
                     Serve a sequence of JSON requests on private standard input and output.
   predict <file> --tokens=1,2,3 [--count=<n>] [--memory-mib=<n>] [--reserve-percent=<n>] [--threads=<n>] [--prefetch=off|on|1..4] [--gpu-graph=auto|on|off] [--gpu-guard=on|off] [--gpu-mib=<n>]
@@ -76,18 +79,26 @@ fn run(args: &[&str]) -> Result<String> {
 }
 
 /// Default to leaving one logical processor for other work.
-fn worker_count(requested: Option<usize>, available: usize) -> Result<usize> {
+fn worker_count(requested: Option<usize>, available: usize, laptop: bool) -> Result<usize> {
     let threads = requested.unwrap_or_else(|| available.saturating_sub(1).max(1));
     if !(1..=available).contains(&threads) {
         return Err(EngineError::invalid_request(format!(
             "--threads must be between 1 and {available}"
         )));
     }
-    Ok(threads)
+    if laptop {
+        Ok(threads.min((available / 2).clamp(1, 10)))
+    } else {
+        Ok(threads)
+    }
 }
 
-fn limit_threads(requested: Option<usize>) -> Result<()> {
-    let threads = worker_count(requested, std::thread::available_parallelism()?.get())?;
+fn limit_threads(requested: Option<usize>, laptop: bool) -> Result<()> {
+    let threads = worker_count(
+        requested,
+        std::thread::available_parallelism()?.get(),
+        laptop,
+    )?;
     rayon::ThreadPoolBuilder::new()
         .num_threads(threads)
         .build_global()
@@ -109,11 +120,21 @@ mod tests {
 
     #[test]
     fn worker_count_respects_available_parallelism() {
-        assert_eq!(worker_count(None, 1).unwrap(), 1);
-        assert_eq!(worker_count(None, 20).unwrap(), 19);
-        assert_eq!(worker_count(Some(4), 20).unwrap(), 4);
-        assert!(worker_count(Some(0), 20).is_err());
-        assert!(worker_count(Some(21), 20).is_err());
+        assert_eq!(worker_count(None, 1, false).unwrap(), 1);
+        assert_eq!(worker_count(None, 20, false).unwrap(), 19);
+        assert_eq!(worker_count(Some(4), 20, false).unwrap(), 4);
+        assert!(worker_count(Some(0), 20, false).is_err());
+        assert!(worker_count(Some(21), 20, false).is_err());
+    }
+
+    #[test]
+    fn laptop_threads_leave_capacity_for_other_work() {
+        assert_eq!(worker_count(None, 1, true).unwrap(), 1);
+        assert_eq!(worker_count(None, 9, true).unwrap(), 4);
+        assert_eq!(worker_count(None, 32, true).unwrap(), 10);
+        assert_eq!(worker_count(Some(2), 20, true).unwrap(), 2);
+        assert_eq!(worker_count(Some(12), 20, true).unwrap(), 10);
+        assert!(worker_count(Some(0), 20, true).is_err());
     }
 
     #[test]

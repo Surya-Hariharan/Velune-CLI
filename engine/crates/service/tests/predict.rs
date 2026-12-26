@@ -116,3 +116,51 @@ fn thermal_guard_disallows_unmonitored_fallback() {
         assert!(String::from_utf8_lossy(&output.stderr).contains("requires --gpu-graph=on"));
     }
 }
+
+#[test]
+fn laptop_rejects_disabled_safeguards_before_loading() {
+    for option in ["--gpu-guard=off", "--gpu-graph=off"] {
+        let result = Command::new(env!("CARGO_BIN_EXE_velune-engine"))
+            .arg("predict")
+            .arg(fixtures::tiny_model())
+            .args(["--tokens=1", "--profile=laptop", option])
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("--profile=laptop requires"));
+    }
+}
+
+#[cfg(feature = "gpu")]
+#[test]
+#[ignore = "requires a discrete GPU with temperature readings"]
+fn laptop_reports_placement_and_preserves_lower_limits() {
+    let model = fixtures::lfm2_moe().save();
+    for (cap, placement) in [("--gpu-mib=4", "hybrid"), ("--gpu-mib=64", "gpu")] {
+        let result = Command::new(env!("CARGO_BIN_EXE_velune-engine"))
+            .arg("predict")
+            .arg(&model)
+            .args([
+                "--tokens=1,2,3",
+                "--count=2",
+                "--profile=laptop",
+                "--threads=1",
+                "--memory-mib=900",
+                cap,
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let reply: Value = serde_json::from_slice(&result.stdout).unwrap();
+        let plan = &reply["resources"];
+        assert_eq!(plan["profile"], "laptop");
+        assert_eq!(plan["placement"], placement);
+        assert_eq!(plan["threads"], 1);
+        assert!(plan["process_budget_bytes"].as_u64().unwrap() <= 900 << 20);
+        assert_eq!(reply["device_memory"]["guard_enabled"], true);
+    }
+}

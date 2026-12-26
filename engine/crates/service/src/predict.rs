@@ -30,6 +30,7 @@ struct Options {
     prefetch: usize,
     graph: GraphMode,
     guarded: bool,
+    laptop: bool,
 }
 
 /// Whether the whole model runs as one graph on the GPU.
@@ -56,6 +57,8 @@ pub(crate) struct Runtime {
     reason: String,
     available: u64,
     load_seconds: f64,
+    laptop: bool,
+    process_budget: Option<u64>,
 }
 
 impl Runtime {
@@ -71,8 +74,7 @@ impl Runtime {
         capacity: usize,
         prompt: usize,
     ) -> Result<Self> {
-        crate::limit_threads(options.threads)?;
-        let limits = options.limits;
+        crate::limit_threads(options.threads, options.laptop)?;
         let started = Instant::now();
         let file = ModelFile::open(path)?;
         let spec = families::read_model(&file)?;
@@ -87,6 +89,11 @@ impl Runtime {
         };
         let memory = Memory::measure()?;
         memory.check_floor()?;
+        let limits = if options.laptop {
+            memory.laptop_limits(options.limits)?
+        } else {
+            options.limits
+        };
         let available = memory.available(&limits)?;
         #[cfg_attr(not(feature = "gpu"), allow(unused_mut))]
         let mut reason = match options.graph {
@@ -114,7 +121,12 @@ impl Runtime {
                         tokenizer,
                         available,
                         device: Some(graph.device()),
+                        laptop: options.laptop,
+                        process_budget: limits.most,
                         reason: match options.graph {
+                            _ if options.laptop => {
+                                "--profile=laptop requires a guarded GPU".to_owned()
+                            }
                             GraphMode::On => "--gpu-graph=on".to_owned(),
                             _ => "the card and the model are suitable".to_owned(),
                         },
@@ -158,15 +170,30 @@ impl Runtime {
             tokenizer,
             model: Backend::Layers(model),
             device: None,
+            laptop: false,
+            process_budget: limits.most,
             reason,
             available,
             load_seconds,
         })
     }
 
+    fn resources(&self) -> Value {
+        let plan = self.model.plan();
+        json!({
+            "profile": if self.laptop {"laptop"} else {"default"},
+            "threads": plan.workload.threads,
+            "process_budget_bytes": self.process_budget,
+            "planned_host_bytes": plan.total(),
+            "host_expert_bytes": plan.experts,
+            "placement": if self.device.is_none() {"cpu"} else if plan.experts == 0 {"gpu"} else {"hybrid"},
+        })
+    }
+
     pub fn ready(&self) -> Value {
         json!({
             "ready": true,
+            "resources":self.resources(),
             "context": self.model.plan().workload.context,
             "threads": self.model.plan().workload.threads,
             "device_memory": device_memory(&self.model.expert_stats()),
@@ -233,6 +260,7 @@ impl Runtime {
         let result = json!({
             "candidates": candidates,
             "generated": generated,
+            "resources":self.resources(),
             "device": self.device,
             "load_seconds": if inspect { self.load_seconds } else { 0.0 },
             "prompt_seconds": prompt_seconds,
@@ -377,6 +405,7 @@ impl Options {
             prefetch: 1,
             graph: GraphMode::Auto,
             guarded: false,
+            laptop: false,
         };
         for arg in args {
             match arg.split_once('=') {
@@ -384,6 +413,7 @@ impl Options {
                     options.tokens = list.split(',').map(number).collect::<Result<_>>()?;
                 }
                 Some(("--count", count)) if !server => options.count = number(count)?,
+                Some(("--profile", "laptop")) => options.laptop = true,
                 Some(("--threads", n)) => options.threads = Some(number(n)?),
                 Some(("--gpu-guard", "on")) => options.guarded = true,
                 Some(("--gpu-guard", "off")) => options.guarded = false,
@@ -415,6 +445,18 @@ impl Options {
                     )));
                 }
             }
+        }
+        if options.laptop {
+            if args
+                .iter()
+                .any(|arg| matches!(*arg, "--gpu-graph=off" | "--gpu-guard=off"))
+            {
+                return Err(EngineError::invalid_request(
+                    "--profile=laptop requires GPU graph and guard",
+                ));
+            }
+            options.graph = GraphMode::On;
+            options.guarded = true;
         }
         if options.guarded && options.graph != GraphMode::On {
             return Err(EngineError::invalid_request(

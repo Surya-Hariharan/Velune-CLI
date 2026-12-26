@@ -418,3 +418,28 @@ def test_experimental_chat_stream_options_are_handled_by_bridge():
         finally:
             server.shutdown()
             thread.join()
+
+
+@pytest.mark.parametrize("switch", ["--gpu-graph", "--gpu-guard"])
+def test_chat_bridge_laptop_refuses_disabled_guard(monkeypatch, capsys, switch):
+    from engine.tools import chat_server
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "chat_server",
+            "--engine",
+            "unused",
+            "--model",
+            "unused",
+            "--profile",
+            "laptop",
+            switch,
+            "off",
+        ],
+    )
+    with pytest.raises(SystemExit) as error:
+        chat_server.main()
+    assert error.value.code == 2
+    assert "requires GPU graph and guard" in capsys.readouterr().err

@@ -71,6 +71,21 @@ impl Memory {
         Ok(())
     }
 
+    /// Conservative startup budget for a shared laptop. Leave an extra
+    /// 512 MiB for transient allocations above the requested host reserve.
+    /// The process ceiling includes the worker's current resident memory.
+    pub fn laptop_limits(&self, mut limits: Limits) -> Result<Limits> {
+        let reserve = limits.reserve(self.total)?;
+        let room = self
+            .free
+            .min(self.total)
+            .saturating_sub(reserve + (512 << 20));
+        let ceiling = self.used_by_engine.saturating_add(room).min(2688 << 20);
+        limits.most = Some(limits.most.unwrap_or(ceiling).min(ceiling));
+        self.available(&limits)?;
+        Ok(limits)
+    }
+
     /// Negative when the resident process exceeds its cap or the system reserve is gone.
     pub fn headroom(&self, limits: &Limits) -> Result<i128> {
         let keep = limits.reserve(self.total)?;
@@ -95,5 +110,38 @@ impl Memory {
             ));
         }
         Ok(available as u64)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn laptop_budget_keeps_the_tighter_ceiling() {
+        let mut memory = Memory {
+            total: 16 << 30,
+            free: 7 << 30,
+            used_by_engine: 64 << 20,
+        };
+        let limits = Limits::default();
+        assert_eq!(memory.laptop_limits(limits).unwrap().most, Some(2688 << 20));
+        let small = Limits {
+            most: Some(900 << 20),
+            ..limits
+        };
+        assert_eq!(memory.laptop_limits(small).unwrap().most, small.most);
+        memory.free = 4 << 30;
+        assert_eq!(memory.laptop_limits(limits).unwrap().most, Some(576 << 20));
+        let strict = Limits {
+            reserve_percent: Some(25),
+            ..limits
+        };
+        assert_eq!(
+            memory.laptop_limits(strict).unwrap_err().code,
+            ErrorCode::DoesNotFit
+        );
+        memory.free = 3500 << 20;
+        assert!(memory.laptop_limits(limits).is_err());
     }
 }
