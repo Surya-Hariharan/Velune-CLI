@@ -86,6 +86,10 @@ async def cmd_model(repl: VeluneREPL, args: str) -> None:
     parts = args.strip().split(None, 1)
     sub = parts[0].lower() if parts else ""
     rest = parts[1].strip() if len(parts) > 1 else ""
+    if sub == "pull":
+        return await cmd_pull(repl, rest)
+    if sub == "delete":
+        return await cmd_delete(repl, rest)
     if sub == "list":
         return await cmd_models(repl, "")
     await sync_local_models(repl)
@@ -101,7 +105,7 @@ async def cmd_model(repl: VeluneREPL, args: str) -> None:
         repl.console.print(
             f"[{design.WARN}]/model {sub} has moved.[/{design.WARN}] "
             f"[{design.MUTED}]→ /connect finds, locates and connects models "
-            f"(Ollama, LM Studio, external drives). /model only switches.[/{design.MUTED}]"
+            f"(Ollama, LM Studio, external drives). Use /model list to see available models.[/{design.MUTED}]"
         )
         return
 
@@ -203,7 +207,7 @@ async def cmd_models(repl: VeluneREPL, args: str) -> None:
     repl.console.print(table)
     repl.console.print()
     repl.console.print(
-        "[dim]→ /model use <id> to activate a model  ·  /pull to download more from Ollama[/dim]"
+        "[dim]→ /model use <id> to activate a model  ·  /model pull to download more from Ollama[/dim]"
     )
 
 
@@ -592,7 +596,7 @@ async def _model_remove(repl: VeluneREPL, name: str) -> None:
     else:
         repl.console.print(
             f"[yellow]'{name}' was not in the registry.[/yellow] "
-            "[dim](Use [bold]/delete[/bold] to remove an installed Ollama model.)[/dim]"
+            "[dim](Use [bold]/model delete[/bold] to remove an installed Ollama model.)[/dim]"
         )
 
 
@@ -632,7 +636,7 @@ async def cmd_pull(repl: VeluneREPL, args: str) -> None:
 
 async def cmd_delete(repl: VeluneREPL, args: str) -> None:
     if not args.strip():
-        repl.console.print("[yellow]Usage: /delete <model-id>[/yellow]")
+        repl.console.print("[yellow]Usage: /model delete <model-id>[/yellow]")
         return
     from velune.cli.handlers.confirm import confirm_destructive
     from velune.providers.ollama_manager import OllamaManager

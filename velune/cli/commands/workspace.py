@@ -1,4 +1,4 @@
-"""Workspace commands — velune workspace init/status/graph/list/open/remove."""
+"""Workspace commands — velune project index/status/graph/list/open/remove."""
 
 from __future__ import annotations
 
@@ -62,7 +62,8 @@ def keep_out_of_git(workspace: Path, *, quiet: bool = False) -> None:
         console.print(f"[{design.OK}]{action}[/{design.OK}]")
 
 
-@workspace_cmd.command("init")
+@workspace_cmd.command("init", hidden=True)
+@workspace_cmd.command("index")
 def workspace_init(
     ctx: typer.Context,
     path: Path = typer.Argument(Path.cwd(), help="Workspace path"),
@@ -72,7 +73,7 @@ def workspace_init(
 
     For first-time project setup prefer `velune init`, which also detects your
     hardware, writes config, and updates .gitignore before delegating to this
-    same indexing routine. Use `velune workspace init` to re-index an existing
+    same indexing routine. Use `velune project index` to re-index an existing
     workspace (e.g. after large changes, or with `--force`).
     """
     cli_context = ctx.obj
@@ -228,9 +229,16 @@ async def _workspace_init_async(
 @workspace_cmd.command("status")
 def workspace_status(
     ctx: typer.Context,
-    path: Path = typer.Option(Path.cwd(), "--path", "-p", help="Workspace path"),
+    path: Path | None = typer.Option(None, "--path", "-p", help="Workspace path"),
+    freshness: bool = typer.Option(False, "--freshness", help="Show index freshness and health"),
 ) -> None:
     """Show active workspace structure and index summary."""
+    if path is None:
+        path = ctx.obj.workspace if isinstance(ctx.obj, CLIContext) else Path.cwd()
+    if freshness is True:
+        from velune.cli.commands.context import show_context
+
+        return show_context(ctx, path)
     velune_dir = path / ".velune"
 
     cli_context = ctx.obj
@@ -430,7 +438,7 @@ def _render_graph(console: Console, report: DependencyGraphReport) -> None:
     if report.node_count == 0:
         console.print(
             f"[{design.MUTED}]No '{report.edge_type}' edges in the index. "
-            f"Try --edge-type contains, or run `velune workspace init` to (re)index.[/]"
+            f"Try --edge-type contains, or run `velune project index` to (re)index.[/]"
         )
         return
 
@@ -638,7 +646,7 @@ def workspace_list(ctx: typer.Context) -> None:
     if not workspaces:
         console.print(
             f"[{design.MUTED}]No workspaces registered yet.[/]\n"
-            f"[{design.MUTED}]Run[/] [bold]velune workspace init[/bold] [{design.MUTED}]inside a project to register it.[/]"
+            f"[{design.MUTED}]Run[/] [bold]velune project index[/bold] [{design.MUTED}]inside a project to register it.[/]"
         )
         return
 
@@ -877,7 +885,7 @@ def workspace_explain(
 
     if not velune_dir.exists():
         console.print(
-            f"[{design.DANGER}]No .velune directory found. Run `velune workspace init` first.[/]"
+            f"[{design.DANGER}]No .velune directory found. Run `velune project index` first.[/]"
         )
         raise typer.Exit(1)
 

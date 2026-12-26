@@ -8,8 +8,8 @@ The conversation is at the top, and you type at the bottom. The status bar shows
 
 | Sign | Meaning |
 | --- | --- |
-| `bg:N` | N background jobs are running. See [/jobs](../slash-commands/jobs.md) |
-| `alerts:N` | N alerts you have not read. See [/dashboard](../slash-commands/dashboard.md) |
+| `bg:N` | N background jobs are running. See [/tasks](../slash-commands/tasks.md) |
+| `alerts:N` | N alerts you have not read. See [/status](../slash-commands/status.md) |
 
 If the full screen view does not suit your terminal, start with `velune --plain` for ordinary scrolling output.
 

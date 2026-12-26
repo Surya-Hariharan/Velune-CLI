@@ -21,6 +21,13 @@ async def cmd_mcp(repl: VeluneREPL, args: str) -> None:
     sub = parts[0].lower() if parts else "servers"
     rest = parts[1].strip() if len(parts) > 1 else ""
 
+    if sub in {"connect", "disconnect", "refresh"} and rest:
+        if not any(row["name"] == rest for row in repl._mcp_registry.status()):
+            repl.console.print(
+                f"Unknown MCP server '{rest}'. Use /mcp servers to list names.", markup=False
+            )
+            return
+
     if sub in ("", "servers"):
         await _mcp_show_servers(repl)
     elif sub == "tools":

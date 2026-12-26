@@ -156,7 +156,9 @@ def build_runtime(
         console=console,
         logger_name=logger_name,
         container=container,
-        env=env,
+        # Only deferred launches need the REPL warm-up. Re-registering
+        # live services would orphan the first set of SQLite connections.
+        env=env if defer_background else None,
     )
 
 

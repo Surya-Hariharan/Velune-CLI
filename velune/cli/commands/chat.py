@@ -41,4 +41,4 @@ def chat_command(
 
     from velune.kernel.entrypoint import launch
 
-    launch(cli_context.runtime, plain=plain, resume_session=session_id)
+    launch(cli_context.runtime, plain=plain or cli_context.plain, resume_session=session_id)

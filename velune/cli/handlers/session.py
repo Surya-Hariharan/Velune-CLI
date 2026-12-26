@@ -34,7 +34,7 @@ async def cmd_help(repl: VeluneREPL, args: str) -> None:
         # same corpus the command palette fuzzy-matches against — so
         # "/help <word>" finds a command by what it does, not just its name.
         def _best_score(cmd) -> int:
-            haystacks = [cmd.name, cmd.description, *cmd.aliases, *cmd.search_terms]
+            haystacks = [cmd.name, cmd.description, cmd.usage, *cmd.aliases, *cmd.search_terms]
             return max((fuzzy_score(query, h) for h in haystacks), default=0)
 
         matches = [(cmd, _best_score(cmd)) for cmds in grouped.values() for cmd in cmds]
@@ -56,7 +56,9 @@ async def cmd_help(repl: VeluneREPL, args: str) -> None:
             table.add_column(col, style=design.MUTED)
         for cmd, _score in matches:
             aliases = ", ".join(f"/{a}" for a in cmd.aliases) if cmd.aliases else ""
-            name = f"[cyan]/{cmd.name}[/cyan]" + (" [dim](dev)[/dim]" if cmd.hidden else "")
+            name = f"[cyan]/{cmd.name}[/cyan]" + (
+                " [dim](compatibility)[/dim]" if cmd.hidden else ""
+            )
             table.add_row(name, f"[dim white]{aliases}[/dim white]", cmd.description)
         repl.console.print(table)
         repl.console.print()
@@ -81,7 +83,9 @@ async def cmd_help(repl: VeluneREPL, args: str) -> None:
             table.add_column(col, style=design.MUTED)
         for cmd in sorted(grouped[category], key=lambda c: c.name):
             aliases = ", ".join(f"/{a}" for a in cmd.aliases) if cmd.aliases else ""
-            name = f"[cyan]/{cmd.name}[/cyan]" + (" [dim](dev)[/dim]" if cmd.hidden else "")
+            name = f"[cyan]/{cmd.name}[/cyan]" + (
+                " [dim](compatibility)[/dim]" if cmd.hidden else ""
+            )
             table.add_row(name, f"[dim white]{aliases}[/dim white]", cmd.description)
         repl.console.print(table)
         repl.console.print()
@@ -91,7 +95,7 @@ async def cmd_help(repl: VeluneREPL, args: str) -> None:
         "  [bold]Tab[/bold] autocomplete"
         "  ·  type [bold]/[/bold] to open command palette"
         "  ·  [bold]@file.py[/bold] to mention files in prompts"
-        "  ·  [bold]/help --all[/bold] for dev commands"
+        "  ·  [bold]/help --all[/bold] for shortcuts and advanced commands"
         "  ·  [bold]/help <word>[/bold] to search"
         "[/dim]"
     )
@@ -126,14 +130,12 @@ async def _archive_and_restart(
     old_id = repl._session_id
     try:
         if any(m.get("role") == "assistant" for m in repl._conversation):
-            from velune.cli.sessions import auto_title
-
             meta = repl._session_store.save(
                 repl._conversation,
                 workspace=str(repl.container.get("runtime.workspace") or ""),
                 model_id=repl.active_model.model_id if repl.active_model else "unknown",
                 mode=repl._mode_manager.current.value,
-                title=title or auto_title(repl._conversation),
+                title=title,
                 total_tokens=repl.session_tokens,
                 session_id=old_id,
             )

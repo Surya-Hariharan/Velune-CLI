@@ -261,7 +261,7 @@ def main() -> None:
         try:
             from velune.cli.registry import render_root_help
 
-            render_root_help()
+            render_root_help(show_all="--all" in argv)
         except ImportError as exc:
             _fatal_environment_error(exc)
         raise SystemExit(0)

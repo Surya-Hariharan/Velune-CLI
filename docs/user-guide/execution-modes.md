@@ -6,9 +6,9 @@
 
 | Mode | Command | What happens |
 | --- | --- | --- |
-| **Manual** (default) | `/manual` | Reads freely and asks before every change. Related changes are shown together |
+| **Manual** (default) | `/permissions manual` | Reads freely and asks before every change. Related changes are shown together |
 | **Plan** | `/plan [task]` | Writes a plan and changes none of your files. You decide what happens to the plan |
-| **Auto** | `/auto` | Changes files and runs commands inside the project without asking, until the task is done |
+| **Auto** | `/permissions auto` | Changes files and runs commands inside the project without asking, until the task is done |
 
 Shift+Tab switches between them. To start in a mode, use `velune --mode plan`, or set it for good:
 
@@ -51,8 +51,8 @@ Later, reply "approve", "yes" or "go ahead" in Plan mode to run a plan you kept.
 
 ## Speed and depth are separate
 
-`/mode fast`, `/mode normal` and `/mode max` change the model and how much context is used. They do not change what Velune may do. See [/mode](../slash-commands/mode.md).
+`/effort fast`, `/effort normal` and `/effort max` change the model and how much context is used. They do not change what Velune may do. See [/effort](../slash-commands/effort.md).
 
 ## Related
 
-[/manual](../slash-commands/manual.md) · [/plan](../slash-commands/plan.md) · [/auto](../slash-commands/auto.md) · [Permissions and safety](../safety-and-data/permissions.md)
+[/permissions](../slash-commands/permissions.md) · [/plan](../slash-commands/plan.md) · [Permissions and safety](../safety-and-data/permissions.md)

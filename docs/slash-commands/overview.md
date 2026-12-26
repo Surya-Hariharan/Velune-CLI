@@ -1,6 +1,6 @@
 # Slash commands
 
-*Everything you can type at the Velune prompt: 51 commands across 12 categories.*
+*35 commands across 12 categories. Use `/help --all` to include advanced and compatibility commands.*
 
 Type `/` to open the command palette and keep typing to search. Press Tab to complete a command. Each command below has its own page. For commands you run in the terminal, see [Terminal commands](../terminal-commands/overview.md).
 
@@ -19,6 +19,7 @@ Type `/` to open the command palette and keep typing to search. Press Tab to com
 - [Settings](#settings): Change how Velune looks and behaves.
 - [System](#system): Manage sessions, get help and recover data.
 - [Other things you can type](#other-things-you-can-type)
+- [Advanced and compatibility commands](#advanced-and-compatibility-commands)
 - [Aliases](#aliases)
 
 ## AI
@@ -27,11 +28,11 @@ Run teams of agents, watch background work and tune answers.
 
 | Command | Aliases | Usage | Description |
 | --- | --- | --- | --- |
-| [`dashboard`](dashboard.md) | `dash`, `status` | `/dashboard` | System dashboard: session, state, jobs, alerts, health |
-| [`jobs`](jobs.md) | `job` | `/jobs [task\|cognition\|shell] [cancel <id>]` | Show how many background jobs are running, list them, or cancel one |
-| [`mode`](mode.md) | None | `/mode [manual\|plan\|auto\|fast\|max\|normal\|status]` | Show or switch modes: manual \| plan \| auto, or fast \| max \| normal |
-| [`retry`](retry.md) | None | `/retry [model]` | Regenerate the last response, optionally on a different model |
-| [`skills`](skills.md) | `skill` | `/skills [create [path or contents]\|view [name]\|delete [name]\|use <name> <task>]` | List skills and permission profiles, or create, view, delete or use one |
+| [`agents`](agents.md) | None | `/agents [skill]` | Inspect agent teams and their execution order |
+| [`effort`](effort.md) | None | `/effort [fast\|normal\|max\|status]` | Choose speed and context depth without changing permissions |
+| [`skills`](skills.md) | `skill` | `/skills [create [path or contents]\|view [name]\|delete [name]\|use <name> <task>\|git <push\|pr\|issue>]` | List skills and permission profiles, or create, view, delete or use one |
+| [`status`](status.md) | `dashboard`, `dash` | `/status` | System dashboard: session, state, jobs, alerts, health |
+| [`tasks`](tasks.md) | `jobs`, `job` | `/tasks [task\|cognition\|shell\|todos\|cancel <id>]` | List or cancel background jobs and view the task checklist |
 
 ## Execution
 
@@ -39,10 +40,8 @@ Decide what Velune may do without asking, and stop it.
 
 | Command | Aliases | Usage | Description |
 | --- | --- | --- | --- |
-| [`auto`](auto.md) | None | `/auto` | Auto mode: change the workspace without asking (high-risk still asks) |
-| [`manual`](manual.md) | None | `/manual` | Manual mode: read freely, ask before every change |
+| [`permissions`](permissions.md) | None | `/permissions [manual\|plan\|auto\|sandbox\|status]` | View permissions, change execution mode or inspect the sandbox |
 | [`plan`](plan.md) | None | `/plan [task]` | Plan mode: write a plan to .velune/plans/, change nothing until you approve |
-| [`stop`](stop.md) | None | `/stop` | Cancel the foreground task (Ctrl+C) |
 
 ## Providers
 
@@ -59,9 +58,7 @@ Choose, download and remove models.
 
 | Command | Aliases | Usage | Description |
 | --- | --- | --- | --- |
-| [`delete`](delete.md) | None | `/delete <model-id>` | Delete an Ollama model's files from this computer |
-| [`model`](model.md) | `m` | `/model [model-id\|use <id>\|list\|status\|remove <id>]` | Switch the active model, or inspect and remove models |
-| [`pull`](pull.md) | `download`, `get` | `/pull [model-id]` | Download an Ollama model interactively |
+| [`model`](model.md) | `m` | `/model [model-id\|use <id>\|list\|status\|remove <id>\|pull <id>\|delete <id>]` | Select, download or remove models |
 
 ## Projects
 
@@ -69,8 +66,7 @@ Open project folders and index their code.
 
 | Command | Aliases | Usage | Description |
 | --- | --- | --- | --- |
-| [`index`](index.md) | `cognition`, `cog` | `/index [init\|quick\|standard\|deep\|status\|cancel\|rebuild]` | Index the workspace so Velune understands its code: quick, standard, or deep |
-| [`project`](project.md) | `proj`, `workspace` | `/project [open <path>\|close\|status\|list\|add <path>\|<name\|path>]` | Open, close, or inspect project workspaces (no indexing) |
+| [`project`](project.md) | `proj`, `workspace` | `/project [open <path>\|close\|status\|list\|add <path>\|index [profile]\|<name\|path>]` | Open, inspect or index project workspaces |
 
 ## Memory
 
@@ -82,7 +78,6 @@ Control what the model knows and remembers.
 | [`context`](context.md) | `ctx` | `/context` | Show context window usage for the current conversation |
 | [`init`](init.md) | None | `/init [--force]` | Create VELUNE.md: project instructions Velune reads every turn |
 | [`memory`](memory.md) | `mem` | `/memory [add <text>\|search <words>\|show <id>\|edit <id>\|forget <id>\|auto <on\|off>\|status]` | See, add, edit and delete what Velune remembers |
-| [`todos`](todos.md) | `todo` | `/todos` | Show the model's task checklist for the current request |
 
 ## Tools
 
@@ -116,12 +111,8 @@ Look at, undo, review and share changes.
 | Command | Aliases | Usage | Description |
 | --- | --- | --- | --- |
 | [`diff`](diff.md) | `d` | `/diff` | Show the uncommitted changes in the working tree |
-| [`issue`](issue.md) | `gh-issue`, `gl-issue` | `/issue <number>` | Fetch a GitHub/GitLab issue and inject it as conversation context |
-| [`pr`](pr.md) | `pull-request`, `mr` | `/pr <title> [--base <branch>] [--draft]` | Create a pull request / merge request on GitHub or GitLab |
-| [`push`](push.md) | `gp` | `/push [--force]` | Push current branch to remote origin |
 | [`review`](review.md) | `code-review` | `/review [--bg] [branch\|A..B\|path] [-- focus]` | Review your changes with the review council (read-only) |
 | [`rewind`](rewind.md) | None | `/rewind` | Undo the file changes the agent made in its last turn (skips files changed since) |
-| [`sandbox`](sandbox.md) | `sb` | `/sandbox` | Show current sandbox type and status (subprocess or Docker) |
 
 ## Settings
 
@@ -129,11 +120,8 @@ Change how Velune looks and behaves.
 
 | Command | Aliases | Usage | Description |
 | --- | --- | --- | --- |
-| [`config`](config.md) | `cfg` | `/config` | Show current system configuration settings |
-| [`crashreports`](crashreports.md) | `crash-reports` | `/crashreports [on\|off]` | Show or toggle opt-in local crash reporting (off by default, never transmitted) |
+| [`config`](config.md) | `cfg` | `/config [vim\|websearch\|crashreports] [value]` | Show settings or configure Vim, web search and crash reports |
 | [`theme`](theme.md) | `appearance` | `/theme [theme-id\|colorblind\|motion] [on\|off]` | Switch the colour theme, or toggle an accessibility modifier |
-| [`vim`](vim.md) | None | `/vim [on\|off\|status]` | Toggle vi key bindings in the prompt |
-| [`websearch`](websearch.md) | `web` | `/websearch [on\|off\|status\|duckduckgo\|brave\|searxng]` | Let the model search the web (off by default; asks before each query in MANUAL) |
 
 ## System
 
@@ -141,20 +129,17 @@ Manage sessions, get help and recover data.
 
 | Command | Aliases | Usage | Description |
 | --- | --- | --- | --- |
-| [`backup`](backup.md) | None | `/backup [path] [--include a,b] [--with-secrets]` | Snapshot all Velune state (sessions, config, providers, memory, trust) |
 | [`clear`](clear.md) | `cls` | `/clear` | Clear the terminal screen (conversation context is preserved) |
-| [`doctor`](doctor.md) | `diag` | `/doctor` | Run environment health checks across all subsystems |
+| [`copy`](copy.md) | None | `/copy [code]` | Copy the last response or its last code block |
+| [`doctor`](doctor.md) | `diag` | `/doctor [hardware\|trace [limit] [type-filter]]` | Run environment health checks across all subsystems |
 | [`exit`](exit.md) | `quit`, `q` | `/exit` | Exit the Velune session |
+| [`export`](export.md) | None | `/export [id]` | Export the current or a saved session to Markdown |
 | [`fork`](fork.md) | `f` | `/fork [turn]` | Branch into a new session seeded from an earlier turn (original is preserved) |
 | [`help`](help.md) | `h`, `?` | `/help [--all] [query]` | Show all available commands, or search them by keyword |
-| [`history`](history.md) | `hist` | `/history` | Show REPL command execution history |
 | [`new`](new.md) | `fresh` | `/new [title]` | Start a new conversation session (project memory persists) |
-| [`recover`](recover.md) | None | `/recover [id] [--all]` | Recover an unsaved session left behind by a crash |
-| [`restore`](restore.md) | None | `/restore <archive> [--include a,b] [--overwrite] [--dry-run]` | Restore Velune state from a backup archive |
-| [`rig`](rig.md) | `hardware` | `/rig` | Show this computer's CPU, GPU, memory, disks and runtime |
-| [`session`](session.md) | `s` | `/session [list\|resume <id>\|summary <id>\|save\|export\|import <path>\|rename <id> <title>\|search <query>]` | Pick, resume, save, export, import, rename, or search sessions (no args = interactive picker) |
-| [`stats`](stats.md) | `usage` | `/stats` | Show this conversation's tokens, cost, context, requests and tools |
-| [`trace`](trace.md) | `logs` | `/trace [limit] [type-filter]` | Show recent execution trace events for this workspace |
+| [`rename`](rename.md) | None | `/rename <title>` | Rename the current conversation |
+| [`resume`](resume.md) | None | `/resume [id]` | Pick a saved session or resume one by ID |
+| [`usage`](usage.md) | `stats` | `/usage` | Show this conversation's tokens, cost, context, requests and tools |
 
 ## Other things you can type
 
@@ -165,6 +150,39 @@ Manage sessions, get help and recover data.
 | `# <note>` | Adds a note to `VELUNE.md`. See [/init](init.md) |
 
 You can add commands of your own. See [Custom commands](../extending/custom-commands.md).
+
+## Advanced and compatibility commands
+
+These still work when typed directly. Use `/help --all` to search them.
+
+| Earlier spelling | Preferred entry point |
+| --- | --- |
+| [`/auto`](auto.md) | `/permissions auto` |
+| [`/backup`](backup.md) | `velune backup` in the terminal |
+| [`/crashreports`](crashreports.md) | `/config crashreports` |
+| [`/dashboard`](dashboard.md) | `/status` |
+| [`/delete`](delete.md) | `/model delete` |
+| [`/history`](history.md) | Type directly |
+| [`/index`](index.md) | `/project index` |
+| [`/issue`](issue.md) | `/skills git issue` |
+| [`/jobs`](jobs.md) | `/tasks` |
+| [`/manual`](manual.md) | `/permissions manual` |
+| [`/mode`](mode.md) | `/permissions` or `/effort` |
+| [`/pr`](pr.md) | `/skills git pr` |
+| [`/pull`](pull.md) | `/model pull` |
+| [`/push`](push.md) | `/skills git push` |
+| [`/recover`](recover.md) | `velune recover` in the terminal |
+| [`/restore`](restore.md) | `velune restore` in the terminal |
+| [`/retry`](retry.md) | Type directly |
+| [`/rig`](rig.md) | `/doctor hardware` |
+| [`/sandbox`](sandbox.md) | `/permissions sandbox` |
+| [`/session`](session.md) | `/resume`, `/rename`, `/export` or `/session` for more options |
+| [`/stats`](stats.md) | `/usage` |
+| [`/stop`](stop.md) | Ctrl+C during a task |
+| [`/todos`](todos.md) | `/tasks todos` |
+| [`/trace`](trace.md) | `/doctor trace` |
+| [`/vim`](vim.md) | `/config vim` |
+| [`/websearch`](websearch.md) | `/config websearch` |
 
 ## Aliases
 
@@ -181,7 +199,8 @@ You can add commands of your own. See [Custom commands](../extending/custom-comm
 | `/crash-reports` | [/crashreports](crashreports.md) |
 | `/ctx` | [/context](context.md) |
 | `/d` | [/diff](diff.md) |
-| `/dash` | [/dashboard](dashboard.md) |
+| `/dash` | [/status](status.md) |
+| `/dashboard` | [/status](status.md) |
 | `/diag` | [/doctor](doctor.md) |
 | `/download` | [/pull](pull.md) |
 | `/f` | [/fork](fork.md) |
@@ -193,7 +212,8 @@ You can add commands of your own. See [Custom commands](../extending/custom-comm
 | `/h` | [/help](help.md) |
 | `/hardware` | [/rig](rig.md) |
 | `/hist` | [/history](history.md) |
-| `/job` | [/jobs](jobs.md) |
+| `/job` | [/tasks](tasks.md) |
+| `/jobs` | [/tasks](tasks.md) |
 | `/login` | [/connect](connect.md) |
 | `/logs` | [/trace](trace.md) |
 | `/m` | [/model](model.md) |
@@ -210,8 +230,7 @@ You can add commands of your own. See [Custom commands](../extending/custom-comm
 | `/s` | [/session](session.md) |
 | `/sb` | [/sandbox](sandbox.md) |
 | `/skill` | [/skills](skills.md) |
-| `/status` | [/dashboard](dashboard.md) |
+| `/stats` | [/usage](usage.md) |
 | `/todo` | [/todos](todos.md) |
-| `/usage` | [/stats](stats.md) |
 | `/web` | [/websearch](websearch.md) |
 | `/workspace` | [/project](project.md) |

@@ -14,6 +14,8 @@ from dataclasses import dataclass, field
 from prompt_toolkit.completion import Completer, Completion
 from prompt_toolkit.document import Document
 
+from velune.cli.slash_commands import Subcommand
+
 
 @dataclass(frozen=True)
 class CommandEntry:
@@ -21,6 +23,7 @@ class CommandEntry:
     description: str
     category: str = "General"
     aliases: tuple[str, ...] = ()
+    subcommands: tuple[Subcommand, ...] = ()
 
 
 # Display order for categories in /help and the completion menu. Categories
@@ -197,11 +200,27 @@ class SlashCompleter(Completer):
         body = text[1:]
         head, sep, rest = body.partition(" ")
 
-        # "/<cmd> <partial>" → model id completion for model-taking commands
-        if sep and head.lower() in _MODEL_ARG_COMMANDS:
-            yield from self._complete_model_ids(rest)
-            return
         if sep:
+            name = head.lower()
+            entry = next((e for e in self._entries if name in (e.name, *e.aliases)), None)
+            if entry:
+                name = entry.name
+                if self._show_command_completions and " " not in rest:
+                    for sub in entry.subcommands:
+                        if not sub.name.startswith("<") and sub.name.lower().startswith(
+                            rest.lower()
+                        ):
+                            yield Completion(
+                                text=sub.name,
+                                start_position=-len(rest),
+                                display_meta=sub.description,
+                            )
+            if name == "model" and " " in rest:
+                action, _, partial = rest.partition(" ")
+                if action.lower() in {"use", "remove", "delete"}:
+                    yield from self._complete_model_ids(partial)
+            elif name in _MODEL_ARG_COMMANDS:
+                yield from self._complete_model_ids(rest)
             return
 
         if self._show_command_completions:

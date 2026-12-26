@@ -114,6 +114,9 @@ class CommandPaletteModel:
         self.set_commands(commands)
 
     def set_commands(self, commands: list[SlashCommand]) -> None:
+        self.hidden_names = {
+            name for cmd in commands if cmd.hidden for name in (cmd.name, *cmd.aliases)
+        }
         self.commands = [cmd for cmd in commands if not cmd.hidden]
         self.selected_index = 0
         self._last_query = None
@@ -312,6 +315,10 @@ class CommandPaletteModel:
                 group_score[match.group] = max(group_score.get(match.group, 0), match.score)
             scored.sort(
                 key=lambda match: (
+                    # A literal command or alias wins over another group's
+                    # matching subcommand (e.g. /resources vs /mcp resources).
+                    q not in (match.command.name, *match.command.aliases)
+                    or match.subcommand is not None,
                     -group_score[match.group],
                     category_rank.get(match.group, len(CATEGORY_ORDER)),
                     match.group,
@@ -389,6 +396,10 @@ class CommandPalette:
         if self._suppressed is not None and self._suppressed():
             return False
         text = self._buffer_text()
+        # An exact legacy spelling must reach dispatch unchanged. A fuzzy
+        # palette match could otherwise replace it with a different action.
+        if text.startswith("/") and text[1:].lower() in self.model.hidden_names:
+            return False
         if text == self._dismissed_text:
             return False
         return self.model.query_from_text(text) is not None or self.context() is not None

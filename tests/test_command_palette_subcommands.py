@@ -38,7 +38,7 @@ def test_other_local_servers_are_findable(model):
 
 
 def test_session_resume_is_findable_by_name(model):
-    assert ("session", "resume") in _rows(model, "resume")
+    assert ("resume", None) in _rows(model, "resume")
 
 
 def test_prefix_rule_still_hides_subcommand_noise(model):
@@ -74,7 +74,7 @@ def test_model_command_leaves_its_space_to_the_model_picker(model):
 
 
 def test_commands_without_subcommands_open_no_context(model):
-    assert model.context_from_text("/doctor ") is None
+    assert model.context_from_text("/clear ") is None
 
 
 def test_argument_subcommands_wait_for_input(registry):

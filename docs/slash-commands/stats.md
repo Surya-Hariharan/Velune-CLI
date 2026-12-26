@@ -1,5 +1,7 @@
 # /stats
 
+Compatibility alias for [/usage](usage.md).
+
 *Show this conversation's tokens, cost, context, requests and tools.*
 
 | | |

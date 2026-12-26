@@ -1,4 +1,4 @@
-"""Council runs for /review, the /jobs and /dashboard handlers, and the edit pipeline.
+"""Council runs for /review, the /tasks and /status handlers, and the edit pipeline.
 
 A council run hands the task to the agent swarm (``velune.swarm``):
 a skill and a permission profile are chosen, a team is created, and its
@@ -39,13 +39,16 @@ def _job_counts(jobs: list[Any]) -> str:
 
 
 async def cmd_jobs(repl: VeluneREPL, args: str) -> None:
-    """List background jobs, filter by kind, or cancel one with /jobs cancel <id>.
+    """List background jobs, filter by kind, or cancel one with /tasks cancel <id>.
 
-    ``/jobs`` on its own lists everything; ``/jobs cognition`` (or ``task`` /
+    ``/tasks`` on its own lists everything; ``/tasks cognition`` (or ``task`` /
     ``shell``) narrows the listing to just that kind — useful once a session
     has a mix of `/review --bg` reasoning jobs, indexing refreshes, and
     background shell commands all in flight at once.
     """
+    if args.strip().lower() == "todos":
+        return await repl._cmd_todos("")
+
     from rich.table import Table as RichTable
 
     from velune.cli.constants import JOB_STATUS_STYLES
@@ -56,7 +59,7 @@ async def cmd_jobs(repl: VeluneREPL, args: str) -> None:
     if sub == "cancel":
         job_id = parts[1].strip() if len(parts) > 1 else ""
         if not job_id:
-            repl.console.print("[yellow]Usage: /jobs cancel <job-id>[/yellow]")
+            repl.console.print("[yellow]Usage: /tasks cancel <job-id>[/yellow]")
             return
         if repl._job_registry is None:
             repl.console.print("[red]Job registry unavailable.[/red]")
@@ -72,7 +75,7 @@ async def cmd_jobs(repl: VeluneREPL, args: str) -> None:
         kind_filter = sub
     elif sub:
         repl.console.print(
-            f"[red]Unknown /jobs filter: {escape(repr(sub))}[/red]  "
+            f"[red]Unknown /tasks filter: {escape(repr(sub))}[/red]  "
             f"[dim]Try: {' | '.join(_JOB_KINDS)} | cancel <id>[/dim]"
         )
         return
@@ -166,7 +169,7 @@ async def cmd_dashboard(repl: VeluneREPL, args: str) -> None:
             live=live,
         )
     )
-    repl.console.print(f"[{design.MUTED}]/dashboard again to refresh · /jobs for details[/]")
+    repl.console.print(f"[{design.MUTED}]/status again to refresh · /tasks for details[/]")
 
 
 async def _submit_background_job(
@@ -260,8 +263,8 @@ async def _submit_background_job(
         f"[green]Job submitted:[/green] [cyan]{job_id}[/cyan]  [dim]{escape(label)}[/dim]"
     )
     repl.console.print(
-        "[dim]Background jobs only read and answer; nothing is changed. Use [bold]/jobs[/bold] "
-        "to track progress, [bold]/dashboard[/bold] for live view.[/dim]"
+        "[dim]Background jobs only read and answer; nothing is changed. Use [bold]/tasks[/bold] "
+        "to track progress, [bold]/status[/bold] for live view.[/dim]"
     )
 
 

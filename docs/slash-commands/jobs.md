@@ -1,5 +1,7 @@
 # /jobs
 
+Compatibility alias for [/tasks](tasks.md).
+
 *Show how many background jobs are running, list them, or cancel one.*
 
 | | |

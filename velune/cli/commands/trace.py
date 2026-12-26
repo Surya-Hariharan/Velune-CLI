@@ -126,10 +126,15 @@ def trace_main(
         "", "--type", "-t", help="Filter by event-type substring (case-insensitive)"
     ),
     run: str = typer.Option("", "--run", "-r", help="Filter by run/correlation id"),
+    follow: bool = typer.Option(False, "--follow", "-f", help="Follow new events until Ctrl+C"),
 ) -> None:
     """Show recent execution events (default action)."""
     if ctx.invoked_subcommand is not None:
         return
+    if follow is True:
+        if run:
+            raise typer.BadParameter("--run cannot be combined with --follow")
+        return trace_live(ctx, type_filter)
     _show_recent(ctx, limit=limit, type_filter=type_filter, run=run)
 
 
@@ -156,7 +161,7 @@ def _show_recent(ctx: typer.Context, *, limit: int, type_filter: str, run: str) 
     console.print(f"[{design.MUTED}]{log.count()} total events stored · {log.path}[/]")
 
 
-@trace_cmd.command("live")
+@trace_cmd.command("live", hidden=True)
 def trace_live(
     ctx: typer.Context,
     type_filter: str = typer.Option(

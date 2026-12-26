@@ -51,9 +51,19 @@ def _table(title: str, details: str) -> Table:
 async def cmd_skills(repl: VeluneREPL, args: str) -> None:
     # Only the first word is split off: a pasted skill keeps its line breaks, a path its spaces.
     name, rest = (args.split(None, 1) + ["", ""])[:2]
+    if name.lower() == "git":
+        op, value = (rest.split(None, 1) + ["", ""])[:2]
+        if op.lower() == "push":
+            return await repl._cmd_push(value)
+        if op.lower() == "pr":
+            return await repl._cmd_pr(value)
+        if op.lower() == "issue":
+            return await repl._cmd_issue(value)
+        _warn(repl, "Usage: /skills git <push|pr|issue> [arguments]")
+        return
     action = _ACTIONS.get(name.lower())
     if action is None:
-        _warn(repl, f"Unknown option: {name}. Use create, view, delete or use.")
+        _warn(repl, f"Unknown option: {name}. Use create, view, delete, use or git.")
         return
     try:
         await action(repl, load_library(repl), rest.strip())

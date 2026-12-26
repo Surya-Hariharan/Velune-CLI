@@ -52,7 +52,7 @@ def test_exit_right_after_launch(launch, argv):
     assert FORCED not in s.raw
 
 
-@MODES
+@pytest.mark.parametrize("argv", [["--plain"], [], ["chat", "--plain"], ["chat"]])
 def test_exit_once_warm_up_has_finished(launch, argv):
     s = _start(launch, argv)
     time.sleep(4)

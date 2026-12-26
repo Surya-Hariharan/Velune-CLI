@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 from velune.cli.commands import mcp as mcp_commands
 from velune.mcp.server import COUNCIL_UNAVAILABLE, VeluneMCPServer
@@ -89,7 +89,14 @@ async def test_velune_ask_refuses_a_workspace_outside_the_allowed_ones(tmp_path)
 def _serve(monkeypatch, command):
     built = MagicMock()
     monkeypatch.setattr("velune.mcp.server.VeluneMCPServer", built)
-    services = {"runtime.tool_registry": "registry"}
+    built.return_value.run_stdio = AsyncMock()
+    services = {
+        "runtime.tool_registry": "registry",
+        "runtime.sqlite_pool": AsyncMock(),
+        "runtime.lancedb_store": AsyncMock(),
+        "runtime.episodic_session_memory": AsyncMock(),
+        "runtime.memory_store": AsyncMock(),
+    }
     container = SimpleNamespace(get=lambda key: services[key], has=lambda key: key in services)
     monkeypatch.setattr(
         mcp_commands, "build_runtime", lambda *a, **k: SimpleNamespace(container=container)
@@ -100,12 +107,18 @@ def _serve(monkeypatch, command):
     return built, submitted, container
 
 
-def test_mcp_serve_gives_the_server_a_council(monkeypatch):
-    built, submitted, _ = _serve(monkeypatch, mcp_commands.mcp_serve_subcmd)
+async def test_mcp_serve_gives_the_server_a_council(monkeypatch):
+    built, submitted, container = _serve(monkeypatch, mcp_commands.mcp_serve_subcmd)
     built.assert_called_once()
     assert built.call_args.args == ("registry",)
     assert callable(built.call_args.kwargs["council"])
     assert len(submitted) == 1
+    await submitted[0]
+    built.return_value.run_stdio.assert_awaited_once()
+    for key in ("sqlite_pool", "lancedb_store", "episodic_session_memory", "memory_store"):
+        service = container.get(f"runtime.{key}")
+        service.initialize.assert_awaited_once()
+        service.shutdown.assert_awaited_once()
 
 
 async def test_the_mcp_council_is_read_only_and_short(monkeypatch):

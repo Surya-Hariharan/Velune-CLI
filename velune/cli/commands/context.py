@@ -15,6 +15,7 @@ large repositories and works even before the first session.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import typer
 from rich.box import ROUNDED
@@ -56,6 +57,11 @@ def context_main(ctx: typer.Context) -> None:
     if workspace is None:
         raise typer.BadParameter("CLI context was not properly initialized")
 
+    show_context(ctx, workspace)
+
+
+def show_context(ctx: typer.Context, workspace: Path) -> None:
+    cli_context = ctx.obj
     json_mode = isinstance(cli_context, CLIContext) and cli_context.json_mode
     report = build_context_report(workspace)
 

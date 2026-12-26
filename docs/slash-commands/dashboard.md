@@ -1,5 +1,7 @@
 # /dashboard
 
+Compatibility alias for [/status](status.md).
+
 *System dashboard: session, state, jobs, alerts, health.*
 
 | | |

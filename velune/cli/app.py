@@ -384,6 +384,7 @@ def create_app(register: str | None = "__all__") -> typer.Typer:
             runtime=runtime,
             json_mode=json_mode,
             yes=yes,
+            plain=plain,
         )
 
         # Remember real usage. Any subcommand run inside an *indexed* Velune

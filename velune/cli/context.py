@@ -22,6 +22,7 @@ class CLIContext:
     runtime: RuntimeContext
     json_mode: bool = False
     yes: bool = False
+    plain: bool = False
 
     @property
     def console(self) -> Console:

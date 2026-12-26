@@ -44,7 +44,7 @@ async def cmd_session(repl: VeluneREPL, args: str) -> None:
 
     elif sub == "resume":
         if not sub_args:
-            repl.console.print("[yellow]Usage: /session resume <id>[/yellow]")
+            repl.console.print("[yellow]Usage: /resume <id>[/yellow]")
             return
         await _cmd_session_resume(repl, sub_args.strip())
 
@@ -118,7 +118,7 @@ async def _cmd_session_import(repl: VeluneREPL, raw_path: str, workspace: str) -
         f"[green]Imported[/green] [cyan]{meta.id}[/cyan] — {meta.title} "
         f"[dim]({meta.turn_count} turns)[/dim]"
     )
-    repl.console.print(f"[dim]Use /session resume {meta.id} to load it.[/dim]")
+    repl.console.print(f"[dim]Use /resume {meta.id} to load it.[/dim]")
 
 
 async def _cmd_session_rename(repl: VeluneREPL, session_id: str, new_title: str) -> None:
@@ -149,7 +149,7 @@ async def _cmd_session_search(repl: VeluneREPL, query: str, workspace: str) -> N
         )
         for snippet in hit.snippets:
             repl.console.print(f"    [dim]…{snippet}…[/dim]")
-    repl.console.print("\n[dim]Use /session resume <id> to load one.[/dim]")
+    repl.console.print("\n[dim]Use /resume <id> to load one.[/dim]")
 
 
 async def _session_picker(repl: VeluneREPL, workspace: str) -> None:
@@ -258,7 +258,9 @@ async def _cmd_session_list(repl: VeluneREPL, workspace: str) -> None:
     repl.console.print()
 
 
-def _save_current(repl: VeluneREPL, workspace: str, model_id: str) -> str:
+def _save_current(
+    repl: VeluneREPL, workspace: str, model_id: str, *, title: str | None = None
+) -> str:
     """Save the live conversation under the session's own id, so saving twice updates one file."""
     meta = repl._session_store.save(
         repl._conversation,
@@ -267,6 +269,7 @@ def _save_current(repl: VeluneREPL, workspace: str, model_id: str) -> str:
         mode=repl._mode_manager.current.value,
         total_tokens=repl.session_tokens,
         session_id=repl._session_id,
+        title=title,
     )
     return meta.id
 

@@ -363,7 +363,7 @@ class VeluneREPL:
     # Fullscreen UI
     # ------------------------------------------------------------------
 
-    def _build_completer(self):
+    def _build_completer(self, *, plain: bool = False):
         """Build (and cache on self) the slash/model-id completer.
 
         Shared by the fullscreen UI and --plain mode's PromptSession — the
@@ -384,6 +384,7 @@ class VeluneREPL:
                 description=cmd.description,
                 category=cmd.category,
                 aliases=tuple(cmd.aliases),
+                subcommands=getattr(cmd, "subcommands", ()),
             )
             for cmd in self._registry.all_unique()
             if not cmd.hidden
@@ -391,7 +392,7 @@ class VeluneREPL:
         completer = SlashCompleter(
             commands=entries,
             model_ids=model_ids,
-            show_command_completions=False,
+            show_command_completions=plain,
         )
         self._completer = completer
         return completer
@@ -415,7 +416,7 @@ class VeluneREPL:
         return PromptSession(
             message="❯ ",
             history=FileHistory(str(self._history_file)),
-            completer=self._build_completer(),
+            completer=self._build_completer(plain=True),
             auto_suggest=AutoSuggestFromHistory(),
             validator=InlineSyntaxValidator(),
             validate_while_typing=False,
@@ -2415,7 +2416,7 @@ class VeluneREPL:
     async def _cmd_stop(self, args: str) -> None:
         if args.strip():
             self.console.print(
-                "Use /stop for current work or /jobs cancel <id> for a background job."
+                "Use /stop for current work or /tasks cancel <id> for a background job."
             )
         elif not self._stop_foreground():
             self.console.print("No foreground task is running.")

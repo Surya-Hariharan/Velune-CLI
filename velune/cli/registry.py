@@ -71,6 +71,7 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
         "chat_command",
         _CORE,
         "Start an interactive chat session.",
+        hidden=True,
     ),
     CommandSpec(
         "run",
@@ -219,6 +220,7 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
         _DIAG,
         "Show index freshness, file counts, and workspace health.",
         bootstrap="light",
+        hidden=True,
     ),
     CommandSpec(
         "pipeline",
@@ -227,6 +229,7 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
         "retrieval_cmd",
         _DIAG,
         "Trace a retrieval query through the search pipeline.",
+        hidden=True,
     ),
     CommandSpec(
         "update",
@@ -245,6 +248,7 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
         _DIAG,
         "Reinstall the current version of a uv-managed Velune (never updates).",
         bootstrap="light",
+        hidden=True,
     ),
     CommandSpec(
         "uninstall",
@@ -263,6 +267,7 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
         _DIAG,
         "Preview or delete selected Velune user data (separate from uninstall).",
         bootstrap="light",
+        hidden=True,
     ),
     # ── Trust & Recovery — never lose work ───────────────────────────────
     CommandSpec(
@@ -402,7 +407,7 @@ def register_commands(
     _attach_plugins(app, container)
 
 
-def render_root_help() -> None:
+def render_root_help(*, show_all: bool = False) -> None:
     """Print the top-level CLI help from the spec table — imports no commands.
 
     Mirrors Typer's grouped layout closely enough to be a drop-in for
@@ -431,10 +436,11 @@ def render_root_help() -> None:
         "[bold]Options:[/bold] "
         "[cyan]--workspace/-w[/cyan]  [cyan]--config/-c[/cyan]  "
         "[cyan]--mode manual|plan|auto[/cyan]  [cyan]--yes/-y[/cyan]  "
+        "[cyan]--plain[/cyan]  [cyan]--json[/cyan]  "
         "[cyan]--verbose/-v[/cyan]  [cyan]--version[/cyan]  [cyan]--help/-h[/cyan]\n"
     )
     for panel in PANEL_ORDER:
-        rows = [s for s in COMMAND_SPECS if s.panel == panel and not s.hidden]
+        rows = [s for s in COMMAND_SPECS if s.panel == panel and (show_all or not s.hidden)]
         if not rows:
             continue
         table = Table(show_header=False, box=None, pad_edge=False, padding=(0, 2, 0, 0))
@@ -445,4 +451,8 @@ def render_root_help() -> None:
         console.print(f"[bold {design.INFO}]{panel}[/bold {design.INFO}]")
         console.print(table)
         console.print()
+    if not show_all:
+        console.print(
+            "[dim]Use velune --help --all for maintenance and compatibility commands.[/dim]"
+        )
     console.print("[dim]Run [bold]velune COMMAND --help[/bold] for details on a command.[/dim]")

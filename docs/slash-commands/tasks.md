@@ -1,0 +1,42 @@
+# /tasks
+
+*List or cancel background jobs and view the task checklist.*
+
+| | |
+| --- | --- |
+| **Usage** | `/tasks [task\|cognition\|shell\|todos\|cancel <id>]` |
+| **Aliases** | `/jobs`, `/job` |
+| **Category** | [AI](overview.md#ai) |
+
+## What it does
+
+Use `/tasks todos` to see the checklist for this session.
+
+Shows work running in the background, such as `/review --bg`, with its status, phase and time.
+
+## Options
+
+| Type | Result |
+| --- | --- |
+| `/tasks task` | Only task jobs |
+| `/tasks cognition` | Only indexing jobs |
+| `/tasks todos` | View the current checklist |
+| `/tasks shell` | Only shell jobs |
+| `/tasks cancel <id>` | Cancel a job |
+
+## Examples
+
+```text
+/tasks                 # list all jobs
+/tasks cognition       # only one kind
+/tasks cancel abc123   # stop a job by its id
+```
+
+## Good to know
+
+- The status bar shows `bg:N` while background jobs run.
+- A background review only reads and answers. It never changes files or asks questions.
+
+## Related
+
+[/review](review.md) · [/status](status.md) · [/stop](stop.md)

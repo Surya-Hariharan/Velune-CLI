@@ -1,14 +1,16 @@
 # /project
 
-*Open, close, or inspect project workspaces (no indexing).*
+*Open, inspect or index project workspaces.*
 
 | | |
 | --- | --- |
-| **Usage** | `/project [open <path>\|close\|status\|list\|add <path>\|<name\|path>]` |
+| **Usage** | `/project [open <path>\|close\|status\|list\|add <path>\|index [profile]\|<name\|path>]` |
 | **Aliases** | `/proj`, `/workspace` |
 | **Category** | [Projects](overview.md#projects) |
 
 ## What it does
+
+Use `/project index` to build the index. Add `quick`, `standard`, `deep`, `rebuild`, `cancel` or `status` to control indexing.
 
 Opens, closes and remembers project folders without restarting Velune. Each project has its own index, memories and MCP settings.
 
@@ -36,10 +38,10 @@ With nothing after it, the command opens a picker of known projects.
 ## Good to know
 
 - `/project <name or path>` switches directly.
-- Opening a project does not index it. Run `/index` when you want that.
+- Opening a project does not index it. Run `/project index` when you want that.
 - `/project close` moves to your home folder.
 - A folder you open for the first time asks whether you trust it.
 
 ## Related
 
-[/index](index.md) · [/session](session.md) · [Projects in the terminal](../terminal-commands/project.md)
+[/project index](index.md) · [/resume](resume.md) · [Projects in the terminal](../terminal-commands/project.md)

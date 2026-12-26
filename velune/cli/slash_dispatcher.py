@@ -12,9 +12,11 @@ Usage::
 from __future__ import annotations
 
 import logging
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from velune.cli.handlers import shortcuts
 from velune.cli.slash_commands import SlashCommand, SlashCommandRegistry, Subcommand
 
 if TYPE_CHECKING:
@@ -28,14 +30,21 @@ _log = logging.getLogger("velune.cli.slash_dispatcher")
 # and the completer share one source of truth. A test asserts every registered
 # command name appears here (no silent "General" fallback for built-ins).
 _BUILTIN_CATEGORIES: dict[str, str] = {
+    "permissions": "Execution",
+    "effort": "AI",
+    "agents": "AI",
+    "resume": "System",
+    "rename": "System",
+    "export": "System",
+    "copy": "System",
     # Execution modes — who may change what
     "manual": "Execution",
     "plan": "Execution",
     "auto": "Execution",
     # AI
     "skills": "AI",
-    "jobs": "AI",
-    "dashboard": "AI",
+    "tasks": "AI",
+    "status": "AI",
     "mode": "AI",
     "retry": "AI",
     # Providers
@@ -83,7 +92,7 @@ _BUILTIN_CATEGORIES: dict[str, str] = {
     "new": "System",
     "fork": "System",
     "history": "System",
-    "stats": "System",
+    "usage": "System",
     "rig": "System",
     "session": "System",
     "doctor": "System",
@@ -100,6 +109,29 @@ _S = Subcommand
 # user can find e.g. "/connect ollama" without knowing it exists. Applied onto each command
 # in build_slash_registry. A test keeps these in step with each command's ``usage`` string.
 _BUILTIN_SUBCOMMANDS: dict[str, tuple[Subcommand, ...]] = {
+    "permissions": (
+        _S("manual", "Ask before making changes"),
+        _S("plan", "Plan before making changes"),
+        _S("auto", "Allow changes automatically, retaining high-risk checks"),
+        _S("sandbox", "Inspect the active sandbox"),
+        _S("status", "Show current permissions"),
+    ),
+    "effort": (
+        _S("fast", "Prioritize speed"),
+        _S("normal", "Use balanced settings"),
+        _S("max", "Use deeper context"),
+        _S("status", "Show current settings"),
+    ),
+    "copy": (_S("code", "Copy the last fenced code block"),),
+    "doctor": (
+        _S("hardware", "Inspect CPU, GPU and memory"),
+        _S("trace", "Inspect recent trace events"),
+    ),
+    "config": (
+        _S("vim", "Inspect Vim editing or set on/off"),
+        _S("websearch", "Inspect or configure web search"),
+        _S("crashreports", "Set crash reporting", args_hint="<on|off>"),
+    ),
     "disconnect": (
         _S("ollama", "Disconnect Ollama and keep model files"),
         _S("cloud", "Disconnect a cloud provider", args_hint="<provider-id>"),
@@ -145,6 +177,8 @@ _BUILTIN_SUBCOMMANDS: dict[str, tuple[Subcommand, ...]] = {
         _S("list", "List every model you can use"),
         _S("status", "Show the active model and whether it is ready"),
         _S("remove", "Remove a model from the list", args_hint="<model-id>"),
+        _S("pull", "Download an Ollama model", args_hint="<id>"),
+        _S("delete", "Delete installed Ollama files", args_hint="<id>"),
     ),
     "session": (
         _S("list", "List saved sessions"),
@@ -188,6 +222,7 @@ _BUILTIN_SUBCOMMANDS: dict[str, tuple[Subcommand, ...]] = {
         _S("status", "Show the current project"),
         _S("list", "List known projects"),
         _S("add", "Remember a project folder", args_hint="<path>"),
+        _S("index", "Build or inspect the project index"),
     ),
     "memory": (
         _S("add", "Remember something", args_hint="<text>"),
@@ -254,12 +289,14 @@ _BUILTIN_SUBCOMMANDS: dict[str, tuple[Subcommand, ...]] = {
         _S("view", "Show one skill or permission profile"),
         _S("delete", "Delete one of your skills (asks first)", search_terms=("remove skill",)),
         _S("use", "Run a skill's team on a task", args_hint="<name> <task>"),
+        _S("git", "Push, create a PR or read an issue", args_hint="<push|pr|issue>"),
     ),
-    "jobs": (
+    "tasks": (
         _S("task", "Only task jobs"),
         _S("cognition", "Only indexing jobs"),
         _S("shell", "Only shell jobs"),
         _S("cancel", "Cancel a job", args_hint="<id>"),
+        _S("todos", "Show the current checklist"),
     ),
 }
 
@@ -273,6 +310,69 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
     """
     registry = SlashCommandRegistry()
 
+    registry.register(
+        SlashCommand(
+            name="permissions",
+            aliases=[],
+            description="View permissions, change execution mode or inspect the sandbox",
+            usage="/permissions [manual|plan|auto|sandbox|status]",
+            handler=partial(shortcuts.permissions, repl),
+        )
+    )
+    registry.register(
+        SlashCommand(
+            name="effort",
+            aliases=[],
+            description="Choose speed and context depth without changing permissions",
+            usage="/effort [fast|normal|max|status]",
+            handler=partial(shortcuts.effort, repl),
+        )
+    )
+    registry.register(
+        SlashCommand(
+            name="agents",
+            aliases=[],
+            description="Inspect agent teams and their execution order",
+            usage="/agents [skill]",
+            handler=partial(shortcuts.agents, repl),
+        )
+    )
+    registry.register(
+        SlashCommand(
+            name="resume",
+            aliases=[],
+            description="Pick a saved session or resume one by ID",
+            usage="/resume [id]",
+            handler=partial(shortcuts.resume, repl),
+        )
+    )
+    registry.register(
+        SlashCommand(
+            name="rename",
+            aliases=[],
+            description="Rename the current conversation",
+            usage="/rename <title>",
+            handler=partial(shortcuts.rename, repl),
+        )
+    )
+    registry.register(
+        SlashCommand(
+            name="export",
+            aliases=[],
+            description="Export the current or a saved session to Markdown",
+            usage="/export [id]",
+            handler=partial(shortcuts.export, repl),
+        )
+    )
+    registry.register(
+        SlashCommand(
+            name="copy",
+            aliases=[],
+            description="Copy the last response or its last code block",
+            usage="/copy [code]",
+            handler=partial(shortcuts.copy, repl),
+        )
+    )
     # ── Core session ─────────────────────────────────────────────────────────
 
     registry.register(
@@ -339,8 +439,8 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
         SlashCommand(
             name="project",
             aliases=["proj", "workspace"],
-            description="Open, close, or inspect project workspaces (no indexing)",
-            usage="/project [open <path>|close|status|list|add <path>|<name|path>]",
+            description="Open, inspect or index project workspaces",
+            usage="/project [open <path>|close|status|list|add <path>|index [profile]|<name|path>]",
             handler=repl._cmd_project,
             examples=("/project", "/project open ~/myproject", "/project list", "/project close"),
             search_terms=("workspace", "directory", "folder", "open project", "switch project"),
@@ -350,6 +450,7 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
     registry.register(
         SlashCommand(
             name="index",
+            hidden=True,
             aliases=["cognition", "cog"],
             description="Index the workspace so Velune understands its code: quick, standard, or deep",
             usage="/index [init|quick|standard|deep|status|cancel|rebuild]",
@@ -372,6 +473,7 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
     registry.register(
         SlashCommand(
             name="stop",
+            hidden=True,
             aliases=[],
             category="Execution",
             description="Cancel the foreground task (Ctrl+C)",
@@ -459,7 +561,7 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
             name="doctor",
             aliases=["diag"],
             description="Run environment health checks across all subsystems",
-            usage="/doctor",
+            usage="/doctor [hardware|trace [limit] [type-filter]]",
             handler=repl._cmd_doctor,
             examples=("/doctor",),
             search_terms=("health", "diagnostics", "environment", "check", "broken", "debug setup"),
@@ -468,6 +570,7 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
     registry.register(
         SlashCommand(
             name="trace",
+            hidden=True,
             aliases=["logs"],
             description="Show recent execution trace events for this workspace",
             usage="/trace [limit] [type-filter]",
@@ -479,6 +582,7 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
     registry.register(
         SlashCommand(
             name="backup",
+            hidden=True,
             aliases=[],
             description="Snapshot all Velune state (sessions, config, providers, memory, trust)",
             usage="/backup [path] [--include a,b] [--with-secrets]",
@@ -490,6 +594,7 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
     registry.register(
         SlashCommand(
             name="restore",
+            hidden=True,
             aliases=[],
             description="Restore Velune state from a backup archive",
             usage="/restore <archive> [--include a,b] [--overwrite] [--dry-run]",
@@ -501,6 +606,7 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
     registry.register(
         SlashCommand(
             name="recover",
+            hidden=True,
             aliases=[],
             description="Recover an unsaved session left behind by a crash",
             usage="/recover [id] [--all]",
@@ -520,8 +626,8 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
         SlashCommand(
             name="config",
             aliases=["cfg"],
-            description="Show current system configuration settings",
-            usage="/config",
+            description="Show settings or configure Vim, web search and crash reports",
+            usage="/config [vim|websearch|crashreports] [value]",
             handler=repl._cmd_config,
             examples=("/config",),
             search_terms=("configuration", "show config", "current settings", "velune.toml"),
@@ -530,18 +636,19 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
     )
     registry.register(
         SlashCommand(
-            name="stats",
-            aliases=["usage"],
+            name="usage",
+            aliases=["stats"],
             description="Show this conversation's tokens, cost, context, requests and tools",
-            usage="/stats",
+            usage="/usage",
             handler=repl._cmd_stats,
-            examples=("/stats",),
+            examples=("/usage",),
             search_terms=("tokens", "cost", "usage", "turns", "uptime", "spending", "speed"),
         )
     )
     registry.register(
         SlashCommand(
             name="rig",
+            hidden=True,
             aliases=["hardware"],
             description="Show this computer's CPU, GPU, memory, disks and runtime",
             usage="/rig",
@@ -553,6 +660,7 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
     registry.register(
         SlashCommand(
             name="history",
+            hidden=True,
             aliases=["hist"],
             description="Show REPL command execution history",
             usage="/history",
@@ -580,8 +688,8 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
         SlashCommand(
             name="model",
             aliases=["m"],
-            description="Switch the active model, or inspect and remove models",
-            usage="/model [model-id|use <id>|list|status|remove <id>]",
+            description="Select, download or remove models",
+            usage="/model [model-id|use <id>|list|status|remove <id>|pull <id>|delete <id>]",
             handler=repl._cmd_model,
             examples=(
                 "/model",
@@ -605,6 +713,7 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
     registry.register(
         SlashCommand(
             name="pull",
+            hidden=True,
             aliases=["download", "get"],
             description="Download an Ollama model interactively",
             usage="/pull [model-id]",
@@ -616,6 +725,7 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
     registry.register(
         SlashCommand(
             name="delete",
+            hidden=True,
             aliases=[],
             description="Delete an Ollama model's files from this computer",
             usage="/delete <model-id>",
@@ -631,7 +741,7 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
             name="skills",
             aliases=["skill"],
             description="List skills and permission profiles, or create, view, delete or use one",
-            usage="/skills [create [path or contents]|view [name]|delete [name]|use <name> <task>]",
+            usage="/skills [create [path or contents]|view [name]|delete [name]|use <name> <task>|git <push|pr|issue>]",
             handler=repl._cmd_skills,
             examples=(
                 "/skills",
@@ -645,12 +755,12 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
     )
     registry.register(
         SlashCommand(
-            name="jobs",
-            aliases=["job"],
-            description="Show how many background jobs are running, list them, or cancel one",
-            usage="/jobs [task|cognition|shell] [cancel <id>]",
+            name="tasks",
+            aliases=["jobs", "job"],
+            description="List or cancel background jobs and view the task checklist",
+            usage="/tasks [task|cognition|shell|todos|cancel <id>]",
             handler=repl._cmd_jobs,
-            examples=("/jobs", "/jobs cognition", "/jobs shell", "/jobs cancel abc123"),
+            examples=("/tasks", "/tasks cognition", "/tasks shell", "/tasks cancel abc123"),
             search_terms=(
                 "background",
                 "running",
@@ -666,12 +776,12 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
     )
     registry.register(
         SlashCommand(
-            name="dashboard",
-            aliases=["dash", "status"],
+            name="status",
+            aliases=["dashboard", "dash"],
             description="System dashboard: session, state, jobs, alerts, health",
-            usage="/dashboard",
+            usage="/status",
             handler=repl._cmd_dashboard,
-            examples=("/dashboard", "/status"),
+            examples=("/status",),
             search_terms=(
                 "monitor",
                 "status",
@@ -694,6 +804,7 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
     registry.register(
         SlashCommand(
             name="session",
+            hidden=True,
             aliases=["s"],
             description="Pick, resume, save, export, import, rename, or search sessions (no args = interactive picker)",
             usage=(
@@ -753,6 +864,7 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
     registry.register(
         SlashCommand(
             name="todos",
+            hidden=True,
             aliases=["todo"],
             description="Show the model's task checklist for the current request",
             usage="/todos",
@@ -804,6 +916,7 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
     registry.register(
         SlashCommand(
             name="mode",
+            hidden=True,
             aliases=[],
             description="Show or switch modes: manual | plan | auto, or fast | max | normal",
             usage="/mode [manual|plan|auto|fast|max|normal|status]",
@@ -866,6 +979,7 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
     registry.register(
         SlashCommand(
             name="retry",
+            hidden=True,
             aliases=[],
             description="Regenerate the last response, optionally on a different model",
             usage="/retry [model]",
@@ -877,6 +991,7 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
     registry.register(
         SlashCommand(
             name="manual",
+            hidden=True,
             aliases=[],
             description="Manual mode: read freely, ask before every change",
             usage="/manual",
@@ -899,6 +1014,7 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
     registry.register(
         SlashCommand(
             name="auto",
+            hidden=True,
             aliases=[],
             description="Auto mode: change the workspace without asking (high-risk still asks)",
             usage="/auto",
@@ -910,6 +1026,7 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
     registry.register(
         SlashCommand(
             name="websearch",
+            hidden=True,
             aliases=["web"],
             description="Let the model search the web (off by default; asks before each query in MANUAL)",
             usage="/websearch [on|off|status|duckduckgo|brave|searxng]",
@@ -921,6 +1038,7 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
     registry.register(
         SlashCommand(
             name="vim",
+            hidden=True,
             aliases=[],
             description="Toggle vi key bindings in the prompt",
             usage="/vim [on|off|status]",
@@ -953,6 +1071,7 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
     registry.register(
         SlashCommand(
             name="crashreports",
+            hidden=True,
             aliases=["crash-reports"],
             description="Show or toggle opt-in local crash reporting (off by default, never transmitted)",
             usage="/crashreports [on|off]",
@@ -1042,6 +1161,7 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
     registry.register(
         SlashCommand(
             name="push",
+            hidden=True,
             aliases=["gp"],
             description="Push current branch to remote origin",
             usage="/push [--force]",
@@ -1054,6 +1174,7 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
     registry.register(
         SlashCommand(
             name="pr",
+            hidden=True,
             aliases=["pull-request", "mr"],
             description="Create a pull request / merge request on GitHub or GitLab",
             usage="/pr <title> [--base <branch>] [--draft]",
@@ -1072,6 +1193,7 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
     registry.register(
         SlashCommand(
             name="issue",
+            hidden=True,
             aliases=["gh-issue", "gl-issue"],
             description="Fetch a GitHub/GitLab issue and inject it as conversation context",
             usage="/issue <number>",
@@ -1083,6 +1205,7 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
     registry.register(
         SlashCommand(
             name="sandbox",
+            hidden=True,
             aliases=["sb"],
             description="Show current sandbox type and status (subprocess or Docker)",
             usage="/sandbox",

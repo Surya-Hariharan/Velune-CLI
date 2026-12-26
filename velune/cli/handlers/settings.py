@@ -19,6 +19,17 @@ _log = logging.getLogger("velune.cli.handlers.settings")
 
 async def cmd_config(repl: VeluneREPL, args: str) -> None:
     """Render only safe settings, without dumping provider or hook configuration."""
+    if args.strip():
+        name, value = (args.split(None, 1) + [""])[:2]
+        if name.lower() == "vim":
+            return await repl._cmd_vim(value or "status")
+        if name.lower() == "websearch":
+            return await repl._cmd_websearch(value or "status")
+        if name.lower() == "crashreports":
+            return await repl._cmd_crashreports(value)
+        repl.console.print("Usage: /config [vim|websearch|crashreports] [value]", markup=False)
+        return
+
     from rich.text import Text
 
     from velune.cli import ui
@@ -258,6 +269,15 @@ async def cmd_crashreports(repl: VeluneREPL, args: str) -> None:
 
 async def cmd_doctor(repl: VeluneREPL, args: str) -> None:
     """Run the same health checks as ``velune doctor`` and render them in the REPL."""
+    if args.strip():
+        name, value = (args.split(None, 1) + [""])[:2]
+        if name.lower() == "hardware":
+            return await repl._cmd_rig(value)
+        if name.lower() == "trace":
+            return await repl._cmd_trace(value)
+        repl.console.print("Usage: /doctor [hardware|trace]", markup=False)
+        return
+
     from velune.cli.commands.doctor import (
         _render_results,
         _render_verdict,

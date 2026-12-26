@@ -65,6 +65,8 @@ _SUBCOMMANDS = frozenset(
         "list",
         "status",
         "remove",
+        "pull",
+        "delete",
         "locate",
         "locations",
         "register",

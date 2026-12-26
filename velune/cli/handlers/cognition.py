@@ -1,4 +1,4 @@
-"""Repository cognition slash command handlers: /index (aka /cognition)."""
+"""Repository cognition slash command handlers: /project index (aka /cognition)."""
 
 from __future__ import annotations
 
@@ -61,7 +61,7 @@ async def cmd_cognition(repl: VeluneREPL, args: str) -> None:
         _cognition_cancel(repl)
     else:
         repl.console.print(
-            f"[yellow]Unknown /index subcommand: {sub}[/yellow]  "
+            f"[yellow]Unknown /project index subcommand: {sub}[/yellow]  "
             "[dim]init | quick | standard | deep | status | cancel | rebuild[/dim]"
         )
 
@@ -98,7 +98,7 @@ def _render_quick_summary(repl: VeluneREPL, summary: dict) -> None:
             lines.append(f"[bold]{str(key).capitalize()}[/bold] {val}")
     repl.console.print(Panel("\n".join(lines), title="Quick Index", border_style=design.ACCENT))
     repl.console.print(
-        "[dim]→ Run [bold]/index standard[/bold] to build a full symbol index.[/dim]"
+        "[dim]→ Run [bold]/project index standard[/bold] to build a full symbol index.[/dim]"
     )
 
 
@@ -152,7 +152,7 @@ async def _confirm_cognition(repl: VeluneREPL, preview: dict, *, deep: bool) -> 
     # The old panel also showed an "Estimated Duration", computed as
     # files * 0.06|0.025 + 1.0 — a made-up constant presented to the user as a
     # measurement. Dropped rather than dressed up; we don't know how long it
-    # takes, and /index status reports real progress.
+    # takes, and /project index status reports real progress.
     return await confirm_destructive(repl, "Proceed?", default=True)
 
 
@@ -233,8 +233,8 @@ async def _submit_cognition_job(repl: VeluneREPL, cog, *, deep: bool, silent: bo
             f"[green]Index job submitted:[/green] [cyan]{job_id}[/cyan] [dim]({mode})[/dim]"
         )
         repl.console.print(
-            "[dim]Track with [bold]/index status[/bold], [bold]/jobs[/bold], "
-            "or [bold]/dashboard[/bold].[/dim]"
+            "[dim]Track with [bold]/project index status[/bold], [bold]/tasks[/bold], "
+            "or [bold]/status[/bold].[/dim]"
         )
 
 
@@ -284,7 +284,9 @@ def _cognition_status(repl: VeluneREPL) -> None:
 
     jobs = [j for j in repl._job_registry.all_jobs() if j.name.startswith("cognition")]
     if not jobs:
-        repl.console.print("[dim]No index jobs yet. Run [bold]/index standard[/bold].[/dim]")
+        repl.console.print(
+            "[dim]No index jobs yet. Run [bold]/project index standard[/bold].[/dim]"
+        )
         return
     table = Table(border_style="dim", padding=(0, 1))
     table.add_column("Job", style="cyan")
@@ -362,8 +364,8 @@ def _render_repo_detected_banner(repl: VeluneREPL, summary: dict) -> list[str]:
     checks = "  ".join(f"[{design.OK}]✓[/{design.OK}] {b}" for b in unique_badges[:8])
     repl.console.print(f"[bold]Repository detected[/bold]  {checks}")
     repl.console.print(
-        f"[{design.MUTED}]Indexing in the background — /index status to track, "
-        f"/index rebuild to force a full re-index.[/{design.MUTED}]"
+        f"[{design.MUTED}]Indexing in the background — /project index status to track, "
+        f"/project index rebuild to force a full re-index.[/{design.MUTED}]"
     )
     return unique_badges
 

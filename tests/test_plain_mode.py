@@ -55,7 +55,7 @@ def _fake_repl(tmp_path: Path):
         _registry=_FakeRegistry(),
         container=_FakeContainer({"runtime.model_registry": _FakeModelRegistry()}),
     )
-    fake._build_completer = lambda: VeluneREPL._build_completer(fake)
+    fake._build_completer = lambda **kwargs: VeluneREPL._build_completer(fake, **kwargs)
     return fake
 
 
@@ -150,7 +150,5 @@ def test_cli_root_callback_exposes_plain_option():
     import typer.main
 
     click_app = typer.main.get_command(app)
-    option_names = {
-        name for param in click_app.params for name in getattr(param, "opts", [])
-    }
+    option_names = {name for param in click_app.params for name in getattr(param, "opts", [])}
     assert "--plain" in option_names

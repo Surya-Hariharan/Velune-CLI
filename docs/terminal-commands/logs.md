@@ -10,11 +10,13 @@ velune logs [options]
 
 Shows recorded events: model calls, tool calls, permission decisions and errors.
 
+The older `velune logs live` spelling also works. Use `--type` to filter followed events.
+
 ## Commands
 
 | Command | Result |
 | --- | --- |
-| [`velune logs live`](#velune-logs-live) | Shows new events as they happen, from another running session. Ctrl+C stops it |
+| [`velune logs --follow`](#velune-logs---follow) | Shows new events as they happen, from another running session. Ctrl+C stops it |
 
 ## Options
 
@@ -29,12 +31,12 @@ Shows recorded events: model calls, tool calls, permission decisions and errors.
 ```bash
 velune logs                     # the last 50 events
 velune logs --type permission   # what was allowed or refused
-velune logs live                # follow along
+velune logs --follow            # follow along
 ```
 
 ## Options of each command
 
-### velune logs live
+### velune logs --follow
 
 | Option | Meaning |
 | --- | --- |

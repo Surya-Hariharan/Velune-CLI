@@ -4,11 +4,13 @@
 
 | | |
 | --- | --- |
-| **Usage** | `/doctor` |
+| **Usage** | `/doctor [hardware\|trace [limit] [type-filter]]` |
 | **Aliases** | `/diag` |
 | **Category** | [System](overview.md#system) |
 
 ## What it does
+
+Use `/doctor hardware` for a hardware report or `/doctor trace 20` for recent events.
 
 Checks the installation, providers, storage, configuration and skills, and says what is wrong. It is the first thing to run when something does not work.
 

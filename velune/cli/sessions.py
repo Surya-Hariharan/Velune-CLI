@@ -199,8 +199,11 @@ class SessionStore:
         created = now
         archived = False
         if session_id:
-            existing = self.load_meta(session_id)
-            if existing:
+            previous = self.load(session_id)
+            if previous:
+                existing, messages = previous
+                if title is None and existing.title != auto_title(messages):
+                    title = existing.title
                 created = existing.created_at
                 # Re-saving an archived session (e.g. resuming it) must not
                 # silently un-archive it; preserve the flag unless unarchived.

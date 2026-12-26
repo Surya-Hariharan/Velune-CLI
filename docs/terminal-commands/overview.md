@@ -1,6 +1,6 @@
 # Terminal commands
 
-*The 25 commands you run in your terminal, outside a session.*
+*20 primary commands. Run `velune --help --all` for maintenance and older spellings.*
 
 `velune` on its own opens the interactive session. Every command also explains itself with `--help`. For commands inside a session, see [Slash commands](../slash-commands/overview.md).
 
@@ -8,7 +8,6 @@
 
 | Command | Purpose |
 | --- | --- |
-| [`velune chat`](chat.md) | Open the interactive session |
 | [`velune run`](run.md) | Give a task to a team of agents |
 | [`velune ask`](ask.md) | Ask a question without changing anything |
 | [`velune init`](init.md) | Prepare a project for Velune |
@@ -37,8 +36,6 @@
 | [`velune usage`](usage.md) | See tokens and cost over time |
 | [`velune doctor`](doctor.md) | Check that everything works |
 | [`velune logs`](logs.md) | See what Velune did |
-| [`velune status`](status.md) | See how fresh the index is |
-| [`velune pipeline`](pipeline.md) | See how code search finds results |
 
 ## Integrations
 
@@ -52,9 +49,7 @@
 | Command | Purpose |
 | --- | --- |
 | [`velune update`](update.md) | Get a newer version |
-| [`velune repair`](repair.md) | Reinstall the same version |
 | [`velune uninstall`](uninstall.md) | Remove the program |
-| [`velune purge-data`](purge-data.md) | Delete Velune's data |
 
 ## Recovery
 
@@ -63,6 +58,18 @@
 | [`velune backup`](backup.md) | Save Velune's data to a file |
 | [`velune restore`](restore.md) | Bring back data from a backup |
 | [`velune recover`](recover.md) | Bring back a session after a crash |
+
+## Advanced and compatibility commands
+
+| Command | Purpose |
+| --- | --- |
+| [`velune chat`](chat.md) | Open the interactive session |
+| [`velune status`](status.md) | See how fresh the index is |
+| [`velune pipeline`](pipeline.md) | See how code search finds results |
+| [`velune repair`](repair.md) | Reinstall the same version |
+| [`velune purge-data`](purge-data.md) | Delete Velune's data |
+
+Use `velune project index` to rebuild an index, `velune project status --freshness` to check it and `velune logs --follow` to watch events. The previous spellings `project init` and `logs live` still work.
 
 ## Options for every command
 

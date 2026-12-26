@@ -62,6 +62,8 @@ def test_header_command_count_matches(commands, doc_text):
     assert int(match.group(2)) == len({c.category for c in commands})
 
 
-def test_every_command_has_exactly_one_page(commands):
+def test_every_command_has_exactly_one_page():
+    commands = build_slash_registry(MagicMock()).all_unique()
     pages = {p.stem for p in FOLDER.glob("*.md")} - {"overview"}
-    assert pages == {c.name for c in commands}
+    # The former primary names keep their published documentation URLs.
+    assert pages == {c.name for c in commands} | {"jobs", "stats", "dashboard"}

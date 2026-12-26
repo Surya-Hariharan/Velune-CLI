@@ -197,6 +197,7 @@ def _refresh_command_ui(repl: VeluneREPL) -> None:
                 description=c.description,
                 category=c.category,
                 aliases=tuple(c.aliases),
+                subcommands=c.subcommands,
             )
             for c in repl._registry.all_unique()
             if not c.hidden

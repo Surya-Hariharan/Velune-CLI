@@ -10,7 +10,7 @@ Manages the project folders Velune knows. `velune workspace` is the older name a
 
 | Command | Result |
 | --- | --- |
-| [`velune project init [path]`](#velune-project-init) | Builds the code index again, for example after large changes |
+| [`velune project index [path]`](#velune-project-index) | Builds the code index again, for example after large changes |
 | [`velune project status`](#velune-project-status) | Shows the project's structure and index summary |
 | [`velune project graph`](#velune-project-graph) | Shows how files depend on each other, the most connected files and import cycles |
 | [`velune project tree`](#velune-project-tree) | Shows the folder tree without ignored files |
@@ -34,13 +34,15 @@ velune project explain                 # a plain summary
 
 ## Options of each command
 
-### velune project init
+### velune project index
 
 | Option | Meaning |
 | --- | --- |
 | `--force`, `-f` | Start over and index everything again |
 
 ### velune project status
+
+Use `--freshness` to see index health and file counts without rebuilding the index. The earlier `velune project init` spelling for `velune project index` still works.
 
 | Option | Meaning |
 | --- | --- |

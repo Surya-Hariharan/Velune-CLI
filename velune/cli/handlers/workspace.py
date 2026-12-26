@@ -40,6 +40,9 @@ async def cmd_project(repl: VeluneREPL, args: str) -> None:
     sub = parts[0].lower() if parts else ""
     sub_args = _unquote(parts[1]) if len(parts) > 1 else ""
 
+    if sub == "index":
+        return await repl._cmd_cognition(sub_args)
+
     if sub == "open":
         await _project_open(repl, sub_args.strip())
         return

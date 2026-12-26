@@ -4,11 +4,13 @@
 
 | | |
 | --- | --- |
-| **Usage** | `/skills [create [path or contents]\|view [name]\|delete [name]\|use <name> <task>]` |
+| **Usage** | `/skills [create [path or contents]\|view [name]\|delete [name]\|use <name> <task>\|git <push\|pr\|issue>]` |
 | **Aliases** | `/skill` |
 | **Category** | [AI](overview.md#ai) |
 
 ## What it does
+
+Use the built-in Git actions with `/skills git issue 42`, `/skills git pr <title>` or `/skills git push`. The existing Git permission checks still apply.
 
 Shows and manages skills. A skill describes how to do one kind of work and which team of agents does it. The built-in skills are `coding`, `planning`, `review` and `research`.
 
