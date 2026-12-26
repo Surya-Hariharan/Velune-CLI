@@ -246,6 +246,60 @@ jobs:
           path: ${{ runner.temp }}/tui-artifacts
           if-no-files-found: ignore
 
+  engine:
+    name: Rust engine and wheel (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, tag: win_amd64, features: "--features gpu" }
+          - { os: ubuntu-22.04, tag: manylinux_2_35_x86_64, features: "--features gpu" }
+          - { os: macos-latest, tag: macosx_11_0_arm64, features: "" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.11"
+
+      - name: Check and test locked Rust workspace
+        working-directory: engine
+        shell: bash
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --locked --workspace --all-targets --release ${{ matrix.features }} -- -D warnings
+          cargo test --locked --workspace --release ${{ matrix.features }} -- --test-threads=1
+          cargo build --locked --release -p velune-engine ${{ matrix.features }}
+
+      - name: Build platform wheel
+        shell: bash
+        env:
+          VELUNE_WHEEL_PLATFORM: ${{ matrix.tag }}
+        run: |
+          python -m pip install build==1.6.1
+          export SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct)"
+          python -m build --wheel
+
+      - name: Install and run the packaged engine outside the checkout
+        shell: bash
+        run: |
+          python -m pip install dist/*.whl
+          cd "$RUNNER_TEMP"
+          velune --version
+          velune-engine version --json | python -c 'import json,sys; data=json.load(sys.stdin); assert data["api_version"] == 2 and "serve-chat" in data["capabilities"]; assert ("gpu-experts" in data["capabilities"]) == (sys.platform != "darwin")'
+          python -I -c 'import sys; from velune.providers import engine_manager as e; assert e.native_binary().is_file(); assert sys.platform == "darwin" or (e.native_enabled() and e.is_installed())'
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: engine-wheel-${{ runner.os }}
+          path: dist/*.whl
+          if-no-files-found: error
+
   build:
     name: Build & Validate Artifacts
     runs-on: ubuntu-latest
@@ -279,7 +333,7 @@ jobs:
       - name: Validate metadata (twine check --strict)
         run: twine check --strict dist/*
 
-      - name: Verify wheel is pure-python (no platform tag)
+      - name: Verify portable fallback wheel
         run: |
           if ls dist/*.whl | grep -qv 'py3-none-any'; then
             echo "❌ Expected a single pure-python (py3-none-any) wheel"
@@ -297,7 +351,7 @@ jobs:
 
   install-smoke:
     name: Wheel Install + REPL Smoke (${{ matrix.os }}, py${{ matrix.python-version }})
-    needs: build
+    needs: [build, engine]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -316,6 +370,12 @@ jobs:
       - name: Download built wheel
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          name: engine-wheel-${{ runner.os }}
+          path: dist/
+
+      - name: Include portable fallback to exercise pip platform selection
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
           name: dist
           path: dist/
 
@@ -325,7 +385,9 @@ jobs:
           python -m pip install --upgrade pip
           # Install the wheel (not the source tree) to verify the published
           # artifact and its dependency closure resolve on every OS.
-          python -m pip install --report install-report.json dist/*.whl
+          # Select locally first, then resolve dependencies for that exact wheel.
+          python -m pip download --no-index --find-links dist --only-binary=:all: --no-deps -d selected velune-cli
+          python -m pip install --report install-report.json selected/*.whl
           python - <<'PY'
           import json
           from pathlib import Path
@@ -340,6 +402,7 @@ jobs:
         shell: bash
         run: |
           velune --version
+          velune-engine version --json
           velune --help
           # The console-script and module form must agree.
           python -m velune --version
@@ -425,7 +488,7 @@ jobs:
   # some other tool. pip must upgrade them to our floors and Velune must start.
   install-polluted:
     name: Install Over Stale Dependencies (${{ matrix.os }})
-    needs: build
+    needs: [build, engine]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -443,7 +506,7 @@ jobs:
       - name: Download built wheel
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: dist
+          name: engine-wheel-${{ runner.os }}
           path: dist/
 
       - name: Pre-install old, incompatible versions of our dependencies
@@ -478,7 +541,7 @@ jobs:
   # runners, pointed at the freshly built wheel instead of PyPI.
   installer:
     name: One-line Installer (${{ matrix.os }})
-    needs: build
+    needs: [build, engine]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -496,7 +559,7 @@ jobs:
       - name: Download built wheel
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: dist
+          name: engine-wheel-${{ runner.os }}
           path: dist/
 
       - name: Lint install.sh
@@ -518,7 +581,7 @@ jobs:
     name: CI Pass
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [lint, security, test, build, install-smoke, install-lowest, install-polluted, installer]
+    needs: [lint, security, test, engine, build, install-smoke, install-lowest, install-polluted, installer]
     if: always()
     steps:
       - name: Check all jobs passed
@@ -526,6 +589,7 @@ jobs:
           if [ "${{ needs.lint.result }}" != "success" ] || \
              [ "${{ needs.security.result }}" != "success" ] || \
              [ "${{ needs.test.result }}" != "success" ] || \
+             [ "${{ needs.engine.result }}" != "success" ] || \
              [ "${{ needs.build.result }}" != "success" ] || \
              [ "${{ needs.install-smoke.result }}" != "success" ] || \
              [ "${{ needs.install-lowest.result }}" != "success" ] || \

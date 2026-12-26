@@ -7,7 +7,8 @@ Used by ``.github/workflows/release.yml``; safe to run locally on any ``dist/``.
     release_artifacts.py checksums --dist dist --output checksums/SHA256SUMS
     release_artifacts.py check     --dist dist --sums checksums/SHA256SUMS
 
-``verify`` fails unless ``dist/`` holds exactly one non-empty wheel and one
+``verify`` with --require-engines also requires the three native wheels.
+Plain verification fails unless ``dist/`` holds exactly one non-empty wheel and one
 non-empty sdist for the expected version, and both open and carry matching
 metadata. ``checksums`` writes a ``sha256sum``-compatible manifest. ``check``
 re-verifies a manifest against the files, so tampering or truncation between
@@ -30,6 +31,11 @@ import zipfile
 from pathlib import Path
 
 PACKAGE = "velune_cli"  # normalised distribution name (PEP 503 / PEP 625)
+ENGINE_PLATFORMS = {
+    "win_amd64": b"MZ",
+    "manylinux_2_35_x86_64": b"\x7fELF",
+    "macosx_11_0_arm64": b"\xcf\xfa\xed\xfe",
+}
 CHECKSUM_FILENAME = "SHA256SUMS"
 
 
@@ -50,11 +56,11 @@ def _files(dist: Path) -> list[Path]:
     return sorted((p for p in dist.iterdir() if p.is_file()), key=lambda p: p.name)
 
 
-def _check_wheel(path: Path, version: str) -> list[str]:
+def _check_wheel(path: Path, version: str, platform: str = "any") -> list[str]:
     problems: list[str] = []
     parts = path.name[: -len(".whl")].split("-")
-    if len(parts) != 5 or parts[2:] != ["py3", "none", "any"]:
-        problems.append(f"{path.name}: expected a pure-Python 'py3-none-any' wheel")
+    if len(parts) != 5 or parts[2:] != ["py3", "none", platform]:
+        problems.append(f"{path.name}: expected a 'py3-none-{platform}' wheel")
     try:
         with zipfile.ZipFile(path) as archive:
             bad = archive.testzip()
@@ -62,6 +68,32 @@ def _check_wheel(path: Path, version: str) -> list[str]:
                 problems.append(f"{path.name}: corrupt member {bad}")
                 return problems
             names = set(archive.namelist())
+            if len(names) != len(archive.namelist()):
+                problems.append(f"{path.name}: duplicate wheel members")
+            binaries = {n for n in names if n.startswith("velune/bin/")}
+            if platform == "any":
+                if binaries:
+                    problems.append(f"{path.name}: portable wheel contains a binary")
+            else:
+                binary = "velune/bin/velune-engine" + (".exe" if platform == "win_amd64" else "")
+                if binaries != {binary}:
+                    problems.append(f"{path.name}: expected exactly {binary}")
+                else:
+                    with archive.open(binary) as f:
+                        if not f.read(4).startswith(ENGINE_PLATFORMS[platform]):
+                            problems.append(f"{path.name}: invalid engine binary")
+                    if (
+                        platform != "win_amd64"
+                        and not archive.getinfo(binary).external_attr >> 16 & 0o111
+                    ):
+                        problems.append(f"{path.name}: engine lacks executable permissions")
+                info = f"{PACKAGE}-{version}.dist-info/WHEEL"
+                headers = archive.read(info).decode().splitlines() if info in names else []
+                if (
+                    f"Tag: py3-none-{platform}" not in headers
+                    or "Root-Is-Purelib: false" not in headers
+                ):
+                    problems.append(f"{path.name}: inconsistent platform metadata")
             if f"{PACKAGE}-{version}.dist-info/METADATA" not in names:
                 problems.append(f"{path.name}: missing {PACKAGE}-{version}.dist-info/METADATA")
             else:
@@ -89,7 +121,7 @@ def _check_sdist(path: Path) -> list[str]:
     return []
 
 
-def verify_dist(dist: Path, version: str) -> list[str]:
+def verify_dist(dist: Path, version: str, *, require_engines: bool = False) -> list[str]:
     """Return a list of problems; an empty list means the artifacts are sound."""
     if not dist.is_dir():
         return [f"{dist}: not a directory"]
@@ -104,8 +136,15 @@ def verify_dist(dist: Path, version: str) -> list[str]:
     others = [p for p in files if p not in wheels and p not in sdists]
     problems += [f"{p.name}: unexpected file in dist/" for p in others]
 
-    if len(wheels) != 1:
-        problems.append(f"expected exactly 1 wheel, found {len(wheels)}")
+    required = (
+        {f"{PACKAGE}-{version}-py3-none-{p}.whl": p for p in ENGINE_PLATFORMS}
+        if require_engines
+        else {}
+    )
+    for missing in sorted(required.keys() - {p.name for p in wheels}):
+        problems.append(f"missing engine wheel: {missing}")
+    if len(wheels) != 1 + len(required):
+        problems.append(f"expected exactly {1 + len(required)} wheel, found {len(wheels)}")
     if len(sdists) != 1:
         problems.append(f"expected exactly 1 sdist, found {len(sdists)}")
 
@@ -123,7 +162,7 @@ def verify_dist(dist: Path, version: str) -> list[str]:
         elif found_version != version:
             problems.append(f"{path.name}: version {found_version!r} does not match {version!r}")
         elif path in wheels:
-            problems += _check_wheel(path, version)
+            problems += _check_wheel(path, version, required.get(path.name, "any"))
         else:
             problems += _check_sdist(path)
     return problems
@@ -195,6 +234,7 @@ def main(argv: list[str] | None = None) -> int:
     verify = sub.add_parser("verify", help="check dist/ holds one sound wheel and sdist")
     verify.add_argument("--dist", type=Path, required=True)
     verify.add_argument("--version", required=True)
+    verify.add_argument("--require-engines", action="store_true")
 
     checksums = sub.add_parser("checksums", help="write a SHA-256 manifest for dist/")
     checksums.add_argument("--dist", type=Path, required=True)
@@ -208,7 +248,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "verify":
         return _report(
-            verify_dist(args.dist, args.version),
+            verify_dist(args.dist, args.version, require_engines=args.require_engines),
             f"OK: {args.dist} holds a valid wheel and sdist for {args.version}",
         )
     if args.command == "checksums":

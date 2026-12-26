@@ -185,3 +185,26 @@ async def test_guard_failure_stops_once(local, monkeypatch):
         await local.infer(req(model, "hello"))
     read.assert_awaited_once()
     assert not engine_manager.is_running()
+
+
+async def test_bundled_engine_selection(monkeypatch, tmp_path):
+    monkeypatch.delenv("VELUNE_NATIVE_ENGINE", raising=False)
+    monkeypatch.delenv("VELUNE_ENGINE_DIR", raising=False)
+    monkeypatch.setattr(engine_manager, "engine_home", lambda: tmp_path)
+    bundled = tmp_path / "velune-engine.exe"
+    monkeypatch.setattr(engine_manager, "_bundled_binary", lambda: bundled)
+    assert not engine_manager.native_enabled()
+    bundled.write_bytes(b"placeholder")
+    bundled.chmod(0o755)
+    assert engine_manager.native_binary() == bundled
+    assert engine_manager.native_enabled() == (sys.platform in ("linux", "win32"))
+    if engine_manager.native_enabled():
+        assert engine_manager.installation_issue() is None
+    monkeypatch.setenv("VELUNE_ENGINE_DIR", str(tmp_path))
+    assert not engine_manager.native_enabled()
+    monkeypatch.delenv("VELUNE_ENGINE_DIR")
+    (tmp_path / "installation").mkdir()
+    assert not engine_manager.native_enabled()
+    monkeypatch.setenv("VELUNE_NATIVE_ENGINE", sys.executable)
+    assert engine_manager.native_enabled()
+    assert str(engine_manager.native_binary()) == sys.executable

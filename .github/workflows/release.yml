@@ -124,14 +124,31 @@ jobs:
           export SOURCE_DATE_EPOCH="$(git log -1 --pretty=%ct)"
           python -m build
 
+      - name: Collect tested Windows engine wheel from full CI
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: engine-wheel-Windows
+          path: dist/
+
+      - name: Collect tested Linux engine wheel from full CI
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: engine-wheel-Linux
+          path: dist/
+
+      - name: Collect tested macOS engine wheel from full CI
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: engine-wheel-macOS
+          path: dist/
+
       - name: Validate metadata (twine check --strict)
         run: twine check --strict dist/*
 
       - name: Verify artifacts are complete and match the tag
         run: |
-          # Exactly one non-empty wheel and sdist, both opening cleanly, with
-          # the tagged version in their metadata.
-          python scripts/release_artifacts.py verify \
+          # Require all engine wheels, the portable wheel and the source archive.
+          python scripts/release_artifacts.py verify --require-engines \
             --dist dist --version "${GITHUB_REF#refs/tags/v}"
 
       - name: Generate SHA-256 checksums

@@ -5,12 +5,16 @@ Velune can launch a private local inference server. The design target is to run 
 used weights on a GPU and fetch selected experts from host memory or the original model file.
 
 This folder documents how the engine connects to Velune and holds the source of a **new engine that is being written
-from scratch**. Sections 1 to 11 describe the installed provider, which remains the default.
+from scratch**. Sections 1 to 11 describe the separate server provider. Existing server installations keep priority.
 The Rust worker also connects directly to the CLI. See [Source code](#12-source-code) for build instructions.
 
 ## Try native chat and tools
 
-From the repository root, use a trusted GPU build and the project environment.
+The [platform wheels](../docs/getting-started/platform-support.md) bundle the Rust worker.
+Check the installation with `velune-engine version --json`. On a fresh Windows or Linux
+installation with a compatible NVIDIA GPU, start `velune` and choose `/connect velune-engine`.
+
+For a source checkout, use a trusted GPU build and the project environment.
 
 ```powershell
 $env:VELUNE_NATIVE_ENGINE = (Resolve-Path .\engine\target\release\velune-engine.exe).Path

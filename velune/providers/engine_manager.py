@@ -33,7 +33,7 @@ _log = logging.getLogger("velune.providers.engine_manager")
 #: Folder of an engine build, for development or a drive with more room.
 ENGINE_DIR_ENV = "VELUNE_ENGINE_DIR"
 HOW_TO_GET = (
-    "The Velune engine is optional and has no download yet. To build it, follow "
+    "Install a matching Velune CLI platform wheel or build the Rust engine from "
     "https://github.com/Surya-Hariharan/Velune-CLI/tree/main/engine. "
     f"Use {ENGINE_DIR_ENV} for a custom folder."
 )
@@ -145,12 +145,39 @@ def _binary() -> Path:
     return engine_home() / "installation" / "bin" / name
 
 
+def _bundled_binary() -> Path:
+    name = "velune-engine.exe" if sys.platform == "win32" else "velune-engine"
+    return Path(__file__).resolve().parents[1] / "bin" / name
+
+
 def native_enabled() -> bool:
-    return bool(os.environ.get("VELUNE_NATIVE_ENGINE"))
+    if os.environ.get("VELUNE_NATIVE_ENGINE"):
+        return True
+    # Preserve configured server installations. macOS ships CPU tools only.
+    return (
+        sys.platform in ("win32", "linux")
+        and not os.environ.get(ENGINE_DIR_ENV)
+        and not (engine_home() / "installation").exists()
+        and _bundled_binary().is_file()
+    )
 
 
 def native_binary() -> Path:
-    return Path(os.environ["VELUNE_NATIVE_ENGINE"])
+    override = os.environ.get("VELUNE_NATIVE_ENGINE")
+    return Path(override) if override else _bundled_binary()
+
+
+def engine_main() -> int:
+    """Expose the installed Rust executable without searching PATH or the working directory."""
+    binary = native_binary()
+    if not binary.is_absolute() or not binary.is_file() or binary.is_symlink():
+        print(HOW_TO_GET, file=sys.stderr)
+        return 1
+    try:
+        return subprocess.call([str(binary), *sys.argv[1:]])
+    except OSError as exc:
+        print(f"Cannot launch Velune engine: {exc}", file=sys.stderr)
+        return 1
 
 
 def installation_issue() -> str | None:
@@ -160,6 +187,7 @@ def installation_issue() -> str | None:
         if (
             not binary.is_absolute()
             or not binary.is_file()
+            or (not os.environ.get("VELUNE_NATIVE_ENGINE") and binary.is_symlink())
             or not os.access(binary, os.X_OK)
             or (sys.platform == "win32" and binary.suffix.lower() != ".exe")
         ):

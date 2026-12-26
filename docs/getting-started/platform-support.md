@@ -16,6 +16,22 @@
 | **Windows on ARM64** | **Unsupported.** The installer stops before downloading anything. Required dependencies (`cryptography`, `tiktoken`) publish no Windows ARM64 wheels, so an install would need a Rust and C++ build toolchain. |
 | 32-bit systems, BSD, other architectures | **Unsupported.** The installer stops before downloading anything. |
 
+## Bundled Rust engine
+
+The next release includes the engine in Windows x64, Linux x64 (glibc 2.35 or newer)
+and Apple Silicon (macOS 11 or newer) wheels. Install Velune normally. Run
+`velune-engine version --json` to check the installed worker without loading a model.
+Source installs and the portable wheel provide the Python CLI without the executable.
+
+On Windows and Linux, use `/connect velune-engine` for guarded LFM2 MoE chat with a
+compatible NVIDIA GPU and working NVML readings. The macOS package provides CPU tools
+only. No model files, GPU drivers or background services are installed.
+
+An existing server installation or `VELUNE_ENGINE_DIR` keeps its provider selection.
+An explicit absolute `VELUNE_NATIVE_ENGINE` path takes priority over both.
+The `velune-engine` command runs the Rust executable directly. For model inference,
+use `--profile=laptop` to request the same safeguards as native CLI chat.
+
 ## What the words mean
 
 | Status | Meaning |

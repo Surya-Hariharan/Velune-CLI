@@ -12,7 +12,7 @@ Velune is **beta** software. Commands, settings and file formats can change betw
 | --- | --- |
 | Commands are not isolated | They run with your rights unless you turn on the [Docker sandbox](../safety-and-data/permissions.md#use-a-container) |
 | Some systems are untested | See [Platform support](../getting-started/platform-support.md) |
-| The Velune engine is experimental | Windows x64 only, and there is no download yet |
+| The Velune engine is experimental | [Platform wheels](../getting-started/platform-support.md) bundle the worker. Guarded chat requires compatible NVIDIA hardware |
 | Cloud providers are tested with stand-ins | The automated tests do not call live services |
 
 More limits are listed in [SECURITY.md](../../SECURITY.md).

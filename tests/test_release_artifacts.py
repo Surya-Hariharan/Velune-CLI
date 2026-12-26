@@ -425,3 +425,48 @@ def test_release_gate_and_safeguards_survive_the_rename(release):
     assert "twine check --strict" in _steps_text(jobs["build"])
     assert "Verify tag matches package version" in _steps_text(jobs["build"])
     assert jobs["publish"]["environment"]["name"] == "pypi"
+
+
+def test_release_requires_all_native_wheels(good_dist, release):
+    steps = release["jobs"]["build"]
+    assert "verify --require-engines" in _steps_text(steps)
+    assert {w["name"] for w in _artifact_refs(steps, "download-artifact")} == {
+        "engine-wheel-Windows",
+        "engine-wheel-Linux",
+        "engine-wheel-macOS",
+    }
+
+    def verify():
+        return ra.verify_dist(good_dist, VERSION, require_engines=True)
+
+    assert len([p for p in verify() if "missing engine wheel" in p]) == 3
+    for tag, magic in ra.ENGINE_PLATFORMS.items():
+        path = _make_wheel(good_dist).rename(good_dist / f"velune_cli-{VERSION}-py3-none-{tag}.whl")
+        _make_wheel(good_dist)
+        with zipfile.ZipFile(path, "a") as z:
+            z.writestr(
+                f"velune_cli-{VERSION}.dist-info/WHEEL",
+                f"Root-Is-Purelib: false\nTag: py3-none-{tag}\n",
+            )
+        assert any("velune/bin/" in problem for problem in verify())
+        with zipfile.ZipFile(path, "a") as z:
+            name = "velune/bin/velune-engine" + (".exe" if tag == "win_amd64" else "")
+            info = zipfile.ZipInfo(name)
+            info.external_attr = 0o755 << 16
+            z.writestr(info, magic)
+    assert verify() == []
+    (good_dist / f"velune_cli-{VERSION}-py3-none-any.whl").unlink()
+    assert verify()
+
+
+def test_engine_wheel_ci_matches_release_platforms():
+    jobs = _yaml().safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))[
+        "jobs"
+    ]
+    assert "engine" in jobs["ci-pass"]["needs"]
+    assert "needs.engine.result" in _steps_text(jobs["ci-pass"])
+    targets = jobs["engine"]["strategy"]["matrix"]["include"]
+    assert {target["tag"] for target in targets} == set(ra.ENGINE_PLATFORMS)
+    assert "cargo test --locked" in _steps_text(jobs["engine"])
+    for job in ["engine", "install-smoke"]:
+        assert "velune-engine version --json" in _steps_text(jobs[job])

@@ -24,7 +24,7 @@ classifiers = [
   "Development Status :: 4 - Beta",
   "Environment :: Console",
   "Intended Audience :: Developers",
-  # The wheel is pure Python, but only these three operating systems are
+  # Native release wheels target these three operating systems, which are
   # covered by CI (see the table in docs/getting-started/platform-support.md).
   "Operating System :: MacOS",
   "Operating System :: Microsoft :: Windows",
@@ -214,6 +214,7 @@ velune = "velune.main:main"
 # naturally guess `pip install X` → command `X` and the primary `velune`
 # short name isn't discoverable from the package name alone.
 velune-cli = "velune.main:main"
+velune-engine = "velune.providers.engine_manager:engine_main"
 
 [project.urls]
 Homepage = "https://github.com/Surya-Hariharan/Velune-CLI"
@@ -235,12 +236,16 @@ reproducible = true
 [tool.hatch.build.targets.wheel]
 packages = ["velune"]
 
+[tool.hatch.build.targets.wheel.hooks.custom]
+path = "scripts/engine_wheel.py"
+
 [tool.hatch.build.targets.sdist]
 # Patterns are gitignore-style; the leading slash anchors each file to the
 # project root so that, for example, "README.md" does not also match
 # tests/tui/README.md.
 include = [
   "/velune/",
+  "/scripts/engine_wheel.py",
   "/README.md",
   "/LICENSE",
   "/NOTICE",
