@@ -22,8 +22,9 @@ Commands:
   inspect <file>    Print what a GGUF model file contains
   serve-chat <file> --context=<n> [memory and GPU options]
                     Stream greedy or sampled LFM2 text responses on private JSON lines.
-                    --profile=laptop requires a monitored GPU, limits threads to half
-                    (at most 10) and budgets up to 2688 MiB of process RAM.
+                    --profile=laptop requires a monitored GPU, limits Rayon workers to a third
+                    (at most 6) and budgets up to 2688 MiB of process RAM.
+                    Pauses at 67 C or high system load and stops at 73 C.
                     Also available for serve-tokens and predict.
   serve-tokens <file> --context=<n> [memory and GPU options]
                     Serve a sequence of JSON requests on private standard input and output.
@@ -87,7 +88,7 @@ fn worker_count(requested: Option<usize>, available: usize, laptop: bool) -> Res
         )));
     }
     if laptop {
-        Ok(threads.min((available / 2).clamp(1, 10)))
+        Ok(threads.min((available / 3).clamp(1, 6)))
     } else {
         Ok(threads)
     }
@@ -130,10 +131,10 @@ mod tests {
     #[test]
     fn laptop_threads_leave_capacity_for_other_work() {
         assert_eq!(worker_count(None, 1, true).unwrap(), 1);
-        assert_eq!(worker_count(None, 9, true).unwrap(), 4);
-        assert_eq!(worker_count(None, 32, true).unwrap(), 10);
+        assert_eq!(worker_count(None, 9, true).unwrap(), 3);
+        assert_eq!(worker_count(None, 32, true).unwrap(), 6);
         assert_eq!(worker_count(Some(2), 20, true).unwrap(), 2);
-        assert_eq!(worker_count(Some(12), 20, true).unwrap(), 10);
+        assert_eq!(worker_count(Some(12), 20, true).unwrap(), 6);
         assert!(worker_count(Some(0), 20, true).is_err());
     }
 

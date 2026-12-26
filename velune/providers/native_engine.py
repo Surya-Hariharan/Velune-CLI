@@ -152,8 +152,9 @@ class _Worker:
             and ready.get("context") == model.context_length
             and ready.get("device_memory", {}).get("guard_enabled") is True
             and plan.get("profile") == "laptop"
+            and plan.get("load_guard") is True
             and plan.get("placement") in ("gpu", "hybrid")
-            and 1 <= plan.get("threads", 0) <= 10
+            and 1 <= plan.get("threads", 0) <= 6
             and 0 < plan.get("process_budget_bytes", 0) <= 2688 * 2**20
         ):
             raise ProviderConnectionError("Rust worker did not confirm the guarded laptop profile")

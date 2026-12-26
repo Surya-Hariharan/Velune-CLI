@@ -158,6 +158,7 @@ fn laptop_reports_placement_and_preserves_lower_limits() {
         let reply: Value = serde_json::from_slice(&result.stdout).unwrap();
         let plan = &reply["resources"];
         assert_eq!(plan["profile"], "laptop");
+        assert_eq!(plan["load_guard"], true);
         assert_eq!(plan["placement"], placement);
         assert_eq!(plan["threads"], 1);
         assert!(plan["process_budget_bytes"].as_u64().unwrap() <= 900 << 20);

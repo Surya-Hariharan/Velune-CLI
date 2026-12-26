@@ -12,13 +12,14 @@ families.workspace = true
 kernels.workspace = true
 planner.workspace = true
 rayon.workspace = true
+sysinfo = { workspace = true, optional = true }
 
 [dev-dependencies]
 fixtures.workspace = true
 serde_json.workspace = true
 
 [features]
-gpu = ["kernels/gpu"]
+gpu = ["kernels/gpu", "dep:sysinfo"]
 
 [lints]
 workspace = true

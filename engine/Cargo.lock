@@ -233,6 +233,7 @@ dependencies = [
  "planner",
  "rayon",
  "serde_json",
+ "sysinfo",
 ]
 
 [[package]]

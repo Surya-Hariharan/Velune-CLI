@@ -45,6 +45,17 @@ impl Monitor {
         Some(Self { api, uuid })
     }
 
+    pub(super) fn utilization(&self) -> Option<u32> {
+        Some(
+            self.api
+                .device_by_uuid(self.uuid.as_str())
+                .ok()?
+                .utilization_rates()
+                .ok()?
+                .gpu,
+        )
+    }
+
     pub(super) fn temperature(&self) -> Option<u32> {
         self.api
             .device_by_uuid(self.uuid.as_str())

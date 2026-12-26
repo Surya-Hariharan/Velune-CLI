@@ -464,16 +464,25 @@ effective count in `memory.threads`. Ollama runs keep their own settings.
 
 Pass `--profile=laptop` to `predict`, `serve-tokens` or `serve-chat`, or `--profile laptop`
 to the HTTP bridge. This opt-in policy requires a GPU build, a compatible GPU graph and
-working NVIDIA temperature and memory readings. It refuses disabled safeguards or CPU
+working NVIDIA temperature, utilization and memory readings. It refuses disabled safeguards or CPU
 fallback. Standard launches are unchanged.
 
-- Use half the available logical processors rounded down, with at least one and at most
-  ten Rayon workers. A smaller explicit thread count wins.
+- Use a third of available logical processors rounded down, with one to six Rayon workers
+  and up to four concurrent weight readers. A smaller explicit thread count wins.
+- At work boundaries, pause at 67 C GPU temperature. Resume after 500 ms at or below
+  63 C. Stop at 73 C, on lost GPU readings, or after five seconds on hold.
+- Sample system CPU and device GPU utilization about every 200 ms during work. Pause
+  when either reaches 85% and wait for both to fall to 70% or less. CPU temperature
+  is not measured. Already submitted work can finish during a pause.
 - Budget at most 2,688 MiB for the process. At startup, reduce that ceiling if needed to
   leave another 512 MiB free above the normal RAM reserve. A smaller explicit RAM cap wins.
   The reserve remains at least 3 GiB. The extra startup margin can be consumed by other apps.
-- Apply the existing GPU planner, 15% reserve and thermal guard. Keep tighter GPU weight limits.
-  These settings do not enforce instantaneous utilization limits.
+- Keep the GPU planner's 15% reserve and tighter GPU weight limits. Stop below
+  3,200 MiB available RAM or 1,250 MiB free VRAM. These checks run during weight
+  loading, inference and idle checks. They cannot enforce instantaneous limits.
+- The native CLI requires a rebuilt worker reporting `resources.load_guard=true`.
+  The token protocol reports cumulative load holds and seconds in `device_memory`.
+  Load holds can overlap thermal holds.
 
 The worker's ready record and token results include `resources` with the selected profile,
 thread count, process budget, planned host bytes, host expert budget and placement

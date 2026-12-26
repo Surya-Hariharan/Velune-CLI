@@ -268,13 +268,16 @@ pub fn load<T>(
     readers: &[Blob],
     spec: &ModelSpec,
     placement: &Placement,
+    laptop: Option<&super::thermal::Guard>,
     build: impl FnOnce(&Tables) -> Result<T>,
 ) -> Result<T> {
     let mut tables = Tables::default();
     let mut parts = Vec::new();
     // The table of each matrix, and where the matrix starts in it.
     let mut places = Vec::new();
+    let check = || laptop.map_or(Ok(()), |g| g.poll(gpu));
     for tensor in single_matrices(spec) {
+        check()?;
         let table = reserve(gpu, tensor, 1)?;
         parts.extend(split(tensor, places.len())?);
         places.push((table.clone(), 0));
@@ -285,6 +288,7 @@ pub fn load<T>(
             continue;
         };
         for (index, first) in tensors(&routed.experts[0]).into_iter().enumerate() {
+            check()?;
             let table = reserve(gpu, first, slots)?;
             for (slot, tensor) in same_form(routed, index)?.into_iter().enumerate() {
                 if placement.complete {
@@ -298,6 +302,18 @@ pub fn load<T>(
     parts.sort_unstable_by_key(|part| part.from);
 
     let mut uploader = gpu.uploader();
+    // Keep the guard on the calling thread. A pause backpressures the bounded
+    // reader queue, and a failed check drops the receiver and joins the readers.
+    if laptop.is_some() {
+        stream(readers, &parts, |part, bytes| {
+            check()?;
+            let (table, start) = &places[part.matrix];
+            uploader.fill(table, start + part.start, &bytes)
+        })?;
+        uploader.flush()?;
+        check()?;
+        return build(&tables);
+    }
     std::thread::scope(|scope| {
         let upload = scope.spawn(move || {
             stream(readers, &parts, |part, bytes| {

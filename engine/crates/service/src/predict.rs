@@ -108,7 +108,12 @@ impl Runtime {
                 tokens_per_step: prompt.max(1) as u64,
                 threads: rayon::current_num_threads() as u64,
             };
-            match executor::Graph::load_with_guard(&file, workload, most, limits, options.guarded) {
+            let graph = if options.laptop {
+                executor::Graph::load_laptop(&file, workload, most, limits)
+            } else {
+                executor::Graph::load_with_guard(&file, workload, most, limits, options.guarded)
+            };
+            match graph {
                 Ok(graph) => {
                     let limit = graph.expert_stats().device_budget;
                     if most.is_some_and(|most| limit < most) {
@@ -182,6 +187,7 @@ impl Runtime {
         let plan = self.model.plan();
         json!({
             "profile": if self.laptop {"laptop"} else {"default"},
+            "load_guard": self.laptop,
             "threads": plan.workload.threads,
             "process_budget_bytes": self.process_budget,
             "planned_host_bytes": plan.total(),
@@ -370,6 +376,8 @@ fn device_memory(stats: &executor::ExpertStats) -> Value {
         "overhead_allowance":plan.allowance,
         "guard_enabled":stats.peak_gpu_c.is_some(),
         "peak_gpu_c":stats.peak_gpu_c,
+        "load_holds":stats.load_holds,
+        "load_hold_seconds":stats.load_hold_time.as_secs_f64(),
         "packed_bytes":stats.device_bytes,
         "buffer_bytes":stats.device_buffers,
         "non_weight_buffer_bytes":stats.device_buffers.saturating_sub(stats.device_bytes),

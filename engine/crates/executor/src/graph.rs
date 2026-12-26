@@ -186,11 +186,44 @@ impl Graph {
     /// Guarded execution requires GPU temperature telemetry throughout inference.
     pub fn load_with_guard(
         file: &ModelFile,
-        mut workload: Workload,
+        workload: Workload,
         most: Option<u64>,
         limits: Limits,
         guarded: bool,
     ) -> Result<Self> {
+        Self::open(
+            file,
+            workload,
+            most,
+            limits,
+            guarded.then(thermal::Guard::default),
+        )
+    }
+
+    /// Guard GPU temperature and system load throughout laptop operation.
+    pub fn load_laptop(
+        file: &ModelFile,
+        workload: Workload,
+        most: Option<u64>,
+        limits: Limits,
+    ) -> Result<Self> {
+        Self::open(
+            file,
+            workload,
+            most,
+            limits,
+            Some(thermal::Guard::laptop()?),
+        )
+    }
+
+    fn open(
+        file: &ModelFile,
+        mut workload: Workload,
+        most: Option<u64>,
+        limits: Limits,
+        guard: Option<thermal::Guard>,
+    ) -> Result<Self> {
+        let laptop = guard.as_ref().filter(|g| g.is_laptop());
         let spec = families::read_model(file)?;
         if workload.context == 0
             || workload.context > spec.context as u64
@@ -213,11 +246,15 @@ impl Graph {
             ));
         }
 
-        let readers = (0..load::READERS)
+        let count = if laptop.is_some() {
+            workload.threads.clamp(1, 4) as usize
+        } else {
+            load::READERS
+        };
+        let readers = (0..count)
             .map(|_| file.blob.reopen())
             .collect::<Result<Vec<_>>>()?;
         let gpu = Compute::open()?;
-        let guard = guarded.then(thermal::Guard::default);
         if let Some(guard) = &guard {
             guard.check(&gpu, None)?;
         }
@@ -236,9 +273,10 @@ impl Graph {
             let placement = Placement::new(&spec, limit)?;
             Ok((step, sizes, allowance, limit, placement))
         };
-        let mut divided = divide(longest.min(STEP))?;
+        // Bound the amount of prompt work queued between host checks.
+        let mut divided = divide(longest.min(if laptop.is_some() { 128 } else { STEP }))?;
         if !divided.4.complete
-            && let Ok(long) = divide(longest.min(LONG_STEP))
+            && let Ok(long) = divide(longest.min(if laptop.is_some() { 512 } else { LONG_STEP }))
         {
             divided = long;
         }
@@ -265,7 +303,7 @@ impl Graph {
         let scores = gpu.numbers(spec.vocabulary)?;
         let build = |tables: &load::Tables| {
             layers::build(
-                &gpu,
+                (&gpu, laptop),
                 &file.blob,
                 &spec,
                 tables,
@@ -274,7 +312,7 @@ impl Graph {
                 [&now, &x, &scores],
             )
         };
-        let (layers, end) = load::load(&gpu, &readers, &spec, &placement, build)?;
+        let (layers, end) = load::load(&gpu, &readers, &spec, &placement, laptop, build)?;
 
         if let Some(guard) = &guard {
             guard.check(&gpu, None)?;
@@ -330,6 +368,8 @@ impl Graph {
         let times = self.gpu.times();
         if let Some(guard) = &self.guard {
             stats.peak_gpu_c = Some(guard.peak.get());
+            stats.load_holds = guard.load_holds.get();
+            stats.load_hold_time = guard.load_paused.get();
             stats.cooling_holds = guard.holds.get();
             stats.cooling_time = guard.paused.get();
             stats.pacing_time = guard.paced.get();
@@ -348,6 +388,9 @@ impl Graph {
 
     /// Gives memory back if other programs need it. Every step does this by itself.
     pub fn check_memory(&self) -> Result<()> {
+        if let Some(guard) = self.guard.as_ref().filter(|g| g.is_laptop()) {
+            guard.poll(&self.gpu)?;
+        }
         self.sample_device(&mut self.stats.borrow_mut())?;
         self.store.borrow_mut().check_memory()
     }

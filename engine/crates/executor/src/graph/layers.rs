@@ -51,7 +51,7 @@ struct Builder<'a> {
 }
 
 pub fn build(
-    gpu: &Compute,
+    (gpu, laptop): (&Compute, Option<&super::thermal::Guard>),
     blob: &Blob,
     spec: &ModelSpec,
     tables: &Tables,
@@ -93,6 +93,9 @@ pub fn build(
     let mut turns: Option<((usize, u32), Buffer)> = None;
     let mut layers = Vec::new();
     for (index, layer) in spec.layers.iter().enumerate() {
+        if let Some(guard) = laptop {
+            guard.poll(gpu)?;
+        }
         let mut build = || -> Result<Layer> {
             let norm = builder.norm(&layer.mixer_norm)?;
             let (mixer, states) = match &layer.mixer {

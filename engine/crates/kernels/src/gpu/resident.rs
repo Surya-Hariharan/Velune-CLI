@@ -297,6 +297,11 @@ impl Compute {
         })
     }
 
+    /// Device-wide GPU busy percentage over the driver's sampling window.
+    pub fn utilization(&self) -> Option<u32> {
+        self.monitor.as_ref()?.utilization()
+    }
+
     /// Temperature in degrees Celsius on the same adapter used for memory readings.
     pub fn temperature(&self) -> Option<u32> {
         self.monitor.as_ref()?.temperature()

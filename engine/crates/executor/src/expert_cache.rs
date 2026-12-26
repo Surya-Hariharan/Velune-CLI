@@ -83,6 +83,8 @@ pub struct ExpertStats {
     pub device_bytes: u64,
     pub device_buffers: u64,
     pub peak_gpu_c: Option<u32>,
+    pub load_holds: u64,
+    pub load_hold_time: Duration,
     pub cooling_holds: u64,
     pub cooling_time: Duration,
     pub pacing_time: Duration,

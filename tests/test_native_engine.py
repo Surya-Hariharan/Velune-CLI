@@ -17,7 +17,7 @@ pytestmark = pytest.mark.asyncio
 
 SCRIPT = r"""
 import json,sys,time
-print(json.dumps({"ready":True,"mode":"gpu-graph","context":4096,"device_memory":{"guard_enabled":True},"resources":{"profile":"laptop","placement":"gpu","process_budget_bytes":100,"threads":2}}),flush=True)
+print(json.dumps({"ready":True,"mode":"gpu-graph","context":4096,"device_memory":{"guard_enabled":True},"resources":{"profile":"laptop","load_guard":True,"placement":"gpu","process_budget_bytes":100,"threads":2}}),flush=True)
 for line in sys.stdin:
     messages=json.loads(line)["messages"]
     text=messages[-1]["content"]
@@ -72,6 +72,16 @@ async def test_discover_stream_and_call(local):
     assert response.tool_calls[0].name == "ping" and response.tokens_used == 5
     assert child is native.worker.child
     assert engine_manager.stop() and child.poll() is not None
+
+
+@pytest.mark.parametrize("field", ['"load_guard":True,', '"threads":2'])
+async def test_rejects_workers_without_laptop_protection(local, monkeypatch, field):
+    replacement = "" if "load_guard" in field else '"threads":7'
+    monkeypatch.setitem(globals(), "SCRIPT", SCRIPT.replace(field, replacement))
+    (model,) = await local.list_models()
+    with pytest.raises(ProviderConnectionError, match="guarded laptop"):
+        await local.infer(req(model, "hello"))
+    assert not engine_manager.is_running()
 
 
 async def test_abort_and_reuse(local):
