@@ -203,10 +203,11 @@ def test_status_resolves_to_dashboard():
 
 def test_palette_finds_dashboard_by_intent():
     model = _palette_model()
-    for query in ("status", "overview", "state"):
+    for query in ("status", "dashboard", "overview", "state"):
         matches = model.matches(query)
-        names = {m.command.name for m in matches}
-        assert "dashboard" in names, f"'{query}' should surface the dashboard"
+        assert any(m.command.name == "status" and m.subcommand is None for m in matches), (
+            f"'{query}' should surface the dashboard"
+        )
 
 
 def test_palette_finds_providers_by_credentials():
