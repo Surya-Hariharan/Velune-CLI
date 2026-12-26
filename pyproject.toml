@@ -79,8 +79,9 @@ dependencies = [
     # Providers talk to every API over plain httpx — no vendor SDKs (the
     # openai/anthropic packages were declared here but never imported).
     # [socks] installs socksio for SOCKS proxies. HTTPX 0.28 added socks5h:// support.
-    "jsonschema>=4.18,<5",
     "httpx[socks]>=0.28.0,<1",
+    "jsonschema>=4.18,<5",
+    "referencing>=0.30,<1",
     # mcp <1.28.1: CVE-2026-59950 — floor at the patched release.
     # mcp >=2.0.0: rewrote the low-level Server API (the decorator-based
     # @server.list_tools()/@server.call_tool() registration velune/mcp/server.py

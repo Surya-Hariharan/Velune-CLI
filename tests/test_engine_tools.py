@@ -177,3 +177,43 @@ def test_lfm2_rejects_invalid(source):
     text = f"<|tool_call_start|>[{source}]<|tool_call_end|>"
     with pytest.raises(ValueError):
         ToolTurn(request()).finish(text, "stop")
+
+
+def test_parallel_results_match_original_call_order():
+    _, calls = ToolTurn(request()).finish(
+        json.dumps({"tool_calls": [CALL, {"name": "weather", "arguments": {"city": "Rome"}}]}),
+        "stop",
+    )
+    req = {
+        "messages": [
+            USER,
+            {"role": "assistant", "tool_calls": [wire_call(c) for c in calls]},
+            {"role": "tool", "tool_call_id": calls[1].id, "content": "hot"},
+            {"role": "tool", "tool_call_id": calls[0].id, "content": "cold"},
+        ]
+    }
+    ToolTurn(req)
+    results = json.loads(req["messages"][-1]["content"])["tool_results"]
+    assert [r["result"] for r in results] == ["cold", "hot"]
+
+
+def test_forced_name_and_nested_schema():
+    lookup = {
+        "type": "function",
+        "function": {
+            "name": "lookup",
+            "parameters": {
+                "type": "object",
+                "properties": {"places": {"type": "array", "items": {"$ref": "#/$defs/place"}}},
+                "required": ["places"],
+                "$defs": {"place": {"type": "integer"}},
+            },
+        },
+    }
+    turn = ToolTurn(dict(request(), tools=[TOOL, lookup], tool_choice=lookup))
+    with pytest.raises(ValueError):
+        turn.finish(OUTPUT, "stop")
+    with pytest.raises(ValueError):
+        turn.finish("<|tool_call_start|>[lookup(places=[1,'2'])]<|tool_call_end|>", "stop")
+    _, calls = turn.finish("<|tool_call_start|>[lookup(places=[1,2])]<|tool_call_end|>", "stop")
+    assert calls[0].arguments == {"places": [1, 2]}

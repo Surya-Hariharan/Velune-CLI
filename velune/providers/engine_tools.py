@@ -57,7 +57,7 @@ def _history(messages: Any, instruction: str) -> list[dict[str, str]]:
     if not isinstance(messages, list) or not messages:
         raise ValueError("Missing messages")
     output: list[dict[str, str]] = []
-    pending: dict[str, str] = {}
+    pending: dict[str, tuple[int, str]] = {}
     results = []
     for msg in messages:
         if not isinstance(msg, dict):
@@ -67,10 +67,11 @@ def _history(messages: Any, instruction: str) -> list[dict[str, str]]:
             key = msg.get("tool_call_id")
             if not isinstance(key, str) or key not in pending or not isinstance(content, str):
                 raise ValueError("Unmatched tool result")
-            results.append({"name": pending.pop(key), "result": content})
+            index, name = pending.pop(key)
+            results.append((index, {"name": name, "result": content}))
             if pending:
                 continue
-            role, content = "user", compact({"tool_results": results})
+            role, content = "user", compact({"tool_results": [r for _, r in sorted(results)]})
             results = []
         elif pending:
             raise ValueError("Missing tool result")
@@ -95,9 +96,11 @@ def _history(messages: Any, instruction: str) -> list[dict[str, str]]:
                     or not isinstance(args, dict)
                 ):
                     raise ValueError("Invalid tool history")
-                pending[key] = fn["name"]
+                pending[key] = (len(calls), fn["name"])
                 calls.append({"name": fn["name"], "arguments": args})
-            content = compact({"tool_calls": calls})
+            if content is not None and not isinstance(content, str):
+                raise ValueError("Expected assistant text")
+            content = compact({"tool_calls": calls, **({"content": content} if content else {})})
         if role not in ("system", "assistant", "user") or not isinstance(content, str):
             raise ValueError("Expected text message")
         if output and role == output[-1]["role"] and role in ("system", "user"):
