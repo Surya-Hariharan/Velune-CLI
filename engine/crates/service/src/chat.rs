@@ -14,12 +14,13 @@ fn invalid() -> EngineError {
     EngineError::invalid_request("expected text messages and supported chat options")
 }
 
-fn prompt(tokenizer: &Tokenizer, request: &Value, capacity: usize) -> Result<Vec<u32>> {
+fn prompt(tokenizer: &Tokenizer, request: &Value, capacity: usize) -> Result<(Vec<u32>, usize)> {
     let messages = request["messages"]
         .as_array()
         .filter(|m| (1..=1024).contains(&m.len()))
         .ok_or_else(invalid)?;
     let mut tokens = vec![tokenizer.bos];
+    let mut prefix = 0;
     let mut expected = "user";
     for (index, message) in messages.iter().enumerate() {
         if message.as_object().is_none_or(|v| v.len() != 2) {
@@ -35,6 +36,9 @@ fn prompt(tokenizer: &Tokenizer, request: &Value, capacity: usize) -> Result<Vec
         tokenizer.encode(&format!("{role}\n{content}"), &mut tokens)?;
         tokens.push(tokenizer.end);
         tokenizer.encode("\n", &mut tokens)?;
+        if role == "system" {
+            prefix = tokens.len();
+        }
         if tokens.len() >= capacity {
             return Err(too_long());
         }
@@ -47,7 +51,7 @@ fn prompt(tokenizer: &Tokenizer, request: &Value, capacity: usize) -> Result<Vec
     if tokens.len() >= capacity {
         return Err(too_long());
     }
-    Ok(tokens)
+    Ok((tokens, prefix))
 }
 
 fn stops(request: &Value) -> Result<Vec<&[u8]>> {
@@ -163,14 +167,15 @@ impl<'a> Chat<'a> {
                     | "seed"
                     | "repetition_penalty"
                     | "stop"
+                    | "choices"
             )
         }) {
             return Err(invalid());
         }
-        let sampler = Sampler::parse(&request)?;
+        let mut sampler = Sampler::parse(&request)?;
         let stops = stops(&request)?;
         let capacity = self.model.plan().workload.context as usize;
-        let tokens = prompt(self.tokenizer, &request, capacity)?;
+        let (tokens, prefix) = prompt(self.tokenizer, &request, capacity)?;
         let remaining = capacity - tokens.len();
         let count = match request.get("max_tokens") {
             None | Some(Value::Null) => remaining.min(512),
@@ -183,9 +188,54 @@ impl<'a> Chat<'a> {
         if count > remaining {
             return Err(too_long());
         }
+        if let Some(options) = request.get("choices") {
+            let list = options
+                .as_array()
+                .filter(|v| !v.is_empty() && v.len() <= 128 && stops.is_empty())
+                .ok_or_else(invalid)?;
+            let mut bytes = 0;
+            for item in list {
+                let text = item
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(invalid)?;
+                bytes += text.len();
+                if bytes > 65536 {
+                    return Err(invalid());
+                }
+                let mut ids = Vec::new();
+                self.tokenizer.encode(text, &mut ids)?;
+                if ids.is_empty()
+                    || ids
+                        .iter()
+                        .any(|&i| i == self.tokenizer.end || i == self.tokenizer.eos)
+                    || !ids
+                        .iter()
+                        .flat_map(|&i| self.tokenizer.piece(i))
+                        .copied()
+                        .eq(text.bytes())
+                {
+                    return Err(invalid());
+                }
+                // Dropping a longer valid call could silently force a different tool.
+                if ids.len() > count {
+                    return Err(EngineError::invalid_request(
+                        "max_tokens must fit every choice",
+                    ));
+                }
+                sampler.choices.push(ids);
+            }
+        }
         let reused = self.resume(&tokens, stop)?;
         let mut generated = 0;
-        let reason = match self.generate(&tokens, count, &mut generated, output, sampler, &stops) {
+        let reason = match self.generate(
+            (&tokens, prefix),
+            count,
+            &mut generated,
+            output,
+            sampler,
+            &stops,
+        ) {
             Err(error) if error.code == ErrorCode::Cancelled => "cancelled",
             reason => reason?,
         };
@@ -202,7 +252,13 @@ impl<'a> Chat<'a> {
     /// Goes back to where `prompt` differs from the text so far. Returns the tokens that stay.
     fn resume(&mut self, prompt: &[u32], stop: Arc<AtomicBool>) -> Result<usize> {
         let mark = self.sequence.as_ref().and_then(Sequence::marked);
-        let kept = kept(&self.read, mark.unwrap_or(0), prompt);
+        let turn = kept(&self.read, mark.unwrap_or(0), prompt);
+        let prefix = self.sequence.as_ref().map_or(0, Sequence::prefix);
+        let reuse_prefix = turn == 0
+            && prefix > 0
+            && prefix < prompt.len()
+            && self.read.get(..prefix) == Some(&prompt[..prefix]);
+        let kept = if reuse_prefix { prefix } else { turn };
         let all = kept == self.read.len();
         self.read.truncate(kept);
         // The model holds one text at a time, so the old one goes first.
@@ -213,7 +269,11 @@ impl<'a> Chat<'a> {
                 .new_sequence(self.model.plan().workload.context as usize)?,
         };
         if !all && kept > 0 {
-            self.model.rewind(&mut sequence)?;
+            if reuse_prefix {
+                self.model.prefix(&mut sequence, true)?;
+            } else {
+                self.model.rewind(&mut sequence)?;
+            }
         }
         sequence.stop_on(stop);
         self.sequence = Some(sequence);
@@ -222,7 +282,7 @@ impl<'a> Chat<'a> {
 
     fn generate(
         &mut self,
-        prompt: &[u32],
+        (prompt, prefix): (&[u32], usize),
         count: usize,
         generated: &mut usize,
         output: &mut impl Write,
@@ -230,6 +290,16 @@ impl<'a> Chat<'a> {
         stops: &[&[u8]],
     ) -> Result<&'static str> {
         let (before, last) = prompt.split_at(prompt.len() - 1);
+        if prefix > self.read.len() {
+            for step in before[self.read.len()..prefix]
+                .chunks(self.model.plan().workload.tokens_per_step as usize)
+            {
+                self.advance(step)?;
+            }
+            if let Some(sequence) = &mut self.sequence {
+                self.model.prefix(sequence, false)?;
+            }
+        }
         let new = &before[self.read.len()..];
         for step in new.chunks(self.model.plan().workload.tokens_per_step as usize) {
             self.advance(step)?;
@@ -240,6 +310,9 @@ impl<'a> Chat<'a> {
             self.model.mark(sequence)?;
         }
         let mut scores = self.advance(last)?;
+        if !sampler.choices.is_empty() {
+            return self.choose_text(&mut sampler, scores, generated, output);
+        }
         let mut pending = Vec::new();
         loop {
             let id = sampler.choose(&mut scores, &self.read);
@@ -258,6 +331,54 @@ impl<'a> Chat<'a> {
             }
             pending.drain(..n);
             scores = self.advance(&[id])?;
+        }
+    }
+
+    /// Score only branches. Forced spans are ordinary batched prompt steps,
+    /// and the client sees a complete valid choice or nothing.
+    fn choose_text(
+        &mut self,
+        sampler: &mut Sampler,
+        mut scores: Vec<f32>,
+        generated: &mut usize,
+        output: &mut impl Write,
+    ) -> Result<&'static str> {
+        let mut paths = std::mem::take(&mut sampler.choices);
+        let end = self.tokenizer.end;
+        let mut pos = 0;
+        loop {
+            let mut allowed: Vec<_> = paths
+                .iter()
+                .map(|p| p.get(pos).copied().unwrap_or(end))
+                .collect();
+            allowed.sort_unstable();
+            allowed.dedup();
+            let token = if allowed.len() == 1 {
+                allowed[0]
+            } else {
+                sampler.constrained(&mut scores, &self.read, &allowed)
+            };
+            paths.retain(|p| p.get(pos).copied().unwrap_or(end) == token);
+            let path = paths.first().ok_or_else(invalid)?;
+            if token == end || paths.len() == 1 {
+                *generated = path.len();
+                let bytes: Vec<_> = path
+                    .iter()
+                    .flat_map(|&id| self.tokenizer.piece(id))
+                    .copied()
+                    .collect();
+                emit(output, std::str::from_utf8(&bytes).map_err(|_| invalid())?)?;
+                return Ok("stop");
+            }
+            let start = pos;
+            pos += 1;
+            while pos < path.len() && paths.iter().all(|p| p.get(pos) == path.get(pos)) {
+                pos += 1;
+            }
+            for step in path[start..pos].chunks(self.model.plan().workload.tokens_per_step as usize)
+            {
+                scores = self.advance(step)?;
+            }
         }
     }
 

@@ -291,8 +291,9 @@ jobs:
           python -m pip install dist/*.whl
           cd "$RUNNER_TEMP"
           velune --version
+          velune-engine system --json
           velune-engine version --json | python -c 'import json,sys; data=json.load(sys.stdin); assert data["api_version"] == 2 and "serve-chat" in data["capabilities"]; assert ("gpu-experts" in data["capabilities"]) == (sys.platform != "darwin")'
-          python -I -c 'import sys; from velune.providers import engine_manager as e; assert e.native_binary().is_file(); assert sys.platform == "darwin" or (e.native_enabled() and e.is_installed())'
+          python -I -c 'import sys; from velune.providers import engine_manager as e; assert e.native_binary().is_file(); assert e.native_enabled() and e.is_installed()'
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

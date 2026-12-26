@@ -23,8 +23,8 @@ pub struct Layer {
     /// The norm, then the dense network or the router.
     pub feed_forward: Pair,
     pub experts: Option<(Steps, RefCell<Slots>)>,
-    /// The state a short convolution reads in each turn, then the state at the mark.
-    pub states: Option<[Buffer; 3]>,
+    /// The state a short convolution reads in each turn, then the turn and prefix checkpoints.
+    pub states: Option<[Buffer; 4]>,
 }
 
 /// What every layer uses.
@@ -229,11 +229,16 @@ impl Builder<'_> {
     fn short_conv(
         &self,
         spec: &families::ShortConvSpec,
-    ) -> Result<([Pair; 2], Option<[Buffer; 3]>)> {
+    ) -> Result<([Pair; 2], Option<[Buffer; 4]>)> {
         let gpu = self.gpu;
         let kernel = gpu.values(&load_values(self.blob, &spec.kernel)?)?;
         let size = ((spec.length - 1) * self.width).max(1);
-        let states = [gpu.numbers(size)?, gpu.numbers(size)?, gpu.numbers(size)?];
+        let states = [
+            gpu.numbers(size)?,
+            gpu.numbers(size)?,
+            gpu.numbers(size)?,
+            gpu.numbers(size)?,
+        ];
         let input = self.product("mixer in", &spec.input, &self.normed, &self.parts, false)?;
         let output = self.product("mixer out", &spec.output, &self.hidden, self.x, true)?;
         let conv = |turn: usize| {

@@ -217,3 +217,22 @@ def test_forced_name_and_nested_schema():
         turn.finish("<|tool_call_start|>[lookup(places=[1,'2'])]<|tool_call_end|>", "stop")
     _, calls = turn.finish("<|tool_call_start|>[lookup(places=[1,2])]<|tool_call_end|>", "stop")
     assert calls[0].arguments == {"places": [1, 2]}
+
+
+def test_required_enum_calls_are_bounded_and_validated():
+    body = dict(request(), tool_choice="required")
+    turn = ToolTurn(body)
+    assert [turn.finish(text, "stop")[1][0].arguments for text in body["choices"]] == [
+        {"city": "Paris"},
+        {"city": "Rome"},
+    ]
+    for choice in ["auto", "none"]:
+        body = dict(request(), tool_choice=choice)
+        ToolTurn(body)
+        assert "choices" not in body
+    for spec in [{"type": "string"}, {"enum": list(range(129))}]:
+        body = dict(request(), tool_choice="required")
+        body = json.loads(json.dumps(body))
+        body["tools"][0]["function"]["parameters"]["properties"]["city"] = spec
+        ToolTurn(body)
+        assert "choices" not in body

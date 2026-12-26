@@ -12,7 +12,7 @@ A provider is a program or service that runs models. You need at least one.
 | LM Studio | `/connect lmstudio` | Its server must be running |
 | OpenAI-compatible server | `/connect openai-compat` | vLLM, LocalAI and similar. List other addresses in `VELUNE_EXTRA_ENDPOINTS` |
 | llama.cpp | `/connect llamacpp` | You install `llama-cpp-python` yourself. Chat only, without tools |
-| Velune engine | `/connect velune-engine` | Experimental LFM2 MoE chat with an NVIDIA GPU on Windows or Linux x64. See [platform support](../getting-started/platform-support.md) |
+| Velune engine | `/connect velune-engine` | Experimental LFM2 MoE chat using guarded CPU or GPU execution. See [platform support](../getting-started/platform-support.md) |
 
 ## In the cloud
 

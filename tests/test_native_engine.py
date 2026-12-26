@@ -197,7 +197,7 @@ async def test_bundled_engine_selection(monkeypatch, tmp_path):
     bundled.write_bytes(b"placeholder")
     bundled.chmod(0o755)
     assert engine_manager.native_binary() == bundled
-    assert engine_manager.native_enabled() == (sys.platform in ("linux", "win32"))
+    assert engine_manager.native_enabled() == (sys.platform in ("linux", "win32", "darwin"))
     if engine_manager.native_enabled():
         assert engine_manager.installation_issue() is None
     monkeypatch.setenv("VELUNE_ENGINE_DIR", str(tmp_path))
@@ -208,3 +208,22 @@ async def test_bundled_engine_selection(monkeypatch, tmp_path):
     monkeypatch.setenv("VELUNE_NATIVE_ENGINE", sys.executable)
     assert engine_manager.native_enabled()
     assert str(engine_manager.native_binary()) == sys.executable
+
+
+async def test_cpu_worker_requires_host_guard(local, monkeypatch):
+    script = (
+        SCRIPT.replace('"gpu-graph"', '"processor"')
+        .replace('{"guard_enabled":True}', "None")
+        .replace('"laptop"', '"cpu"')
+        .replace('"placement":"gpu"', '"placement":"cpu"')
+    )
+    monkeypatch.setitem(globals(), "SCRIPT", script)
+    (model,) = await local.list_models()
+    parts = [part async for part in local.stream(req(model, "hello"))]
+    assert parts[-1].metadata["resources"]["placement"] == "cpu"
+    await local.shutdown()
+    monkeypatch.setitem(
+        globals(), "SCRIPT", script.replace('"load_guard":True', '"load_guard":False')
+    )
+    with pytest.raises(ProviderConnectionError, match="guarded"):
+        await local.infer(req(model, "hello"))

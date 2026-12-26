@@ -328,7 +328,9 @@ def main():
     parser.add_argument("--alias", default="local-lfm2")
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--context", type=int, default=2048)
-    parser.add_argument("--profile", choices=["laptop"], help="Require guarded laptop limits")
+    parser.add_argument(
+        "--profile", choices=["laptop", "cpu", "portable"], help="Require guarded resource limits"
+    )
     parser.add_argument("--memory-mib", type=int, default=3000)
     parser.add_argument(
         "--gpu-graph",
@@ -344,6 +346,11 @@ def main():
         "--tuning", type=Path, help="Local selection.json from a matching benchmark"
     )
     args = parser.parse_args()
+    if args.profile in ("portable", "cpu"):
+        if args.gpu_graph == "on" or args.gpu_guard is not None:
+            parser.error("Portable and CPU profiles manage their own guards")
+        if args.profile == "cpu":
+            args.gpu_graph = "off"
     if args.profile == "laptop":
         if args.gpu_graph == "off" or args.gpu_guard == "off":
             parser.error("--profile laptop requires GPU graph and guard")

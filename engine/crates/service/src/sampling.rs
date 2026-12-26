@@ -8,6 +8,7 @@ pub(crate) struct Sampler {
     penalty: f32,
     rng: fastrand::Rng,
     candidates: Vec<(usize, f64)>,
+    pub choices: Vec<Vec<u32>>,
 }
 
 impl Sampler {
@@ -36,10 +37,16 @@ impl Sampler {
             penalty,
             rng,
             candidates: Vec::new(),
+            choices: Vec::new(),
         })
     }
 
     pub fn choose(&mut self, scores: &mut [f32], history: &[u32]) -> u32 {
+        self.penalize(scores, history);
+        self.sample(scores)
+    }
+
+    fn penalize(&self, scores: &mut [f32], history: &[u32]) {
         if self.penalty != 1.0 {
             // Apply once per distinct token, including the current prompt.
             let recent = &history[history.len().saturating_sub(64)..];
@@ -54,6 +61,23 @@ impl Sampler {
                 }
             }
         }
+    }
+
+    /// Apply the mask after repetition penalties so a banned negative score stays banned.
+    pub fn constrained(&mut self, scores: &mut [f32], history: &[u32], allowed: &[u32]) -> u32 {
+        self.penalize(scores, history);
+        let keep: Vec<_> = allowed
+            .iter()
+            .map(|&id| (id, scores[id as usize]))
+            .collect();
+        scores.fill(f32::NEG_INFINITY);
+        for (id, score) in keep {
+            scores[id as usize] = score;
+        }
+        self.sample(scores)
+    }
+
+    fn sample(&mut self, scores: &[f32]) -> u32 {
         let best = kernels::top_k(scores, 1)[0];
         if self.temperature == 0.0 || self.top_p == 0.0 {
             return best as u32;

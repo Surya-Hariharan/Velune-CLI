@@ -11,10 +11,9 @@ The Rust worker also connects directly to the CLI. See [Source code](#12-source-
 ## Try native chat and tools
 
 The [platform wheels](../docs/getting-started/platform-support.md) bundle the Rust worker.
-Check the installation with `velune-engine version --json`. On a fresh Windows or Linux
-installation with a compatible NVIDIA GPU, start `velune` and choose `/connect velune-engine`.
+Check the installation with `velune-engine version --json`. On a fresh platform wheel installation, start `velune` and choose `/connect velune-engine`.
 
-For a source checkout, use a trusted GPU build and the project environment.
+For a source checkout, use a trusted Rust build and the project environment.
 
 ```powershell
 $env:VELUNE_NATIVE_ENGINE = (Resolve-Path .\engine\target\release\velune-engine.exe).Path
@@ -25,8 +24,7 @@ $env:VELUNE_NATIVE_MODEL = (Resolve-Path "D:\Models\my-model.gguf").Path
 
 Choose `/connect velune-engine` and select a model. Discovery checks GGUF metadata without
 starting inference. The first request starts one `serve-chat` process over pipes with
-`--profile=laptop` and up to 4,096 tokens of context. This mode requires a supported GPU and
-the built-in guard. It refuses custom installed-engine `resources.json` policies. Remove the two
+`--profile=portable` and up to 4,096 tokens of context. It refuses custom installed-engine `resources.json` policies. Remove the two
 environment variables and restart Velune to return to the installed backend.
 
 The CLI and Python bridge accept OpenAI function tools with auto, required, none or named
@@ -464,11 +462,28 @@ This count determines the planner's per-worker memory allowance. It excludes fil
 GPU driver threads. The local benchmark accepts `--threads 4` for engine runs and records the
 effective count in `memory.threads`. Ollama runs keep their own settings.
 
+### Portable placement
+
+Run `velune-engine system --json` to inspect host memory, CPU capacity and Vulkan
+candidates without loading weights. A candidate still needs valid telemetry and room for
+the model. Pass `--profile=portable` to use the native CLI policy. It tries monitored
+GPU placement, reduces the prompt step when necessary, and supports guarded CPU
+streaming when the GPU is unsupported or the fixed weights cannot fit. A live guard
+failure stops work. Use `--profile=cpu` to skip the GPU. These profiles work in the
+HTTP bridge with the space-separated option syntax too.
+
+CPU inference caps batches at 32 tokens and uses one to three readers for confirmed
+expert misses. CPU utilization and RAM are checked during loading and between layers.
+CPU package temperature is unavailable. CPU and portable profiles keep the laptop RAM
+cap on machines up to 16 GiB. Larger hosts can add the lesser of a third of RAM above
+16 GiB and half of free RAM above 8 GiB. The ceiling is 16 GiB and explicit smaller
+limits win. Weights outside the expert layers still need to fit.
+
 ### Laptop profile
 
 Pass `--profile=laptop` to `predict`, `serve-tokens` or `serve-chat`, or `--profile laptop`
 to the HTTP bridge. This opt-in policy requires a GPU build, a compatible GPU graph and
-working NVIDIA temperature, utilization and memory readings. It refuses disabled safeguards or CPU
+working temperature, utilization and memory readings. It refuses disabled safeguards or CPU
 fallback. Standard launches are unchanged.
 
 - Use a third of available logical processors rounded down, with one to six Rayon workers
@@ -511,7 +526,7 @@ cache removals under pressure or to make room. The OS may serve these reads from
 ### The whole model as a GPU graph
 
 `--gpu-graph` runs every step of a mixture-of-experts model (LFM2, Qwen3 or Llama) on the graphics card. Build with
-`cargo build --release --locked --features gpu`. It needs a card with 32-lane subgroups (NVIDIA) and Vulkan. With `auto`,
+`cargo build --release --locked --features gpu`. It needs fixed 32-lane Vulkan subgroups on a discrete GPU. NVIDIA uses NVML. The experimental Linux AMD path checks a unique PCI device, VRAM, GPU load and the hottest exposed amdgpu temperature sensor. Only simulated AMD counters have been tested. With `auto`,
 the default, the engine uses the graph if the card and the model are suitable, and the processor otherwise. `on` makes
 that an error, and `off` always uses the processor. The `ready` line of a worker says which it is (`mode`) and why
 (`mode_reason`). Only LFM2 has been compared with a real model. Qwen3 and Llama were checked with small random models.
@@ -521,7 +536,7 @@ that an error, and `off` always uses the processor. The `ready` line of a worker
 ```
 
 For experimental temperature control, pass `--gpu-graph=on --gpu-guard=on` to the
-engine. This requires NVIDIA temperature readings and defaults to off. The guard
+engine. This requires GPU temperature readings and defaults to off. The guard
 adds short pauses based on host time spent uploading weights and waiting for GPU
 results. It samples at work boundaries, pauses at 70 °C until readings stay at
 or below 65 °C for half a second, and fails on a missing reading, a reading of
@@ -633,6 +648,17 @@ message may precede alternating user and assistant messages ending with the user
 Tool calls, images and unknown options are rejected. Template delimiters
 inside messages are read as plain text. The request limit is 1 MiB. Use explicit context and
 completion limits.
+
+The worker keeps an exact system-message checkpoint in addition to the last turn.
+Changing the system text invalidates that prefix. Only one conversation is active.
+
+The optional `choices` field accepts 1 to 128 nonempty strings totaling at most
+64 KiB. Each choice must fit the completion budget and round-trip through the
+tokenizer. Do not combine it with stop strings. The worker scores branch points,
+batches forced spans and emits the complete choice. The native client and bridge
+use this for a single required call with small closed schemas (enum, const or
+boolean fields). Automatic calls and other schemas retain whole-response validation.
+Permission checks still apply.
 
 For a repeatable sampled request on the same build and backend, send a seed.
 

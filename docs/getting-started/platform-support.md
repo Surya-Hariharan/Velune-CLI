@@ -23,14 +23,18 @@ and Apple Silicon (macOS 11 or newer) wheels. Install Velune normally. Run
 `velune-engine version --json` to check the installed worker without loading a model.
 Source installs and the portable wheel provide the Python CLI without the executable.
 
-On Windows and Linux, use `/connect velune-engine` for guarded LFM2 MoE chat with a
-compatible NVIDIA GPU and working NVML readings. The macOS package provides CPU tools
-only. No model files, GPU drivers or background services are installed.
+Run `velune-engine system --json` to see available memory, CPU workers, and Vulkan
+candidates without starting a model. Use `/connect velune-engine` for local LFM2 MoE chat.
+The CLI requests guarded GPU placement or CPU streaming. The macOS build uses CPU only.
+GPU acceleration requires a supported discrete Vulkan device with fixed 32-lane subgroups
+and working telemetry. NVIDIA uses NVML. Linux AMD monitoring is experimental and
+has only been tested with simulated sensors. Unsupported GPUs can use the CPU path.
+No model files, GPU drivers or background services are installed.
 
 An existing server installation or `VELUNE_ENGINE_DIR` keeps its provider selection.
 An explicit absolute `VELUNE_NATIVE_ENGINE` path takes priority over both.
 The `velune-engine` command runs the Rust executable directly. For model inference,
-use `--profile=laptop` to request the same safeguards as native CLI chat.
+use `--profile=portable` to request the same safeguards as native CLI chat.
 
 ## What the words mean
 

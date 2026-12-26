@@ -74,13 +74,26 @@ impl Memory {
     /// Conservative startup budget for a shared laptop. Leave an extra
     /// 512 MiB for transient allocations above the requested host reserve.
     /// The process ceiling includes the worker's current resident memory.
-    pub fn laptop_limits(&self, mut limits: Limits) -> Result<Limits> {
+    pub fn laptop_limits(&self, limits: Limits) -> Result<Limits> {
+        self.guarded_limits(limits, 2688 << 20)
+    }
+
+    /// Larger hosts can cache more experts, but only when memory is actually free.
+    /// Preserve the laptop ceiling through 16 GiB, use at most a third of extra
+    /// installed memory and half of available memory above 8 GiB.
+    pub fn portable_limits(&self, limits: Limits) -> Result<Limits> {
+        let extra =
+            (self.total.saturating_sub(16 << 30) / 3).min(self.free.saturating_sub(8 << 30) / 2);
+        self.guarded_limits(limits, ((2688 << 20) + extra).min(16 << 30))
+    }
+
+    fn guarded_limits(&self, mut limits: Limits, cap: u64) -> Result<Limits> {
         let reserve = limits.reserve(self.total)?;
         let room = self
             .free
             .min(self.total)
             .saturating_sub(reserve + (512 << 20));
-        let ceiling = self.used_by_engine.saturating_add(room).min(2688 << 20);
+        let ceiling = self.used_by_engine.saturating_add(room).min(cap);
         limits.most = Some(limits.most.unwrap_or(ceiling).min(ceiling));
         self.available(&limits)?;
         Ok(limits)
@@ -116,6 +129,40 @@ impl Memory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn portable_cache_only_grows_on_larger_idle_hosts() {
+        let mut memory = Memory {
+            total: 16 << 30,
+            free: 12 << 30,
+            used_by_engine: 64 << 20,
+        };
+        let base = 2688 << 20;
+        assert_eq!(
+            memory.portable_limits(Limits::default()).unwrap().most,
+            Some(base)
+        );
+        memory.total = 32 << 30;
+        assert_eq!(
+            memory.portable_limits(Limits::default()).unwrap().most,
+            Some(base + (2 << 30))
+        );
+        assert_eq!(
+            memory
+                .portable_limits(Limits {
+                    most: Some(900 << 20),
+                    reserve_percent: None
+                })
+                .unwrap()
+                .most,
+            Some(900 << 20)
+        );
+        memory.free = 8 << 30;
+        assert_eq!(
+            memory.portable_limits(Limits::default()).unwrap().most,
+            Some(base)
+        );
+    }
 
     #[test]
     fn laptop_budget_keeps_the_tighter_ceiling() {

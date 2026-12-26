@@ -12,6 +12,7 @@ use kernels::{Matrix, all_finite, rms_norm};
 use crate::attention::Attention;
 use crate::expert_cache::{ExpertCache, ExpertStats};
 use crate::feed_forward::Dense;
+use crate::host_guard::HostGuard;
 use crate::observer::Observer;
 use crate::routed::Routed;
 use crate::sequence::{LayerState, Sequence};
@@ -19,6 +20,7 @@ use crate::short_conv::ShortConv;
 use crate::weights::{load_matrix, load_values};
 
 pub struct Model {
+    guard: Option<RefCell<HostGuard>>,
     file: ModelFile,
     width: usize,
     plan: Plan,
@@ -53,6 +55,20 @@ impl Model {
     /// Reads every weight except the experts. Those are read when a token needs them, and at
     /// most the planned number of bytes stay in the cache.
     pub fn load(file: ModelFile, budget: Plan, limits: Limits) -> Result<Self> {
+        Self::open(file, budget, limits, None)
+    }
+
+    /// Stream on the CPU with load and memory checks even during loading.
+    pub fn load_guarded(file: ModelFile, budget: Plan, limits: Limits) -> Result<Self> {
+        Self::open(file, budget, limits, Some(HostGuard::new()?))
+    }
+
+    fn open(
+        file: ModelFile,
+        budget: Plan,
+        limits: Limits,
+        mut guard: Option<HostGuard>,
+    ) -> Result<Self> {
         let spec = families::read_model(&file)?;
         let available = planner::Memory::measure()?.available(&limits)?;
         let required = [
@@ -75,7 +91,12 @@ impl Model {
         let layers = spec
             .layers
             .into_iter()
-            .map(|layer| Layer::load(&file, layer))
+            .map(|layer| {
+                if let Some(g) = &mut guard {
+                    g.cpu(None)?;
+                }
+                Layer::load(&file, layer)
+            })
             .collect::<Result<Vec<_>>>()?;
         let largest_expert = layers.iter().map(Layer::largest_expert).max().unwrap_or(0);
         Ok(Self {
@@ -90,9 +111,32 @@ impl Model {
                 Some(tensor) => Some(load_matrix(blob, tensor)?),
                 None => None,
             },
+            guard: guard.map(RefCell::new),
             layers,
             file,
         })
+    }
+
+    pub fn check_memory(&self) -> Result<()> {
+        if let Some(g) = &self.guard {
+            g.borrow_mut().cpu(None)?;
+        }
+        self.experts.borrow_mut().check_pressure()?;
+        planner::Memory::measure()?.check_floor()
+    }
+
+    pub fn prefix(&self, sequence: &mut Sequence, restore: bool) -> Result<()> {
+        if !Arc::ptr_eq(&sequence.owner, &self.owner) {
+            return Err(EngineError::invalid_request(
+                "sequence belongs to another model",
+            ));
+        }
+        if restore {
+            sequence.restore_prefix()
+        } else {
+            sequence.save_prefix();
+            Ok(())
+        }
     }
 
     pub fn plan(&self) -> Plan {
@@ -190,6 +234,9 @@ impl Model {
             .collect();
         for (index, layer) in self.layers.iter().enumerate() {
             sequence.check_stop()?;
+            if let Some(g) = &self.guard {
+                g.borrow_mut().cpu(Some(sequence))?;
+            }
             self.experts.borrow_mut().check_pressure()?;
             let state = &mut sequence.layers[index];
             self.run_layer(layer, index, &mut x, position, state, observer)

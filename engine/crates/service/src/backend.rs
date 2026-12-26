@@ -40,7 +40,7 @@ impl Backend {
     /// by themselves.
     pub fn check_memory(&self) -> Result<()> {
         match self {
-            Self::Layers(_) => planner::Memory::measure()?.check_floor(),
+            Self::Layers(model) => model.check_memory(),
             #[cfg(feature = "gpu")]
             Self::Graph(graph) => graph.check_memory(),
         }
@@ -54,6 +54,14 @@ impl Backend {
             Self::Graph(graph) => graph.mark(sequence)?,
         }
         Ok(())
+    }
+
+    pub fn prefix(&self, sequence: &mut Sequence, restore: bool) -> Result<()> {
+        match self {
+            Self::Layers(model) => model.prefix(sequence, restore),
+            #[cfg(feature = "gpu")]
+            Self::Graph(graph) => graph.prefix(sequence, restore),
+        }
     }
 
     /// Forgets everything after the mark, which stays.

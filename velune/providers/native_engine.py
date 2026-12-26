@@ -19,7 +19,7 @@ from velune.core.errors.provider import InferenceError, ProviderConnectionError
 from velune.core.types.inference import InferenceRequest, InferenceResponse, StreamChunk
 from velune.core.types.model import ModelDescriptor
 from velune.core.types.provider import ProviderCapabilities, ProviderHealth
-from velune.providers import engine_manager
+from velune.providers import engine_manager, engine_resources
 from velune.providers.adapters._messages import openai_messages
 from velune.providers.adapters.velune_engine import descriptor
 from velune.providers.endpoints import ollama_base_url
@@ -78,7 +78,7 @@ def _launch(path: Path, context: int) -> subprocess.Popen[bytes]:
             "serve-chat",
             str(path),
             f"--context={context}",
-            "--profile=laptop",
+            "--profile=portable",
         ],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
@@ -108,6 +108,7 @@ class _Worker:
     def __init__(self) -> None:
         self.child: subprocess.Popen[bytes] | None = None
         self.key = ""
+        self.resources: dict[str, Any] = {}
         self.lock = threading.RLock()
         self.turn = asyncio.Lock()
 
@@ -146,18 +147,32 @@ class _Worker:
             self.key = model.model_id
         ready = await _read(child)
         plan = ready.get("resources", {})
+        gpu = (
+            ready.get("mode") == "gpu-graph"
+            and plan.get("profile") == "laptop"
+            and plan.get("placement") in ("gpu", "hybrid")
+            and (ready.get("device_memory") or {}).get("guard_enabled") is True
+        )
+        cpu = (
+            ready.get("mode") == "processor"
+            and plan.get("profile") == "cpu"
+            and plan.get("placement") == "cpu"
+            and ready.get("device_memory") is None
+        )
+        ram = engine_resources.host_memory()
+        ceiling = min(16 << 30, (2688 << 20) + max(0, ram.total - (16 << 30)) // 3)
         if not (
             ready.get("ready") is True
-            and ready.get("mode") == "gpu-graph"
+            and (gpu or cpu)
             and ready.get("context") == model.context_length
-            and ready.get("device_memory", {}).get("guard_enabled") is True
-            and plan.get("profile") == "laptop"
             and plan.get("load_guard") is True
-            and plan.get("placement") in ("gpu", "hybrid")
             and 1 <= plan.get("threads", 0) <= 6
-            and 0 < plan.get("process_budget_bytes", 0) <= 2688 * 2**20
+            and 0 < plan.get("process_budget_bytes", 0) <= ceiling
         ):
-            raise ProviderConnectionError("Rust worker did not confirm the guarded laptop profile")
+            raise ProviderConnectionError(
+                "Rust worker did not confirm the guarded laptop or CPU profile"
+            )
+        self.resources = plan
         return child
 
 
@@ -263,6 +278,7 @@ class NativeEngineProvider:
                             content="",
                             finish_reason="tool_calls" if calls else reason,
                             metadata={
+                                "resources": dict(worker.resources),
                                 "usage": usage,
                                 "tool_calls": calls,
                                 "reused_tokens": record.get("reused_tokens", 0),

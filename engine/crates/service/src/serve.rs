@@ -122,8 +122,7 @@ pub fn run(path: &Path, args: &[&str], chat: bool) -> Result<()> {
         // Release fixed allocations after a reserve breach or guarded execution failure.
         let stop = response.as_ref().is_err_and(|error| {
             error.code == ErrorCode::DoesNotFit
-                || (error.code == ErrorCode::ExecutionFailed
-                    && worker.model.expert_stats().peak_gpu_c.is_some())
+                || (error.code == ErrorCode::ExecutionFailed && worker.guarded())
         });
         let response = response.unwrap_or_else(|error| {
             json!({"error":{"code":error.code.name(), "message":error.message}}).to_string()

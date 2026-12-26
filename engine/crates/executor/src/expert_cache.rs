@@ -77,6 +77,7 @@ pub struct ExpertStats {
     pub cpu_expert_rows: u64,
     pub reused_bytes: u64,
     pub gpu_expert_rows: u64,
+    pub device_source: Option<&'static str>,
     pub device_plan: planner::DevicePlan,
     pub device_free: Option<u64>,
     pub device_free_low: Option<u64>,

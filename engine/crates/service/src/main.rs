@@ -18,10 +18,13 @@ const USAGE: &str = "\
 Usage: velune-engine <command>
 
 Commands:
+  system --json     Report host memory, CPU capacity and Vulkan adapter candidates
   version --json    Print the version and what this build can do
   inspect <file>    Print what a GGUF model file contains
   serve-chat <file> --context=<n> [memory and GPU options]
                     Stream greedy or sampled LFM2 text responses on private JSON lines.
+                    --profile=portable chooses guarded GPU or guarded CPU streaming.
+                    --profile=cpu forces guarded CPU streaming.
                     --profile=laptop requires a monitored GPU, limits Rayon workers to a third
                     (at most 6) and budgets up to 2688 MiB of process RAM.
                     Pauses at 67 C or high system load and stops at 73 C.
@@ -43,6 +46,8 @@ Commands:
 const CAPABILITIES: &[&str] = &[
     "serve-tokens",
     "serve-chat",
+    "guarded-cpu",
+    "choices",
     #[cfg(feature = "gpu")]
     "gpu-experts",
 ];
@@ -67,6 +72,22 @@ fn main() -> ExitCode {
 fn run(args: &[&str]) -> Result<String> {
     match args {
         ["version", "--json"] => Ok(version()),
+        ["system", "--json"] => {
+            let memory = planner::Memory::measure()?;
+            let threads = std::thread::available_parallelism()?.get();
+            #[cfg(feature = "gpu")]
+            let adapters = kernels::gpu::resident::Compute::inventory();
+            #[cfg(not(feature = "gpu"))]
+            let adapters: Vec<(String, bool)> = Vec::new();
+            Ok(json!({
+                "os":std::env::consts::OS,"arch":std::env::consts::ARCH,
+                "logical_cpus":threads,"guarded_threads":worker_count(None,threads,true)?,
+                "ram_bytes":memory.total,"available_bytes":memory.free,
+                "guarded_budget_bytes":memory.portable_limits(Default::default()).ok().and_then(|limits|limits.most),
+                "gpu_build":cfg!(feature="gpu"),
+                "vulkan":adapters.into_iter().map(|(name,candidate)|json!({"name":name,"candidate":candidate})).collect::<Vec<_>>()
+            }).to_string())
+        }
         ["inspect", file] => inspect::inspect(Path::new(file)),
         ["serve-chat" | "serve-tokens", file, options @ ..] => {
             serve::run(Path::new(file), options, args[0] == "serve-chat")?;

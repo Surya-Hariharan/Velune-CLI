@@ -18,5 +18,8 @@ pulp = { version = "0.22.3", default-features = false, features = ["std", "x86-v
 [features]
 gpu=["dep:nvml-wrapper","dep:wgpu","dep:pollster","dep:bytemuck"]
 
+[dev-dependencies]
+tempfile.workspace = true
+
 [lints]
 workspace = true

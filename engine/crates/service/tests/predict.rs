@@ -165,3 +165,62 @@ fn laptop_reports_placement_and_preserves_lower_limits() {
         assert_eq!(reply["device_memory"]["guard_enabled"], true);
     }
 }
+
+#[test]
+fn guarded_cpu_streaming_matches_default_and_respects_budget() {
+    let model = fixtures::lfm2_moe().save();
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_velune-engine"))
+            .arg("predict")
+            .arg(&model)
+            .args([
+                "--tokens=1,2,3",
+                "--count=4",
+                "--threads=1",
+                "--memory-mib=900",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    let baseline = run(&["--gpu-graph=off"]);
+    for profile in ["--profile=cpu", "--profile=portable"] {
+        let reply = run(&[profile, "--gpu-graph=off"]);
+        assert_eq!(reply["generated"], baseline["generated"]);
+        assert_eq!(reply["resources"]["profile"], "cpu");
+        assert_eq!(reply["resources"]["load_guard"], true);
+        assert_eq!(reply["resources"]["process_budget_bytes"], 900 << 20);
+        assert!(reply["device_memory"].is_null());
+    }
+}
+
+#[test]
+fn portable_no_gpu_budget_uses_guarded_cpu() {
+    let model = fixtures::lfm2_moe().save();
+    let out = Command::new(env!("CARGO_BIN_EXE_velune-engine"))
+        .arg("predict")
+        .arg(&model)
+        .args([
+            "--tokens=1,2,3",
+            "--count=2",
+            "--profile=portable",
+            "--gpu-mib=0",
+            "--threads=1",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let reply: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(reply["resources"]["placement"], "cpu");
+    assert_eq!(reply["resources"]["load_guard"], true);
+}

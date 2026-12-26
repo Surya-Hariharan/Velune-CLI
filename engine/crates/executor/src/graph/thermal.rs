@@ -1,7 +1,7 @@
 //! Optional GPU temperature checks at work boundaries. No changes to the math.
+use crate::host_guard::HostGuard;
 use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
-use sysinfo::{MINIMUM_CPU_UPDATE_INTERVAL, MemoryRefreshKind, System};
 
 use contracts::{EngineError, ErrorCode, Result};
 use kernels::gpu::resident::Compute;
@@ -12,55 +12,6 @@ use crate::sequence::Sequence;
 const INTERVAL: Duration = Duration::from_millis(25);
 const STABLE: Duration = Duration::from_millis(500);
 const TIMEOUT: Duration = Duration::from_secs(5);
-
-// A utilization sample covers a time window. Never count the same reading
-// as several independent samples while waiting for the counters to refresh.
-const LOAD_INTERVAL: Duration = Duration::from_millis(200);
-
-fn check_margin(ram: u64, vram: u64) -> Result<()> {
-    if ram < 3200 << 20 || vram < 1250 << 20 {
-        return Err(EngineError::new(
-            ErrorCode::DoesNotFit,
-            "laptop memory margin exhausted",
-        ));
-    }
-    Ok(())
-}
-
-struct Laptop {
-    system: System,
-    sampled: Instant,
-    busy: bool,
-}
-
-fn pressure(busy: bool, cpu: f32, gpu: Option<u32>) -> Result<bool> {
-    if !(0.0..=100.0).contains(&cpu) {
-        return Err(stop("invalid CPU utilization"));
-    }
-    let gpu = gpu
-        .filter(|u| *u <= 100)
-        .ok_or_else(|| stop("GPU utilization unavailable"))?;
-    Ok(if busy {
-        cpu > 70.0 || gpu > 70
-    } else {
-        cpu >= 85.0 || gpu >= 85
-    })
-}
-
-impl Laptop {
-    fn check(&mut self, gpu: &Compute) -> Result<bool> {
-        let reading = super::device_reading(gpu)?;
-        self.system
-            .refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram());
-        check_margin(self.system.available_memory(), reading.free)?;
-        if self.sampled.elapsed() >= MINIMUM_CPU_UPDATE_INTERVAL.max(LOAD_INTERVAL) {
-            self.system.refresh_cpu_usage();
-            self.busy = pressure(self.busy, self.system.global_cpu_usage(), gpu.utilization())?;
-            self.sampled = Instant::now();
-        }
-        Ok(self.busy)
-    }
-}
 
 #[derive(Default)]
 struct Cooling {
@@ -114,7 +65,7 @@ fn delay(debt: Duration, work: Duration, elapsed: Duration) -> Duration {
 
 #[derive(Default)]
 pub(super) struct Guard {
-    laptop: Option<RefCell<Laptop>>,
+    laptop: Option<RefCell<HostGuard>>,
     pub load_holds: Cell<u64>,
     pub load_paused: Cell<Duration>,
     last: Cell<Option<(Instant, Duration)>>,
@@ -128,20 +79,8 @@ pub(super) struct Guard {
 
 impl Guard {
     pub fn laptop() -> Result<Self> {
-        let mut system = System::new();
-        system.refresh_cpu_usage();
-        if system.cpus().is_empty() {
-            return Err(stop("CPU counters unavailable"));
-        }
-        let sampled = Instant::now();
-        // CPU usage is a delta. Require a full measurement window before work.
-        std::thread::sleep(MINIMUM_CPU_UPDATE_INTERVAL.max(LOAD_INTERVAL));
         Ok(Self {
-            laptop: Some(RefCell::new(Laptop {
-                system,
-                sampled,
-                busy: false,
-            })),
+            laptop: Some(RefCell::new(HostGuard::new()?)),
             ..Self::default()
         })
     }
@@ -194,7 +133,9 @@ impl Guard {
             self.peak.set(self.peak.get().max(temperature.unwrap_or(0)));
             let hot = state.wait(start.elapsed(), temperature)?;
             let busy = match &self.laptop {
-                Some(laptop) => laptop.borrow_mut().check(gpu)?,
+                Some(laptop) => laptop
+                    .borrow_mut()
+                    .check(super::device_reading(gpu)?.free, || gpu.utilization())?,
                 None => false,
             };
             if busy {
@@ -234,27 +175,6 @@ impl Guard {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn either_memory_margin_can_stop_the_worker() {
-        let ram = 3200 << 20;
-        let vram = 1250 << 20;
-        assert!(check_margin(ram, vram).is_ok());
-        assert!(check_margin(ram - 1, vram).is_err());
-        assert!(check_margin(ram, vram - 1).is_err());
-    }
-
-    #[test]
-    fn load_hold_needs_both_counters_to_recover() {
-        assert!(pressure(false, 85., Some(0)).unwrap());
-        assert!(pressure(false, 0., Some(85)).unwrap());
-        assert!(pressure(true, 71., Some(70)).unwrap());
-        assert!(pressure(true, 70., Some(71)).unwrap());
-        assert!(!pressure(true, 70., Some(70)).unwrap());
-        assert!(pressure(false, f32::NAN, Some(0)).is_err());
-        assert!(pressure(true, 0., None).is_err());
-        assert!(pressure(false, 0., Some(101)).is_err());
-    }
-
     #[test]
     fn laptop_stays_conservative_after_recovery() {
         let mut state = Cooling {

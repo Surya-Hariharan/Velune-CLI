@@ -221,27 +221,49 @@ impl Drop for Awake {
 }
 
 impl Compute {
-    /// Opens the discrete GPU through Vulkan. The shaders need 32-lane subgroups.
-    pub fn open() -> Result<Self> {
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+    fn adapters() -> Vec<wgpu::Adapter> {
+        wgpu::Instance::new(&wgpu::InstanceDescriptor {
             backends: wgpu::Backends::VULKAN,
             ..Default::default()
-        });
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            ..Default::default()
-        }))
-        .map_err(|error| EngineError::unsupported(format!("no graphics card found: {error}")))?;
+        })
+        .enumerate_adapters(wgpu::Backends::VULKAN)
+    }
+
+    fn compatible(adapter: &wgpu::Adapter) -> bool {
         let info = adapter.get_info();
         let limits = adapter.limits();
-        if info.device_type != wgpu::DeviceType::DiscreteGpu
-            || !adapter.features().contains(Features::SUBGROUP)
-            || (limits.min_subgroup_size, limits.max_subgroup_size) != (32, 32)
-        {
-            return Err(EngineError::unsupported(
-                "the GPU graph needs a discrete GPU with 32-lane subgroups",
-            ));
-        }
+        info.device_type == wgpu::DeviceType::DiscreteGpu
+            && (info.vendor == 0x10de || (cfg!(target_os = "linux") && info.vendor == 0x1002))
+            && adapter.features().contains(Features::SUBGROUP)
+            && (limits.min_subgroup_size, limits.max_subgroup_size) == (32, 32)
+    }
+
+    /// Inventory only. No device, pipeline or model is created.
+    pub fn inventory() -> Vec<(String, bool)> {
+        Self::adapters()
+            .iter()
+            .map(|a| (a.get_info().name, Self::compatible(a)))
+            .collect()
+    }
+
+    /// Prefer a compatible card with the most free memory, even on mixed systems.
+    pub fn open() -> Result<Self> {
+        let (adapter, monitor, _) = Self::adapters()
+            .into_iter()
+            .filter(Self::compatible)
+            .filter_map(|a| {
+                let monitor = Monitor::open(&a.get_info())?;
+                let (_, free) = monitor.read()?;
+                Some((a, monitor, free))
+            })
+            .max_by_key(|(_, _, free)| *free)
+            .ok_or_else(|| {
+                EngineError::unsupported(
+                    "no compatible monitored discrete Vulkan GPU with 32-lane subgroups",
+                )
+            })?;
+        let info = adapter.get_info();
+        let limits = adapter.limits();
         let detailed = std::env::var_os("VELUNE_GPU_PROFILE").is_some_and(|v| v == "1");
         let timed = if detailed {
             let required = Features::TIMESTAMP_QUERY | Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
@@ -291,10 +313,14 @@ impl Compute {
                 detailed,
                 ..Default::default()
             }),
-            monitor: Monitor::open(&info),
+            monitor: Some(monitor),
             name: info.name,
             driver: format!("{} {}", info.backend, info.driver_info),
         })
+    }
+
+    pub fn memory_source(&self) -> Option<&'static str> {
+        self.monitor.as_ref().map(Monitor::source)
     }
 
     /// Device-wide GPU busy percentage over the driver's sampling window.

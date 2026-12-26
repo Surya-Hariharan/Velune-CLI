@@ -433,6 +433,7 @@ dependencies = [
  "pollster",
  "pulp",
  "rayon",
+ "tempfile",
  "wgpu",
 ]
 

@@ -27,10 +27,11 @@ struct Options {
     limits: Limits,
     gpu_mib: Option<u32>,
     threads: Option<usize>,
-    prefetch: usize,
+    prefetch: Option<usize>,
     graph: GraphMode,
     guarded: bool,
     laptop: bool,
+    portable: bool,
 }
 
 /// Whether the whole model runs as one graph on the GPU.
@@ -89,7 +90,9 @@ impl Runtime {
         };
         let memory = Memory::measure()?;
         memory.check_floor()?;
-        let limits = if options.laptop {
+        let limits = if options.portable {
+            memory.portable_limits(options.limits)?
+        } else if options.laptop {
             memory.laptop_limits(options.limits)?
         } else {
             options.limits
@@ -108,7 +111,9 @@ impl Runtime {
                 tokens_per_step: prompt.max(1) as u64,
                 threads: rayon::current_num_threads() as u64,
             };
-            let graph = if options.laptop {
+            let graph = if options.portable {
+                executor::Graph::load_portable(&file, workload, most, limits)
+            } else if options.laptop {
                 executor::Graph::load_laptop(&file, workload, most, limits)
             } else {
                 executor::Graph::load_with_guard(&file, workload, most, limits, options.guarded)
@@ -129,9 +134,7 @@ impl Runtime {
                         laptop: options.laptop,
                         process_budget: limits.most,
                         reason: match options.graph {
-                            _ if options.laptop => {
-                                "--profile=laptop requires a guarded GPU".to_owned()
-                            }
+                            _ if options.laptop => "guarded GPU placement".to_owned(),
                             GraphMode::On => "--gpu-graph=on".to_owned(),
                             _ => "the card and the model are suitable".to_owned(),
                         },
@@ -141,7 +144,8 @@ impl Runtime {
                 }
                 Err(error)
                     if options.graph == GraphMode::Auto
-                        && matches!(error.code, ErrorCode::DoesNotFit | ErrorCode::Unsupported) =>
+                        && (error.code == ErrorCode::Unsupported
+                            || (!options.laptop && error.code == ErrorCode::DoesNotFit)) =>
                 {
                     eprintln!("The GPU graph is not used: {error}");
                     reason = error.to_string();
@@ -152,13 +156,29 @@ impl Runtime {
         let budget = plan_prompt(
             &spec,
             capacity as u64,
-            prompt as u64,
+            if options.laptop {
+                prompt.min(32)
+            } else {
+                prompt
+            } as u64,
             rayon::current_num_threads() as u64,
             available,
         )?;
         drop(spec);
-        let model = Model::load(file, budget, limits)?;
-        model.set_prefetch_depth(options.prefetch)?;
+        let model = if options.laptop {
+            Model::load_guarded(file, budget, limits)?
+        } else {
+            Model::load(file, budget, limits)?
+        };
+        // Queue only confirmed router misses. The cache charges every pending buffer.
+        let depth = if options.laptop {
+            let readers = (rayon::current_num_threads() / 2).clamp(1, 3);
+            options.prefetch.unwrap_or(readers).min(readers)
+        } else {
+            options.prefetch.unwrap_or(1)
+        };
+        model.set_prefetch_depth(depth)?;
+        model.check_memory()?;
         let memory = model.plan();
         let shortfall = memory.cache_shortfall();
         if shortfall > 0 {
@@ -175,7 +195,7 @@ impl Runtime {
             tokenizer,
             model: Backend::Layers(model),
             device: None,
-            laptop: false,
+            laptop: options.laptop,
             process_budget: limits.most,
             reason,
             available,
@@ -186,14 +206,20 @@ impl Runtime {
     fn resources(&self) -> Value {
         let plan = self.model.plan();
         json!({
-            "profile": if self.laptop {"laptop"} else {"default"},
+            "profile": if !self.laptop {"default"} else if self.device.is_some() {"laptop"} else {"cpu"},
             "load_guard": self.laptop,
+            "tokens_per_step":plan.workload.tokens_per_step,
+            "cache_shortfall_bytes":plan.cache_shortfall(),
             "threads": plan.workload.threads,
             "process_budget_bytes": self.process_budget,
             "planned_host_bytes": plan.total(),
             "host_expert_bytes": plan.experts,
             "placement": if self.device.is_none() {"cpu"} else if plan.experts == 0 {"gpu"} else {"hybrid"},
         })
+    }
+
+    pub fn guarded(&self) -> bool {
+        self.laptop || self.model.expert_stats().peak_gpu_c.is_some()
     }
 
     pub fn ready(&self) -> Value {
@@ -386,7 +412,7 @@ fn device_memory(stats: &executor::ExpertStats) -> Value {
         "start_free":plan.initial.map(|r|r.free),
         "last_free":stats.device_free,
         "lowest_free":stats.device_free_low,
-        "source":plan.initial.map(|_|"nvml-device-wide"),
+        "source":stats.device_source,
     })
 }
 
@@ -410,18 +436,25 @@ impl Options {
             limits: Limits::default(),
             gpu_mib: None,
             threads: None,
-            prefetch: 1,
+            prefetch: None,
             graph: GraphMode::Auto,
             guarded: false,
             laptop: false,
+            portable: false,
         };
+        let mut profile = None;
         for arg in args {
             match arg.split_once('=') {
                 Some(("--tokens", list)) if !server => {
                     options.tokens = list.split(',').map(number).collect::<Result<_>>()?;
                 }
                 Some(("--count", count)) if !server => options.count = number(count)?,
-                Some(("--profile", "laptop")) => options.laptop = true,
+                Some(("--profile", p @ ("laptop" | "portable" | "cpu"))) => {
+                    if profile.replace(p).is_some() {
+                        return Err(EngineError::invalid_request("duplicate profile"));
+                    }
+                    options.laptop = true;
+                }
                 Some(("--threads", n)) => options.threads = Some(number(n)?),
                 Some(("--gpu-guard", "on")) => options.guarded = true,
                 Some(("--gpu-guard", "off")) => options.guarded = false,
@@ -429,7 +462,7 @@ impl Options {
                 Some(("--gpu-graph", "on")) => options.graph = GraphMode::On,
                 Some(("--gpu-graph", "off")) => options.graph = GraphMode::Off,
                 Some(("--prefetch", value)) => {
-                    options.prefetch = match value {
+                    options.prefetch = Some(match value {
                         "off" => 0,
                         "on" | "1" => 1,
                         "2" | "3" | "4" => number(value)?,
@@ -438,7 +471,7 @@ impl Options {
                                 "expected --prefetch=off, on or 1..4",
                             ));
                         }
-                    }
+                    });
                 }
                 Some(("--gpu-mib", mib)) => options.gpu_mib = Some(number(mib)?),
                 Some(("--memory-mib", mib)) => {
@@ -454,7 +487,22 @@ impl Options {
                 }
             }
         }
-        if options.laptop {
+        if matches!(profile, Some("cpu" | "portable")) {
+            options.portable = true;
+            if args.iter().any(|arg| {
+                matches!(
+                    *arg,
+                    "--gpu-guard=off" | "--gpu-guard=on" | "--gpu-graph=on"
+                )
+            }) {
+                return Err(EngineError::invalid_request(
+                    "portable and cpu profiles manage their own guards",
+                ));
+            }
+            if profile == Some("cpu") {
+                options.graph = GraphMode::Off;
+            }
+        } else if options.laptop {
             if args
                 .iter()
                 .any(|arg| matches!(*arg, "--gpu-graph=off" | "--gpu-guard=off"))

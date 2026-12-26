@@ -22,6 +22,7 @@ mod expert_cache;
 mod feed_forward;
 #[cfg(feature = "gpu")]
 mod graph;
+mod host_guard;
 mod model;
 mod observer;
 mod prefetch;

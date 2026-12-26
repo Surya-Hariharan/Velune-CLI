@@ -153,9 +153,9 @@ def _bundled_binary() -> Path:
 def native_enabled() -> bool:
     if os.environ.get("VELUNE_NATIVE_ENGINE"):
         return True
-    # Preserve configured server installations. macOS ships CPU tools only.
+    # Preserve configured server installations. CPU builds use guarded streaming.
     return (
-        sys.platform in ("win32", "linux")
+        sys.platform in ("win32", "linux", "darwin")
         and not os.environ.get(ENGINE_DIR_ENV)
         and not (engine_home() / "installation").exists()
         and _bundled_binary().is_file()

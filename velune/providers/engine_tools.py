@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import itertools
 import json
 import re
 import uuid
@@ -228,6 +229,63 @@ class ToolTurn:
                 + compact(definitions)
             )
         request["messages"] = _history(request.get("messages"), instruction)
+        if self.required and "stop" not in request:
+            choices = self._finite_calls()
+            if choices:
+                request["choices"] = choices
+
+    def _finite_calls(self) -> list[str]:
+        """Constrain a required call only when all tools have small closed domains."""
+        results: list[str] = []
+        size = 0
+        combinations = 0
+        missing = object()
+        for name, validator in self.validators.items():
+            schema = validator.schema
+            props = schema.get("properties", {})
+            if schema.get("additionalProperties") is not False or len(props) > 12:
+                return []
+            domains = []
+            total = 1
+            for key, spec in props.items():
+                if not isinstance(spec, dict):
+                    return []
+                if "const" in spec:
+                    values = [spec["const"]]
+                elif "enum" in spec:
+                    values = list(spec["enum"])
+                elif spec.get("type") == "boolean":
+                    values = [True, False]
+                else:
+                    return []
+                if key not in schema.get("required", []):
+                    values.append(missing)
+                total *= len(values)
+                if not total or total > 128:
+                    return []
+                domains.append(values)
+            combinations += total
+            if combinations > 128:
+                return []
+            for row in itertools.product(*domains):
+                args = {
+                    key: value
+                    for key, value in zip(props, row, strict=True)
+                    if value is not missing
+                }
+                try:
+                    if not validator.is_valid(args):
+                        continue
+                except (Unresolvable, re.error, RecursionError, TypeError, OverflowError) as exc:
+                    raise ValueError("Cannot evaluate tool schema") from exc
+                result = compact({"tool_calls": [{"name": name, "arguments": args}]})
+                size += len(result.encode())
+                if size > 65536:
+                    return []
+                results.append(result)
+        if not results:
+            raise ValueError("No valid arguments for required tools")
+        return results
 
     def finish(self, text: str, reason: str) -> tuple[str, list[ToolCall]]:
         if not self.validators:

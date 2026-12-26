@@ -223,3 +223,55 @@ fn default_greedy_is_unchanged_and_a_stop_can_cross_token_boundaries() {
     assert_eq!(output, text.split_once(&marker).unwrap().0);
     assert_eq!(done["finish_reason"], "stop");
 }
+
+fn prefix_case(options: &[&str]) {
+    let mut worker = Worker::start(options);
+    let prompt =
+        |sys: &str, user_text: &str| json!([{"role":"system","content":sys},user(user_text)]);
+    let system = "Use the same rules for all of these unrelated questions.";
+    worker.ask(&prompt(system, "First"), 9);
+    for question in ["Second", "Third"] {
+        let input = prompt(system, question);
+        let (out, done) = worker.ask(&input, 11);
+        assert!(done["reused_tokens"].as_u64().unwrap() >= system.len() as u64);
+        assert_eq!(out, Worker::start(options).ask(&input, 11).0);
+    }
+    assert_eq!(
+        worker.ask(&prompt("Other", "Third"), 6).1["reused_tokens"],
+        0
+    );
+}
+
+#[test]
+fn shared_prefix_matches_cold_cpu() {
+    prefix_case(&["--gpu-graph=off", "--threads=1"]);
+}
+
+#[cfg(feature = "gpu")]
+#[test]
+#[ignore = "requires a discrete GPU"]
+fn shared_prefix_matches_cold_gpu() {
+    prefix_case(&["--gpu-graph=on", "--threads=1"]);
+}
+
+#[test]
+fn constrained_decoding_handles_prefixes_and_bounds() {
+    let mut worker = Worker::start(&["--gpu-graph=off", "--threads=1"]);
+    let mut request = json!({"messages":[user("Choose.")],"choices":["rain","rainfall","sunny"],"temperature":0.7,"seed":1,"repetition_penalty":1.1,"max_tokens":12});
+    writeln!(worker.input, "{request}").unwrap();
+    let (out, done) = worker.answer();
+    assert!(
+        ["rain", "rainfall", "sunny"].contains(&out.as_str()),
+        "{out}"
+    );
+    assert_eq!(done["finish_reason"], "stop");
+    request["max_tokens"] = json!(1);
+    writeln!(worker.input, "{request}").unwrap();
+    assert!(worker.line()["error"].is_object());
+    request["choices"] = json!(["y", "longer"]);
+    writeln!(worker.input, "{request}").unwrap();
+    assert!(worker.line()["error"].is_object());
+    request["choices"] = json!(["y"]);
+    writeln!(worker.input, "{request}").unwrap();
+    assert_eq!(worker.answer().0, "y");
+}

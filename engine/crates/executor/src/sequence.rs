@@ -13,6 +13,7 @@ pub struct Sequence {
     pub(crate) layers: Vec<LayerState>,
     /// A place in the text to go back to, and the state there.
     mark: Option<(usize, Checkpoint)>,
+    prefix: Option<(usize, Checkpoint)>,
     stop: Arc<AtomicBool>,
     // Drop the lease after the allocated history.
     pub(crate) owner: Arc<()>,
@@ -41,6 +42,7 @@ impl Sequence {
             capacity,
             layers,
             mark: None,
+            prefix: None,
             stop: Arc::default(),
         }
     }
@@ -62,6 +64,27 @@ impl Sequence {
         self.mark.as_ref().map(|(length, _)| *length)
     }
 
+    /// A stable system message can outlive multiple different user turns.
+    pub fn prefix(&self) -> usize {
+        self.prefix.as_ref().map_or(0, |p| p.0)
+    }
+
+    pub(crate) fn save_prefix(&mut self) {
+        self.prefix = Some((self.length, self.checkpoint()));
+    }
+
+    pub(crate) fn restore_prefix(&mut self) -> Result<()> {
+        let (length, checkpoint) = self
+            .prefix
+            .take()
+            .ok_or_else(|| EngineError::invalid_request("missing prefix"))?;
+        self.mark = None;
+        self.length = length;
+        self.restore(&checkpoint);
+        self.prefix = Some((length, checkpoint));
+        Ok(())
+    }
+
     /// Marks the end of the text as the place to go back to, instead of an earlier one.
     pub(crate) fn mark(&mut self) {
         self.mark = Some((self.length, self.checkpoint()));
@@ -74,6 +97,9 @@ impl Sequence {
         };
         self.length = length;
         self.restore(&checkpoint);
+        if self.prefix() > length {
+            self.prefix = None;
+        }
         self.mark = Some((length, checkpoint));
         Ok(())
     }

@@ -155,11 +155,11 @@ impl Sizes {
     }
 }
 
-/// Device words of the history: keys, values, three states of each short convolution and the turns.
+/// Device words of the history: keys, values, four states of each short convolution and the turns.
 fn history(spec: &ModelSpec, context: usize) -> usize {
     let of_layer = |layer: &families::LayerSpec| match &layer.mixer {
         Mixer::Attention(a) => 2 * context * Compute::stored([a.key_value_heads, a.head_width]),
-        Mixer::ShortConv(c) => 3 * (c.length - 1) * spec.width,
+        Mixer::ShortConv(c) => 4 * (c.length - 1) * spec.width,
     };
     let turns = spec.layers.iter().map(|layer| match &layer.mixer {
         Mixer::Attention(a) => context * a.head_width,
@@ -197,6 +197,7 @@ impl Graph {
             most,
             limits,
             guarded.then(thermal::Guard::default),
+            false,
         )
     }
 
@@ -213,6 +214,24 @@ impl Graph {
             most,
             limits,
             Some(thermal::Guard::laptop()?),
+            false,
+        )
+    }
+
+    /// Only a pre-allocation placement failure is eligible for CPU streaming.
+    pub fn load_portable(
+        file: &ModelFile,
+        workload: Workload,
+        most: Option<u64>,
+        limits: Limits,
+    ) -> Result<Self> {
+        Self::open(
+            file,
+            workload,
+            most,
+            limits,
+            Some(thermal::Guard::laptop()?),
+            true,
         )
     }
 
@@ -222,6 +241,7 @@ impl Graph {
         most: Option<u64>,
         limits: Limits,
         guard: Option<thermal::Guard>,
+        portable: bool,
     ) -> Result<Self> {
         let laptop = guard.as_ref().filter(|g| g.is_laptop());
         let spec = families::read_model(file)?;
@@ -232,7 +252,7 @@ impl Graph {
             return Err(EngineError::invalid_request("invalid context or step size"));
         }
         let longest = workload.tokens_per_step;
-        workload.tokens_per_step = longest.min(LONG_STEP);
+        workload.tokens_per_step = longest.min(if laptop.is_some() { 512 } else { LONG_STEP });
         let plan = host_plan(&spec, workload);
         let available = Memory::measure()?.available(&limits)?;
         if plan.total() > available {
@@ -262,9 +282,7 @@ impl Graph {
         // The allocator rounds small buffers up to a power of two. The keys and values of a layer
         // can be that small, and would then take almost twice what is counted.
         let history = history(&spec, context.next_power_of_two());
-        let initial = gpu
-            .memory()
-            .map(|(total, free)| DeviceReading { total, free });
+        let initial = Some(device_reading(&gpu)?);
         let divide = |step: u64| -> Result<_> {
             let sizes = Sizes::new(&spec, step as usize, context);
             let numbers = history + sizes.total() + spec.vocabulary;
@@ -274,7 +292,19 @@ impl Graph {
             Ok((step, sizes, allowance, limit, placement))
         };
         // Bound the amount of prompt work queued between host checks.
-        let mut divided = divide(longest.min(if laptop.is_some() { 128 } else { STEP }))?;
+        let mut trial = longest.min(if laptop.is_some() { 128 } else { STEP });
+        let mut divided = loop {
+            match divide(trial) {
+                Ok(placement) => break placement,
+                Err(e) if portable && e.code == ErrorCode::DoesNotFit => {
+                    if trial == 1 {
+                        return Err(EngineError::unsupported(e.message));
+                    }
+                    trial = trial.div_ceil(2);
+                }
+                Err(e) => return Err(e),
+            }
+        };
         if !divided.4.complete
             && let Ok(long) = divide(longest.min(if laptop.is_some() { 512 } else { LONG_STEP }))
         {
@@ -321,6 +351,7 @@ impl Graph {
         let free = Some(device_reading(&gpu)?.free);
         Memory::measure()?.check_floor()?;
         let stats = ExpertStats {
+            device_source: gpu.memory_source(),
             device_plan: DevicePlan {
                 weights: placement.bytes,
                 allowance,
@@ -436,6 +467,25 @@ impl Graph {
         self.gpu
             .copy(states.map(|states| [&states[self.turn.get()], &states[2]]));
         sequence.mark();
+        Ok(())
+    }
+
+    /// The fourth buffer preserves a common prefix independently of the turn mark.
+    pub fn prefix(&self, sequence: &mut Sequence, restore: bool) -> Result<()> {
+        self.check_owner(sequence)?;
+        if restore {
+            sequence.restore_prefix()?;
+        } else {
+            sequence.save_prefix();
+        }
+        let states = self.layers.iter().filter_map(|l| l.states.as_ref());
+        self.gpu.copy(states.map(|s| {
+            if restore {
+                [&s[3], &s[self.turn.get()]]
+            } else {
+                [&s[self.turn.get()], &s[3]]
+            }
+        }));
         Ok(())
     }
 
