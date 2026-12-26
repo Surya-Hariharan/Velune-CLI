@@ -166,6 +166,28 @@ def handler(worker, secret, alias):
                     include_usage = options.get("include_usage", False)
                     if not isinstance(include_usage, bool):
                         raise ValueError
+                turn = None
+                messages = request.get("messages")
+                if (
+                    "tools" in request
+                    or "tool_choice" in request
+                    or (
+                        isinstance(messages, list)
+                        and any(
+                            isinstance(m, dict) and (m.get("role") == "tool" or "tool_calls" in m)
+                            for m in messages
+                        )
+                    )
+                ):
+                    try:
+                        from velune.providers.engine_tools import ToolTurn
+                    except ImportError:
+                        self.reply(
+                            503,
+                            {"error": {"message": "Tool calls require Velune CLI dependencies"}},
+                        )
+                        return
+                    turn = ToolTurn(request)
                 body = (
                     json.dumps(request, ensure_ascii=False, separators=(",", ":")).encode() + b"\n"
                 )
@@ -175,7 +197,7 @@ def handler(worker, secret, alias):
                 self.reply(400, {"error": {"message": "Invalid request or model"}})
                 return
             try:
-                self.respond(body, stream, include_usage)
+                self.respond(body, stream, include_usage, turn)
             except (OSError, ValueError, RecursionError):
                 # A disconnected client must never leave output for the next request.
                 worker.cancel()
@@ -186,7 +208,7 @@ def handler(worker, secret, alias):
             self.wfile.write(b"data: " + json.dumps(event).encode() + b"\n\n")
             self.wfile.flush()
 
-        def respond(self, body, stream, include_usage):
+        def respond(self, body, stream, include_usage, turn):
             common = {
                 "id": "chatcmpl-" + uuid.uuid4().hex,
                 "created": int(time.time()),
@@ -213,6 +235,23 @@ def handler(worker, secret, alias):
                             400 if code in {"INVALID_REQUEST", "CONTEXT_EXCEEDED"} else 503, event
                         )
                     return
+                calls = []
+                if turn and turn.validators:
+                    from velune.providers.engine_tools import wire_call
+
+                    if "delta" in event:
+                        fragments.append(event["delta"])
+                        continue
+                    if event.get("done"):
+                        try:
+                            content, parsed = turn.finish(
+                                "".join(fragments), event["finish_reason"]
+                            )
+                        except (ValueError, RecursionError):
+                            self.reply(422, {"error": {"message": "Invalid model tool response"}})
+                            return
+                        calls = [wire_call(call) for call in parsed]
+                        fragments = [content]
                 if stream and not self.started:
                     self.started = True
                     self.send_response(200)
@@ -227,7 +266,7 @@ def handler(worker, secret, alias):
                     else:
                         fragments.append(event["delta"])
                 elif event.get("done"):
-                    reason = event["finish_reason"]
+                    reason = "tool_calls" if calls else event["finish_reason"]
                     prompt = event["prompt_tokens"]
                     count = event["completion_tokens"]
                     usage = {
@@ -236,6 +275,14 @@ def handler(worker, secret, alias):
                         "total_tokens": prompt + count,
                     }
                     if stream:
+                        if calls:
+                            self.sse(
+                                chunk(
+                                    {"tool_calls": [dict(c, index=i) for i, c in enumerate(calls)]}
+                                )
+                            )
+                        elif fragments:
+                            self.sse(chunk({"content": "".join(fragments)}))
                         self.sse(chunk({}, reason))
                         if include_usage:
                             self.sse(
@@ -258,7 +305,8 @@ def handler(worker, secret, alias):
                                         "index": 0,
                                         "message": {
                                             "role": "assistant",
-                                            "content": "".join(fragments),
+                                            "content": None if calls else "".join(fragments),
+                                            **({"tool_calls": calls} if calls else {}),
                                         },
                                         "finish_reason": reason,
                                     }
