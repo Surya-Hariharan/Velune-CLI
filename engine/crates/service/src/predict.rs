@@ -84,7 +84,9 @@ impl Runtime {
         } else {
             None
         };
-        let available = Memory::measure()?.available(&limits)?;
+        let memory = Memory::measure()?;
+        memory.check_floor()?;
+        let available = memory.available(&limits)?;
         #[cfg_attr(not(feature = "gpu"), allow(unused_mut))]
         let mut reason = match options.graph {
             GraphMode::Off => "--gpu-graph=off".to_owned(),
@@ -305,6 +307,18 @@ fn profile(a: &executor::ExpertStats, b: &executor::ExpertStats) -> Value {
         "gpu_weight_upload_seconds":(b.gpu.weight_upload-a.gpu.weight_upload).as_secs_f64(),
         "gpu_submit_seconds":(b.gpu.submit-a.gpu.submit).as_secs_f64(),
         "gpu_wait_seconds":(b.gpu.wait-a.gpu.wait).as_secs_f64(),
+        "gpu_readbacks": b.gpu.readbacks-a.gpu.readbacks,
+        "gpu_download_bytes": b.gpu.download_bytes-a.gpu.download_bytes,
+        "gpu_write_bytes": b.gpu.write_bytes-a.gpu.write_bytes,
+        "gpu_write_seconds": (b.gpu.write_time-a.gpu.write_time).as_secs_f64(),
+        "gpu_copy_out_seconds": (b.gpu.copy_time-a.gpu.copy_time).as_secs_f64(),
+        "gpu_stages": b.gpu.detailed.then(|| json!({
+            "download_seconds": (b.gpu.download_time-a.gpu.download_time).as_secs_f64(),
+            "matrix_seconds": (b.gpu.matrix-a.gpu.matrix).as_secs_f64(),
+            "attention_seconds": (b.gpu.attention-a.gpu.attention).as_secs_f64(),
+            "routing_seconds": (b.gpu.routing-a.gpu.routing).as_secs_f64(),
+            "other_seconds": (b.gpu.other-a.gpu.other).as_secs_f64(),
+        })),
         "gpu_shader_seconds":(b.gpu.shaders-a.gpu.shaders).as_secs_f64(),
         "embed_seconds":(b.embed_time-a.embed_time).as_secs_f64(),
         "choice_seconds":(b.choice_time-a.choice_time).as_secs_f64(),
@@ -322,6 +336,8 @@ fn device_memory(stats: &executor::ExpertStats) -> Value {
         "weight_limit":plan.weights,
         "overhead_allowance":plan.allowance,
         "packed_bytes":stats.device_bytes,
+        "buffer_bytes":stats.device_buffers,
+        "non_weight_buffer_bytes":stats.device_buffers.saturating_sub(stats.device_bytes),
         "total":plan.initial.map(|r|r.total),
         "reserve":plan.initial.map(|r|r.reserve()),
         "start_free":plan.initial.map(|r|r.free),

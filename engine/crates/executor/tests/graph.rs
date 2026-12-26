@@ -88,6 +88,20 @@ fn the_graph_gives_the_scores_of_the_processor() {
         }
         let stats = graph.expert_stats();
         let complete = slots == 24;
+        assert!(stats.device_buffers > stats.device_bytes);
+        assert!(stats.device_free_low.unwrap() >= stats.device_plan.initial.unwrap().reserve());
+        assert_eq!(stats.device_submissions, stats.gpu.submissions);
+        if complete {
+            // Two prompts each need three router readbacks and one final read.
+            // Three single tokens each need one final read. Repeat for the second text.
+            assert_eq!(stats.gpu.readbacks, 2 * (2 * 4 + 3));
+            assert!(stats.device_submissions >= stats.gpu.readbacks + 2 * 2 * 3);
+        }
+        if stats.gpu.detailed {
+            let g = stats.gpu;
+            assert_eq!(g.matrix + g.routing + g.attention + g.other, g.shaders);
+            assert!(!g.matrix.is_zero() && !g.attention.is_zero() && !g.routing.is_zero());
+        }
         assert_eq!(stats.misses == 0, complete);
         assert_eq!(stats.device_uploads == 0, complete);
         // The processor runs the experts of single tokens that have no slot.

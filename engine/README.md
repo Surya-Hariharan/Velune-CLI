@@ -416,7 +416,7 @@ The executor checks the model's plan on load and enforces its context, step and 
 owns one active sequence. Drop that sequence before creating another. Separate loaded instances cannot exchange
 sequence state, even when they use the same file.
 
-`--memory-mib` sets a process budget and `--reserve-percent` requests free host memory (default 15%, and at least 3 GiB).
+`--memory-mib` sets a process budget and `--reserve-percent` requests free host memory (default 15%, minimum 3 GiB even with an explicit percentage).
 The CPU engine samples memory at layer and expert boundaries, at most once per 250 ms during normal execution.
 It can reduce the expert cache and return `DOES_NOT_FIT` if there is insufficient headroom after eviction.
 These are sampled controls. A large allocation, slow read or other process can still cause temporary overruns.
@@ -463,8 +463,12 @@ that an error, and `off` always uses the processor. The `ready` line of a worker
 ```
 
 The weights get the card's free memory, except the 15% of the card that stays free and an allowance for history, scratch
-space and the driver. `--gpu-mib` can lower this limit. It is required if the card's free memory cannot be read, and is
-refused with `--gpu-graph=off`. What is left after all other weights becomes slots for experts:
+space, the driver and an extra 128 MiB of headroom. `--gpu-mib` can lower this limit. It is refused with
+`--gpu-graph=off`. The GPU graph requires device memory readings even with a weight cap. Without them, auto mode
+uses the CPU and forced GPU mode reports an error. The graph samples free GPU memory after loading, at sequence
+start and at layer or step boundaries when 100 ms has elapsed. The RAM store checks once a second at those
+boundaries. Idle workers check every second. A detected reserve breach or loss of GPU telemetry ends the worker
+so its allocations can be released. Sampling cannot prevent another program consuming memory between checks. What is left after all other weights becomes slots for experts:
 
 - **Every expert has a slot** (`lfm2.5:8b` from about 4,920 MiB): all weights load at the start, and a token is one
   submission.
@@ -508,9 +512,19 @@ processor's function, and `crates/executor/tests/graph.rs` compares a whole smal
 `predict` and `serve-tokens` return request-local `phases.prompt` and `phases.decode`.
 One request is a distinct expert in one layer of a step. Row counters include all tokens using
 that expert. Host hits, device hits and misses sum to requests. Read bytes are logical file reads.
-`device_submissions` counts the times work was sent to the card. GPU wait is the time the program waited for results, and
-the shader time is a part of it. Weight upload time is the program's own work, not the copy on the card. CPU expert time
-excludes the router, attention and dense layers. Overlapping timers must not be added to estimate wall time.
+`device_submissions` counts graph compute submissions, including those reading results and those running expert
+batches. It excludes upload-only flushes, state copies and clock maintenance. `gpu_readbacks` counts result reads.
+`buffer_bytes` counts requested GPU buffers including weights. Driver allocations, padding by the allocator and upload
+staging are outside this count. Free memory readings cover the entire card.
+
+Set `VELUNE_GPU_PROFILE=1` before launching a GPU build with `predict` or `serve-tokens` to populate
+`phases.prompt.gpu_stages` and `phases.decode.gpu_stages`. Requires GPU timestamps inside command encoders.
+Profiling separates compute passes and adds overhead. Compare throughput with profiling off.
+Matrix time includes projections, expert products and vocabulary. Attention includes head preparation, storage and
+history scans. Routing covers the router matrix and GPU expert selection. CPU selection is in `choice_seconds`.
+Download time measures the GPU copies to the readback buffer. The write, weight upload and copy-out timers measure
+host work. Write bytes exclude weight uploads. Without profiling, shader time covers only passes that read results.
+GPU wait can include earlier queued work. Overlapping timers must not be added to estimate wall time.
 
 ### Persistent token worker
 

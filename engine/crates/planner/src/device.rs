@@ -13,6 +13,16 @@ impl DeviceReading {
         self.total / 100 * 15 + (self.total % 100 * 15).div_ceil(100)
     }
 
+    pub fn check_reserve(self) -> Result<()> {
+        if self.total == 0 || self.free < self.reserve() {
+            return Err(EngineError::new(
+                contracts::ErrorCode::DoesNotFit,
+                "GPU free memory fell below the 15% reserve",
+            ));
+        }
+        Ok(())
+    }
+
     pub fn room(self) -> u64 {
         self.free.min(self.total).saturating_sub(self.reserve())
     }
@@ -27,20 +37,18 @@ pub struct DevicePlan {
 
 impl DevicePlan {
     /// The most bytes of weights for a caller that takes as many as fit and needs `allowance`
-    /// bytes besides them. `most` can only lower it, and is all there is without a reading.
+    /// bytes besides them. A weight cap cannot guarantee the reserve without telemetry.
     pub fn weight_limit(
         most: Option<u64>,
         allowance: u64,
         reading: Option<DeviceReading>,
     ) -> Result<u64> {
-        let room = reading.map(|reading| reading.room().saturating_sub(allowance));
-        match (most, room) {
-            (Some(most), Some(room)) => Ok(most.min(room)),
-            (Some(limit), None) | (None, Some(limit)) => Ok(limit),
-            (None, None) => Err(EngineError::unsupported(
-                "the free memory of this GPU is unknown, set --gpu-mib",
-            )),
-        }
+        let reading = reading.ok_or_else(|| {
+            EngineError::unsupported("cannot verify the 15% GPU reserve without memory readings")
+        })?;
+        reading.check_reserve()?;
+        let room = reading.room().saturating_sub(allowance);
+        Ok(most.map_or(room, |limit| limit.min(room)))
     }
 }
 
@@ -61,7 +69,26 @@ mod tests {
         assert_eq!(limit(None, Some(reading)).unwrap(), mib(5500));
         assert_eq!(limit(Some(mib(6000)), Some(reading)).unwrap(), mib(5500));
         assert_eq!(limit(Some(mib(4000)), Some(reading)).unwrap(), mib(4000));
-        assert_eq!(limit(Some(mib(4000)), None).unwrap(), mib(4000));
+        assert_eq!(
+            limit(Some(mib(4000)), None).unwrap_err().code,
+            ErrorCode::Unsupported
+        );
+        assert!(
+            DeviceReading {
+                total: 101,
+                free: 15
+            }
+            .check_reserve()
+            .is_err()
+        );
+        assert!(
+            DeviceReading {
+                total: 101,
+                free: 16
+            }
+            .check_reserve()
+            .is_ok()
+        );
         assert_eq!(limit(None, None).unwrap_err().code, ErrorCode::Unsupported);
         reading.free = mib(1600);
         assert_eq!(limit(None, Some(reading)).unwrap(), 0);

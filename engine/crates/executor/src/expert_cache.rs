@@ -80,6 +80,7 @@ pub struct ExpertStats {
     pub device_free: Option<u64>,
     pub device_free_low: Option<u64>,
     pub device_bytes: u64,
+    pub device_buffers: u64,
     pub device_hits: u64,
     pub device_uploads: u64,
     pub device_evictions: u64,
@@ -242,7 +243,11 @@ impl ExpertCache {
         }
         // Convert all reservations to evictable entries before measuring.
         self.drain_reads();
-        self.reclaim(Memory::measure)?;
+        self.reclaim(|| {
+            let memory = Memory::measure()?;
+            memory.check_floor()?;
+            Ok(memory)
+        })?;
         self.next_check = Instant::now() + Duration::from_millis(250);
         Ok(())
     }
@@ -469,8 +474,9 @@ mod tests {
 
     fn sample(free: u64) -> Result<Memory> {
         Ok(Memory {
-            total: 1_000_000,
-            free,
+            // Preserve the simulated distance from the 10% threshold above the RAM floor.
+            total: (32 << 30) + 1_000_000,
+            free: (32u64 << 30) / 10 + free,
             used_by_engine: 500_000,
         })
     }
@@ -492,8 +498,8 @@ mod tests {
         cache.reclaim(|| sample(readings.next().unwrap())).unwrap();
         let healthy = || {
             Ok(Memory {
-                total: 1 << 30,
-                free: 1 << 29,
+                total: 16 << 30,
+                free: 8 << 30,
                 used_by_engine: 500_000,
             })
         };
@@ -557,8 +563,8 @@ mod tests {
         }
         let sample = |free| {
             Ok(Memory {
-                total: 100 * size,
-                free,
+                total: (40 << 30) + 100 * size,
+                free: (4u64 << 30) + free,
                 used_by_engine: 5 * size,
             })
         };

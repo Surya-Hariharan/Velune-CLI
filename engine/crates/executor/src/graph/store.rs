@@ -135,11 +135,16 @@ impl Store {
 
     /// Keeps to the limits while other programs take and release memory.
     pub fn check_memory(&mut self) -> Result<()> {
-        if self.planned == 0 || self.checked.elapsed() < TIME_BETWEEN_CHECKS {
+        if self.checked.elapsed() < TIME_BETWEEN_CHECKS {
             return Ok(());
         }
         self.checked = Instant::now();
-        let headroom = Memory::measure()?.headroom(&self.limits)? - i128::from(self.spare);
+        let memory = Memory::measure()?;
+        memory.check_floor()?;
+        if self.planned == 0 {
+            return Ok(());
+        }
+        let headroom = memory.headroom(&self.limits)? - i128::from(self.spare);
         let room = (i128::from(self.bytes) + headroom).max(0) as u64;
         self.limit = room.max(self.least).min(self.planned);
         while self.bytes > self.limit {

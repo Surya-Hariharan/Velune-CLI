@@ -147,7 +147,6 @@ impl Slots {
         }
         if !on_card.is_empty() {
             shared.gpu.submit(&on_card);
-            shared.stats.device_submissions += 1;
         }
 
         self.read(missing, shared)?;

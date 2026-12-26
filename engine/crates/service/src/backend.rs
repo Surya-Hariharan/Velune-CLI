@@ -40,7 +40,7 @@ impl Backend {
     /// by themselves.
     pub fn check_memory(&self) -> Result<()> {
         match self {
-            Self::Layers(_) => Ok(()),
+            Self::Layers(_) => planner::Memory::measure()?.check_floor(),
             #[cfg(feature = "gpu")]
             Self::Graph(graph) => graph.check_memory(),
         }

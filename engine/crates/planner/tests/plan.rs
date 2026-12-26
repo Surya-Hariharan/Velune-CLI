@@ -122,7 +122,23 @@ fn the_reserve_stays_free() {
         })
     };
     assert_eq!(available(Some(15), None).unwrap(), 16_320_875_725);
-    assert_eq!(available(Some(0), None).unwrap(), 20 * GIB);
+    assert_eq!(available(Some(0), None).unwrap(), 17 * GIB);
+    assert!(
+        Memory {
+            free: 3 * GIB - 1,
+            ..memory
+        }
+        .check_floor()
+        .is_err()
+    );
+    assert!(
+        Memory {
+            free: 3 * GIB,
+            ..memory
+        }
+        .check_floor()
+        .is_ok()
+    );
     // Without a choice, 15 percent or 3 GiB, whichever is more.
     assert_eq!(available(None, None), available(Some(15), None));
     let small = Memory {

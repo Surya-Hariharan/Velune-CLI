@@ -6,7 +6,19 @@ pub struct GpuStats {
     pub wait: std::time::Duration,
     pub submit: std::time::Duration,
     pub weight_upload: std::time::Duration,
-    /// Part of `wait` in which the graph's shaders ran, by the device's own clock.
+    pub submissions: u64,
+    pub readbacks: u64,
+    pub download_time: std::time::Duration,
+    pub download_bytes: u64,
+    pub write_bytes: u64,
+    pub write_time: std::time::Duration,
+    pub copy_time: std::time::Duration,
+    pub detailed: bool,
+    pub matrix: std::time::Duration,
+    pub attention: std::time::Duration,
+    pub routing: std::time::Duration,
+    pub other: std::time::Duration,
+    /// Device clock intervals. Queued work may overlap the host.
     pub shaders: std::time::Duration,
 }
 

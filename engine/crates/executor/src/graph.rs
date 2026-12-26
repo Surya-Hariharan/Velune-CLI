@@ -21,7 +21,7 @@ mod store;
 
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use artifacts::{Blob, ModelFile, Tensor};
 use contracts::{Context, EngineError, ErrorCode, Result};
@@ -43,9 +43,13 @@ const HOST_OVERHEAD: u64 = 256 << 20;
 /// The same on the device, with what its allocator adds by rounding up. Local runs of an 8B model
 /// needed up to 280 MiB, including the buffers counted separately.
 const DEVICE_OVERHEAD: u64 = 320 << 20;
+/// Leave room for delayed driver allocations and changes between device samples.
+const DEVICE_CUSHION: u64 = 128 << 20;
+const SAMPLE_INTERVAL: Duration = Duration::from_millis(100);
 
 pub struct Graph {
     gpu: Compute,
+    sampled: Cell<Instant>,
     awake: Awake,
     /// The file, opened once for each thread that reads.
     readers: Vec<Blob>,
@@ -210,7 +214,7 @@ impl Graph {
         let divide = |step: u64| -> Result<_> {
             let sizes = Sizes::new(&spec, step as usize, context);
             let numbers = history + sizes.total() + spec.vocabulary;
-            let allowance = numbers as u64 * 4 + DEVICE_OVERHEAD;
+            let allowance = numbers as u64 * 4 + DEVICE_OVERHEAD + DEVICE_CUSHION;
             let limit = DevicePlan::weight_limit(most, allowance, initial)?;
             let placement = Placement::new(&spec, limit)?;
             Ok((step, sizes, allowance, limit, placement))
@@ -255,7 +259,9 @@ impl Graph {
         };
         let (layers, end) = load::load(&gpu, &readers, &spec, &placement, build)?;
 
-        let free = gpu.memory().map(|(_, free)| free);
+        let awake = gpu.awake()?;
+        let free = Some(device_reading(&gpu)?.free);
+        Memory::measure()?.check_floor()?;
         let stats = ExpertStats {
             device_plan: DevicePlan {
                 weights: placement.bytes,
@@ -284,7 +290,8 @@ impl Graph {
             uploader: RefCell::new(gpu.uploader()),
             store: RefCell::new(store),
             stats: RefCell::new(stats),
-            awake: gpu.awake()?,
+            awake,
+            sampled: Cell::new(Instant::now()),
             gpu,
         })
     }
@@ -300,8 +307,12 @@ impl Graph {
     pub fn expert_stats(&self) -> ExpertStats {
         let mut stats = *self.stats.borrow();
         let times = self.gpu.times();
-        (stats.gpu.submit, stats.gpu.wait) = (times.submit, times.wait);
-        stats.gpu.shaders = times.shaders;
+        stats.device_submissions = times.submissions;
+        stats.device_buffers = self.gpu.buffer_bytes();
+        stats.gpu = kernels::GpuStats {
+            weight_upload: stats.gpu.weight_upload,
+            ..times
+        };
         let store = self.store.borrow();
         (stats.resident_bytes, stats.limit_bytes) = (store.bytes(), store.limit());
         (stats.peak_bytes, stats.evictions) = (store.peak, store.evictions);
@@ -310,7 +321,16 @@ impl Graph {
 
     /// Gives memory back if other programs need it. Every step does this by itself.
     pub fn check_memory(&self) -> Result<()> {
+        self.sample_device(&mut self.stats.borrow_mut())?;
         self.store.borrow_mut().check_memory()
+    }
+
+    fn sample_device(&self, stats: &mut ExpertStats) -> Result<()> {
+        let free = device_reading(&self.gpu)?.free;
+        stats.device_free = Some(free);
+        stats.device_free_low = Some(stats.device_free_low.map_or(free, |low| low.min(free)));
+        self.sampled.set(Instant::now());
+        Ok(())
     }
 
     /// Starts an empty text of at most `capacity` tokens. The history is on the device, so there
@@ -334,11 +354,7 @@ impl Graph {
                     .write(state, &vec![0f32; state.size() as usize / 4]);
             }
         }
-        if let Some((_, free)) = self.gpu.memory() {
-            let mut stats = self.stats.borrow_mut();
-            stats.device_free = Some(free);
-            stats.device_free_low = stats.device_free_low.map(|low| low.min(free));
-        }
+        self.check_memory()?;
         Ok(Sequence::new(Arc::clone(&self.owner), capacity, Vec::new()))
     }
 
@@ -403,10 +419,13 @@ impl Graph {
         stats.embed_time += started.elapsed();
         let mut uploader = self.uploader.borrow_mut();
         let mut store = self.store.borrow_mut();
-        store.check_memory()?;
         let mut work: Vec<Work> = Vec::new();
         for (index, layer) in self.layers.iter().enumerate() {
             sequence.check_stop()?;
+            if self.sampled.get().elapsed() >= SAMPLE_INTERVAL {
+                self.sample_device(&mut stats)?;
+            }
+            store.check_memory()?;
             let steps = layer.mixer[self.turn.get()][several].iter();
             let steps = steps.chain(&layer.feed_forward[several]);
             work.extend(steps.map(|step| (step, count)));
@@ -414,7 +433,6 @@ impl Graph {
                 // Windows stops a submission that runs for seconds, so a prompt goes by layers.
                 if count > 1 {
                     self.gpu.submit(&work);
-                    stats.device_submissions += 1;
                     work.clear();
                 }
                 continue;
@@ -455,7 +473,10 @@ impl Graph {
         let mut scores = vec![0.0; self.scores.size() as usize / 4];
         self.gpu.read(&work, &self.scores, &mut scores)?;
         check_numbers(&scores, "scores")?;
-        stats.device_submissions += 1;
+        if self.sampled.get().elapsed() >= SAMPLE_INTERVAL {
+            self.sample_device(&mut stats)?;
+        }
+        store.check_memory()?;
         Ok(scores)
     }
 
@@ -473,6 +494,18 @@ impl Graph {
         }
         Ok(x)
     }
+}
+
+fn device_reading(gpu: &Compute) -> Result<DeviceReading> {
+    let (total, free) = gpu.memory().ok_or_else(|| {
+        EngineError::new(
+            ErrorCode::DoesNotFit,
+            "lost GPU memory readings, cannot verify the reserve",
+        )
+    })?;
+    let reading = DeviceReading { total, free };
+    reading.check_reserve()?;
+    Ok(reading)
 }
 
 fn experts(feed_forward: &FeedForward) -> &[ExpertSpec] {

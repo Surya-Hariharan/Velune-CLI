@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::time::{Duration, Instant};
 
-use contracts::{EngineError, Result};
+use contracts::{EngineError, ErrorCode, Result};
 use serde_json::{Value, json};
 
 use crate::chat::Chat;
@@ -18,7 +18,7 @@ const MAX_LINE: u64 = 1 << 20;
 /// The worker ends after this long without a request.
 const EXPIRES: Duration = Duration::from_secs(300);
 /// Between two looks at the computer's memory without a request.
-const IDLE_CHECK: Duration = Duration::from_secs(5);
+const IDLE_CHECK: Duration = Duration::from_secs(1);
 
 /// A line, and the flag that stops its answer.
 type Request = (Vec<u8>, Arc<AtomicBool>);
@@ -118,12 +118,17 @@ pub fn run(path: &Path, args: &[&str], chat: bool) -> Result<()> {
         let response = match &mut chat {
             Some(chat) if line.len() as u64 <= MAX_LINE => chat.answer(&line, stop, &mut output),
             _ => generate(&worker, &line, stop),
-        }
-        .unwrap_or_else(|error| {
+        };
+        // A worker holding fixed GPU allocations cannot restore the reserve in place.
+        let stop = matches!(&response, Err(e) if e.code == ErrorCode::DoesNotFit);
+        let response = response.unwrap_or_else(|error| {
             json!({"error":{"code":error.code.name(), "message":error.message}}).to_string()
         });
         writeln!(output, "{response}")?;
         output.flush()?;
+        if stop {
+            return Ok(());
+        }
         idle = Instant::now();
     }
 }

@@ -8,7 +8,7 @@ use artifacts::Encoding;
 use contracts::{EngineError, Result};
 use std::{
     borrow::Cow,
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::HashMap,
     sync::{Arc, Weak, mpsc},
     thread::JoinHandle,
@@ -22,8 +22,29 @@ use crate::GpuStats;
 
 /// Words of one Q6_K block on the device. The file's 210 bytes are widened to 212.
 const Q6_K_WORDS: usize = 53;
-/// Two clock readings of 64 bits.
-const CLOCK_BYTES: u64 = 16;
+/// Two timestamps per consecutive group of related steps, drained at each read.
+const MAX_PAIRS: usize = 1024;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    Matrix,
+    Attention,
+    Routing,
+    Other,
+    All,
+    Download,
+}
+
+impl Stage {
+    fn from_label(label: &str) -> Self {
+        match label {
+            "router" | "route" => Self::Routing,
+            "attend" | "heads" | "store" => Self::Attention,
+            "norm" | "conv" | "combine" | "awake" => Self::Other,
+            _ => Self::Matrix,
+        }
+    }
+}
 /// Between two pieces of work of `Awake`. With 2 ms, the card slowed down all the same.
 const PAUSE: Duration = Duration::from_micros(500);
 const NUMBERS: Usage = Usage::STORAGE.union(Usage::COPY_DST).union(Usage::COPY_SRC);
@@ -35,15 +56,18 @@ pub struct Compute {
     pipelines: RefCell<HashMap<String, wgpu::ComputePipeline>>,
     readback: RefCell<Option<Buffer>>,
     clock: Option<Clock>,
+    allocated: Cell<u64>,
     times: RefCell<GpuStats>,
     monitor: Option<Monitor>,
     pub name: String,
     pub driver: String,
 }
 
-/// Two readings of the device's clock: before and after the shaders of one submission.
+/// Pending timestamp pairs are resolved together with the next result.
 struct Clock {
     queries: wgpu::QuerySet,
+    detailed: bool,
+    pending: RefCell<Vec<Stage>>,
     resolved: Buffer,
     /// Nanoseconds per tick.
     period: f64,
@@ -61,6 +85,7 @@ pub struct Table {
 /// A shader with its buffers. The number of tokens or jobs is chosen when it runs.
 #[derive(Clone)]
 pub struct Step {
+    stage: Stage,
     pipeline: wgpu::ComputePipeline,
     group: wgpu::BindGroup,
     /// Workgroups for each `share` of tokens or jobs.
@@ -217,7 +242,18 @@ impl Compute {
                 "the GPU graph needs a discrete GPU with 32-lane subgroups",
             ));
         }
-        let timed = adapter.features() & Features::TIMESTAMP_QUERY;
+        let detailed = std::env::var_os("VELUNE_GPU_PROFILE").is_some_and(|v| v == "1");
+        let timed = if detailed {
+            let required = Features::TIMESTAMP_QUERY | Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
+            if !adapter.features().contains(required) {
+                return Err(EngineError::unsupported(
+                    "GPU profiling needs encoder timestamps",
+                ));
+            }
+            required
+        } else {
+            adapter.features() & Features::TIMESTAMP_QUERY
+        };
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             required_features: Features::SUBGROUP | timed,
             // The defaults cap one binding at 128 MiB, less than a vocabulary matrix.
@@ -227,15 +263,18 @@ impl Compute {
             ..Default::default()
         }))
         .map_err(|error| EngineError::unsupported(format!("the GPU does not start: {error}")))?;
+        let pairs = if detailed { MAX_PAIRS } else { 1 };
         let clock = (!timed.is_empty()).then(|| Clock {
+            detailed,
+            pending: RefCell::default(),
             queries: device.create_query_set(&wgpu::QuerySetDescriptor {
                 label: None,
                 ty: wgpu::QueryType::Timestamp,
-                count: 2,
+                count: pairs as u32 * 2,
             }),
             resolved: device.create_buffer(&wgpu::BufferDescriptor {
                 label: None,
-                size: CLOCK_BYTES,
+                size: pairs as u64 * 16,
                 usage: Usage::QUERY_RESOLVE | Usage::COPY_SRC,
                 mapped_at_creation: false,
             }),
@@ -246,8 +285,12 @@ impl Compute {
             queue,
             pipelines: RefCell::default(),
             readback: RefCell::default(),
+            allocated: Cell::new(clock.as_ref().map_or(0, |c| c.resolved.size())),
             clock,
-            times: RefCell::default(),
+            times: RefCell::new(GpuStats {
+                detailed,
+                ..Default::default()
+            }),
             monitor: Monitor::open(&info),
             name: info.name,
             driver: format!("{} {}", info.backend, info.driver_info),
@@ -262,6 +305,11 @@ impl Compute {
     /// Times of `submit` and `read` since the device was opened.
     pub fn times(&self) -> GpuStats {
         *self.times.borrow()
+    }
+
+    /// Requested buffer sizes, excluding driver allocations and upload staging.
+    pub fn buffer_bytes(&self) -> u64 {
+        self.allocated.get()
     }
 
     pub fn uploader(&self) -> Uploader {
@@ -326,7 +374,10 @@ impl Compute {
                 contracts::ErrorCode::DoesNotFit,
                 format!("GPU memory: {error}"),
             )),
-            None => Ok(buffer),
+            None => {
+                self.allocated.set(self.allocated.get() + size);
+                Ok(buffer)
+            }
         }
     }
 
@@ -348,8 +399,12 @@ impl Compute {
 
     /// Takes effect at the next submission.
     pub fn write<T: bytemuck::Pod>(&self, buffer: &Buffer, values: &[T]) {
+        let start = Instant::now();
         self.queue
             .write_buffer(buffer, 0, bytemuck::cast_slice(values));
+        let mut times = self.times.borrow_mut();
+        times.write_time += start.elapsed();
+        times.write_bytes += size_of_val(values) as u64;
     }
 
     /// `y = a x` for each token, added to `y` if `add` is set.
@@ -492,6 +547,7 @@ impl Compute {
             return Err(failure(error));
         }
         Ok(Step {
+            stage: Stage::from_label(label),
             pipeline,
             group,
             groups,
@@ -538,9 +594,15 @@ impl Compute {
     pub fn submit(&self, work: &[Work]) {
         let started = Instant::now();
         let mut encoder = self.device.create_command_encoder(&Default::default());
-        record(&mut encoder, work, None);
+        record(
+            &mut encoder,
+            work,
+            self.clock.as_ref().filter(|c| c.detailed),
+        );
         self.queue.submit([encoder.finish()]);
-        self.times.borrow_mut().submit += started.elapsed();
+        let mut times = self.times.borrow_mut();
+        times.submissions += 1;
+        times.submit += started.elapsed();
     }
 
     /// Like `submit`, then waits and fills `values` from the start of `result`.
@@ -557,23 +619,49 @@ impl Compute {
         let bytes: u64 = bytes.sum();
         // The clock's readings follow the result, at a multiple of their size.
         let clock_at = bytes.next_multiple_of(8);
-        let all = clock_at + CLOCK_BYTES;
-        let mut kept = self.readback.borrow_mut();
-        if kept.as_ref().is_none_or(|buffer| buffer.size() < all) {
-            *kept = Some(self.buffer(all, Usage::MAP_READ | Usage::COPY_DST)?);
-        }
-        let readback = kept.as_ref().expect("made above");
         let mut encoder = self.device.create_command_encoder(&Default::default());
         record(&mut encoder, work, self.clock.as_ref());
+        // Drain the indices now, including on an allocation or mapping failure.
+        let mut stages = self
+            .clock
+            .as_ref()
+            .map(|c| std::mem::take(&mut *c.pending.borrow_mut()))
+            .unwrap_or_default();
+        let download = self.clock.as_ref().filter(|c| c.detailed);
+        let index = stages.len() as u32 * 2;
+        if download.is_some() {
+            if stages.len() >= MAX_PAIRS {
+                return Err(EngineError::unsupported(
+                    "GPU profile exceeds timestamp capacity",
+                ));
+            }
+            stages.push(Stage::Download);
+        }
+        let pairs = stages.len();
+        let all = clock_at + pairs as u64 * 16;
+        let mut kept = self.readback.borrow_mut();
+        if kept.as_ref().is_none_or(|buffer| buffer.size() < all) {
+            let next = self.buffer(all, Usage::MAP_READ | Usage::COPY_DST)?;
+            if let Some(old) = kept.replace(next) {
+                self.allocated.set(self.allocated.get() - old.size());
+            }
+        }
+        let readback = kept.as_ref().expect("made above");
+        if let Some(clock) = download {
+            encoder.write_timestamp(&clock.queries, index);
+        }
         let mut at = 0;
         for (result, values) in &*results {
             let bytes = size_of_val(*values) as u64;
             encoder.copy_buffer_to_buffer(result, 0, readback, at, bytes);
             at += bytes;
         }
+        if let Some(clock) = download {
+            encoder.write_timestamp(&clock.queries, index + 1);
+        }
         if let Some(clock) = &self.clock {
-            encoder.resolve_query_set(&clock.queries, 0..2, &clock.resolved, 0);
-            encoder.copy_buffer_to_buffer(&clock.resolved, 0, readback, clock_at, CLOCK_BYTES);
+            encoder.resolve_query_set(&clock.queries, 0..pairs as u32 * 2, &clock.resolved, 0);
+            encoder.copy_buffer_to_buffer(&clock.resolved, 0, readback, clock_at, all - clock_at);
         }
         self.queue.submit([encoder.finish()]);
         let submitted = Instant::now();
@@ -586,9 +674,13 @@ impl Compute {
         self.device.poll(wgpu::PollType::Wait).map_err(failure)?;
         receiver.recv().map_err(failure)?.map_err(failure)?;
         let mut times = self.times.borrow_mut();
+        times.submissions += 1;
+        times.readbacks += 1;
+        times.download_bytes += bytes;
         times.submit += submitted - started;
         times.wait += submitted.elapsed();
         {
+            let copying = Instant::now();
             let mapped = readback.slice(..all).get_mapped_range();
             let mut rest = &mapped[..];
             for (_, values) in results {
@@ -597,11 +689,30 @@ impl Compute {
                 values.copy_from_slice(own);
                 rest = others;
             }
+            times.copy_time += copying.elapsed();
             if let Some(clock) = &self.clock {
-                let ticks: [u64; 2] = bytemuck::pod_read_unaligned(&mapped[clock_at as usize..]);
-                let ticks = ticks[1].saturating_sub(ticks[0]);
-                times.shaders += Duration::from_nanos((ticks as f64 * clock.period) as u64);
+                let pairs = mapped[clock_at as usize..].chunks_exact(16);
+                for (stage, pair) in stages.drain(..).zip(pairs) {
+                    let [start, end]: [u64; 2] = bytemuck::pod_read_unaligned(pair);
+                    let ticks = end.saturating_sub(start);
+                    let elapsed = Duration::from_nanos((ticks as f64 * clock.period) as u64);
+                    if stage == Stage::Download {
+                        times.download_time += elapsed;
+                        continue;
+                    }
+                    times.shaders += elapsed;
+                    match stage {
+                        Stage::Matrix => times.matrix += elapsed,
+                        Stage::Attention => times.attention += elapsed,
+                        Stage::Routing => times.routing += elapsed,
+                        Stage::Other => times.other += elapsed,
+                        Stage::All | Stage::Download => (),
+                    }
+                }
             }
+        }
+        if let Some(clock) = &self.clock {
+            clock.pending.replace(stages);
         }
         readback.unmap();
         Ok(())
@@ -609,12 +720,36 @@ impl Compute {
 }
 
 fn record(encoder: &mut wgpu::CommandEncoder, work: &[Work], clock: Option<&Clock>) {
+    // Preserve the normal single pass unless profiling was explicitly requested.
+    if clock.is_some_and(|c| c.detailed) {
+        for group in work.chunk_by(|a, b| a.0.stage == b.0.stage) {
+            record_pass(encoder, group, clock, group[0].0.stage);
+        }
+    } else {
+        record_pass(encoder, work, clock, Stage::All);
+    }
+}
+
+fn record_pass(
+    encoder: &mut wgpu::CommandEncoder,
+    work: &[Work],
+    clock: Option<&Clock>,
+    stage: Stage,
+) {
     let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
         label: None,
-        timestamp_writes: clock.map(|clock| wgpu::ComputePassTimestampWrites {
-            query_set: &clock.queries,
-            beginning_of_pass_write_index: Some(0),
-            end_of_pass_write_index: Some(1),
+        timestamp_writes: clock.and_then(|clock| {
+            let mut pending = clock.pending.borrow_mut();
+            let index = pending.len() as u32 * 2;
+            if pending.len() == MAX_PAIRS {
+                return None;
+            }
+            pending.push(stage);
+            Some(wgpu::ComputePassTimestampWrites {
+                query_set: &clock.queries,
+                beginning_of_pass_write_index: Some(index),
+                end_of_pass_write_index: Some(index + 1),
+            })
         }),
     });
     for (step, count) in work {

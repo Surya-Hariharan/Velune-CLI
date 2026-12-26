@@ -8,8 +8,7 @@ use crate::mib;
 /// What the user allows.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Limits {
-    /// Part of the computer's memory that always stays free for other programs. By default the
-    /// larger of 15 percent and 3 GiB, because the graph may take everything else.
+    /// RAM reserve percentage (default 15). The 3 GiB floor always applies.
     pub reserve_percent: Option<u64>,
     /// The most bytes the whole engine may use.
     pub most: Option<u64>,
@@ -23,7 +22,7 @@ impl Limits {
             Some(percent) if percent >= 100 => Err(EngineError::invalid_request(
                 "memory reserve must be below 100 percent",
             )),
-            Some(percent) => Ok(part(percent)),
+            Some(percent) => Ok(part(percent).max(3 << 30)),
             None => Ok(part(15).max(3 << 30)),
         }
     }
@@ -59,6 +58,17 @@ impl Memory {
             free: system.available_memory(),
             used_by_engine: engine.memory(),
         })
+    }
+
+    /// Stop even when the expert store is empty or cannot shrink any further.
+    pub fn check_floor(&self) -> Result<()> {
+        if self.free < 3 << 30 {
+            return Err(EngineError::new(
+                ErrorCode::DoesNotFit,
+                "less than 3 GiB of RAM free",
+            ));
+        }
+        Ok(())
     }
 
     /// Negative when the resident process exceeds its cap or the system reserve is gone.
