@@ -64,7 +64,7 @@ fn executor_enforces_planned_context_and_step_size() {
     let budget =
         planner::plan_prompt(&spec, 4, 1, rayon::current_num_threads() as u64, 1 << 30).unwrap();
     let limits = planner::Limits {
-        reserve_percent: 0,
+        reserve_percent: Some(0),
         most: None,
     };
     let mut inconsistent = budget;
@@ -95,7 +95,7 @@ fn load() -> Model {
         file,
         plan,
         planner::Limits {
-            reserve_percent: 0,
+            reserve_percent: Some(0),
             most: None,
         },
     )

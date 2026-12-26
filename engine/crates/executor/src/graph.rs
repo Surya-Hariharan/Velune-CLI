@@ -82,7 +82,8 @@ struct Sizes {
     /// The longest step, up to a multiple of the eight tokens that share a matrix.
     tokens: usize,
     x: usize,
-    /// Three parts of a short convolution, or the queries. Later the results of single experts.
+    /// Three parts of a short convolution, or what the attention needs in between. Later the results
+    /// of single experts.
     parts: usize,
     /// Result of the short convolution or of the attention. Later that of `gate` and `up`.
     hidden: usize,
@@ -112,7 +113,9 @@ impl Sizes {
         for layer in &spec.layers {
             match &layer.mixer {
                 Mixer::Attention(a) => {
+                    let shape = [a.heads, a.key_value_heads, a.head_width];
                     grow(&mut sizes.parts, rows(&a.query) * tokens);
+                    grow(&mut sizes.parts, Compute::attend_sums(shape));
                     grow(&mut sizes.hidden, rows(&a.query) * tokens);
                     grow(&mut sizes.queries, rows(&a.query) * tokens);
                     grow(&mut sizes.shared, rows(&a.key) * tokens);
@@ -146,10 +149,10 @@ impl Sizes {
     }
 }
 
-/// Numbers of the history: keys, values, three states of each short convolution and the turns.
+/// Device words of the history: keys, values, three states of each short convolution and the turns.
 fn history(spec: &ModelSpec, context: usize) -> usize {
     let of_layer = |layer: &families::LayerSpec| match &layer.mixer {
-        Mixer::Attention(a) => 2 * context * a.key_value_heads * a.head_width,
+        Mixer::Attention(a) => 2 * context * Compute::stored([a.key_value_heads, a.head_width]),
         Mixer::ShortConv(c) => 3 * (c.length - 1) * spec.width,
     };
     let turns = spec.layers.iter().map(|layer| match &layer.mixer {
@@ -305,6 +308,11 @@ impl Graph {
         stats
     }
 
+    /// Gives memory back if other programs need it. Every step does this by itself.
+    pub fn check_memory(&self) -> Result<()> {
+        self.store.borrow_mut().check_memory()
+    }
+
     /// Starts an empty text of at most `capacity` tokens. The history is on the device, so there
     /// is one text at a time.
     pub fn new_sequence(&self, capacity: usize) -> Result<Sequence> {
@@ -399,9 +407,9 @@ impl Graph {
         let mut work: Vec<Work> = Vec::new();
         for (index, layer) in self.layers.iter().enumerate() {
             sequence.check_stop()?;
-            let steps = layer.mixer[self.turn.get()].iter();
-            let steps = steps.chain(&layer.feed_forward);
-            work.extend(steps.map(|pair| (&pair[several], count)));
+            let steps = layer.mixer[self.turn.get()][several].iter();
+            let steps = steps.chain(&layer.feed_forward[several]);
+            work.extend(steps.map(|step| (step, count)));
             let Some((steps, slots)) = &layer.experts else {
                 // Windows stops a submission that runs for seconds, so a prompt goes by layers.
                 if count > 1 {

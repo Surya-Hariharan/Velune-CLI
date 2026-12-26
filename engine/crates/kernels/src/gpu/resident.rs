@@ -206,7 +206,7 @@ impl Compute {
             power_preference: wgpu::PowerPreference::HighPerformance,
             ..Default::default()
         }))
-        .map_err(failure)?;
+        .map_err(|error| EngineError::unsupported(format!("no graphics card found: {error}")))?;
         let info = adapter.get_info();
         let limits = adapter.limits();
         if info.device_type != wgpu::DeviceType::DiscreteGpu
@@ -226,7 +226,7 @@ impl Compute {
             memory_hints: wgpu::MemoryHints::MemoryUsage,
             ..Default::default()
         }))
-        .map_err(failure)?;
+        .map_err(|error| EngineError::unsupported(format!("the GPU does not start: {error}")))?;
         let clock = (!timed.is_empty()).then(|| Clock {
             queries: device.create_query_set(&wgpu::QuerySetDescriptor {
                 label: None,

@@ -28,7 +28,7 @@ fn load_batch(bytes: u64, step: u64) -> contracts::Result<Model> {
         file,
         plan,
         planner::Limits {
-            reserve_percent: 0,
+            reserve_percent: Some(0),
             most: None,
         },
     )

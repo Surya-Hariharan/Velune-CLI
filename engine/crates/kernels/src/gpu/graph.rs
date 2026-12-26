@@ -10,6 +10,8 @@ pub type Now = Buffer;
 
 /// Numbers one workgroup handles in the simple shaders.
 const GROUP: usize = 64;
+/// Workgroups that share the earlier tokens in the attention of one token. More keep the card busy.
+const ATTEND_GROUPS: usize = 16;
 
 impl Compute {
     /// Scales each token to a root mean square of 1, times `weight`. `last` reads only the newest
@@ -33,7 +35,7 @@ impl Compute {
     }
 
     /// Normalizes each head and rotates it by `turns`. Without a `weight` it only rotates, and as
-    /// [`Rotation::adjacent`] does. `store` writes behind all earlier tokens.
+    /// [`Rotation::adjacent`] does.
     ///
     /// [`Rotation::adjacent`]: crate::Rotation::adjacent
     pub fn heads(
@@ -43,14 +45,12 @@ impl Compute {
         now: &Now,
         [heads, width]: [usize; 2],
         epsilon: f32,
-        store: bool,
     ) -> Result<Step> {
         multiple(width, 2)?;
         let constants = [
             ("HEADS", heads as f64),
             ("HALF", (width / 2) as f64),
             ("EPSILON", f64::from(epsilon)),
-            ("STORE", f64::from(u8::from(store))),
             ("PLAIN", f64::from(u8::from(weight.is_none()))),
         ];
         let source = include_str!("shaders/heads.wgsl");
@@ -59,29 +59,56 @@ impl Compute {
         self.step("heads", source, &constants, &buffers, heads as u32)
     }
 
-    /// Copies the new tokens behind all earlier ones.
-    pub fn store(&self, [x, y]: [&Buffer; 2], now: &Now, width: usize) -> Result<Step> {
-        multiple(width, GROUP)?;
-        let source = include_str!("shaders/store.wgsl");
-        let groups = (width / GROUP) as u32;
-        let constants = [("WIDTH", width as f64)];
-        self.step("store", source, &constants, &[x, y, now], groups)
+    /// Words that [`Compute::store`] writes for each token.
+    pub fn stored([heads, width]: [usize; 2]) -> usize {
+        heads * (width / 2 + 2)
     }
 
-    /// Softmax attention over every visible token.
-    pub fn attend(
+    /// Puts the keys or values of the new tokens behind all earlier ones, rounded to 16 bits.
+    pub fn store(
         &self,
-        [queries, keys, values, y]: [&Buffer; 4],
+        [x, y]: [&Buffer; 2],
         now: &Now,
-        [heads, shared, width]: [usize; 3],
+        [heads, width]: [usize; 2],
     ) -> Result<Step> {
         multiple(width, 4)?;
+        let source = include_str!("shaders/store.wgsl");
+        let constants = [("HEADS", heads as f64), ("HALF", (width / 2) as f64)];
+        self.step("store", source, &constants, &[x, y, now], heads as u32)
+    }
+
+    /// Numbers of the working space of [`Compute::attend`]: four numbers and a sum of the values for
+    /// each head and part of the tokens.
+    pub fn attend_sums([heads, shared, width]: [usize; 3]) -> usize {
+        ATTEND_GROUPS * 32 * shared / heads * heads * (4 + width)
+    }
+
+    /// Softmax attention of one token over itself and every earlier one. `sums` is working space of
+    /// [`Compute::attend_sums`] numbers.
+    pub fn attend(
+        &self,
+        [queries, keys, values, sums, y]: [&Buffer; 5],
+        now: &Now,
+        [heads, shared, width]: [usize; 3],
+    ) -> Result<[Step; 2]> {
+        multiple(width, 4)?;
+        multiple(32, heads / shared)?;
         let quads = width / 4;
-        let source = include_str!("shaders/attend.wgsl");
-        let source = unroll(source, quads).replace("QUADS", &format!("{quads}u"));
-        let constants = [("HEADS", heads as f64), ("SHARED", shared as f64)];
-        let buffers = [queries, keys, values, y, now];
-        self.step("attend", &source, &constants, &buffers, heads as u32)
+        let parts = ATTEND_GROUPS * 32 * shared / heads;
+        let write = |source| unroll(source, quads).replace("QUADS", &format!("{quads}u"));
+        let source = write(include_str!("shaders/attend.wgsl"));
+        let constants = [
+            ("HEADS", heads as f64),
+            ("SHARED", shared as f64),
+            ("GROUPS", ATTEND_GROUPS as f64),
+        ];
+        let buffers = [queries, keys, values, sums, now];
+        let groups = (shared * ATTEND_GROUPS) as u32;
+        let attend = self.step("attend", &source, &constants, &buffers, groups)?;
+        let source = write(include_str!("shaders/attend_join.wgsl"));
+        let constants = [("PARTS", parts as f64)];
+        let join = self.step("attend", &source, &constants, &[sums, y], heads as u32)?;
+        Ok([attend, join])
     }
 
     /// The same for a step of several tokens.
@@ -211,14 +238,16 @@ mod tests {
     fn attention_matches_the_processor() {
         let gpu = Compute::open().unwrap();
         let (heads, shared, width) = (4, 2, 64);
-        // Several tokens take the other shader too, sixteen in each group.
+        // Several tokens take the other shader, sixteen in each group.
         for (position, tokens, normalized) in [
-            (0usize, 3, true),
+            (0usize, 1, true),
+            (40, 1, false),
+            (5000, 1, true),
+            (0, 3, true),
             (1, 3, true),
             (40, 3, true),
             (40, 3, false),
             (5000, 3, true),
-            (0, 1, true),
             (40, 37, true),
         ] {
             let total = position + tokens;
@@ -248,6 +277,78 @@ mod tests {
             place(&mut new_keys, shared, &key_weight);
             let keys = [&old_keys[..], &new_keys].concat();
             let values = [&old_values[..], &raw_values].concat();
+
+            let input = |values: &[f32]| gpu.values(values).unwrap();
+            let shape = [heads, shared, width];
+            let history = |old: &[f32]| {
+                let buffer = gpu
+                    .numbers(total * Compute::stored([shared, width]))
+                    .unwrap();
+                let step = gpu.store([&input(old), &buffer], &now(&gpu, 0, 0), [shared, width]);
+                gpu.submit(&[(&step.unwrap(), position as u32)]);
+                buffer
+            };
+            // Something to store even if there are no earlier tokens.
+            let old = |values: &[f32]| {
+                if position == 0 {
+                    vec![0.0; 2]
+                } else {
+                    values.to_vec()
+                }
+            };
+            let (key_words, value_words) = (history(&old(&old_keys)), history(&old(&old_values)));
+            let now = now(&gpu, tokens as u32, position as u32);
+            let turns = gpu.values(&rotation.table(total)).unwrap();
+            let weight = |values: &[f32]| normalized.then(|| input(values));
+            let placed = gpu.numbers(raw_queries.len()).unwrap();
+            let placed_keys = gpu.numbers(raw_keys.len()).unwrap();
+            let sums = gpu.numbers(Compute::attend_sums(shape)).unwrap();
+            let y = gpu.numbers(raw_queries.len()).unwrap();
+            let steps = [
+                gpu.heads(
+                    [&input(&raw_queries), &turns, &placed],
+                    weight(&query_weight).as_ref(),
+                    &now,
+                    [heads, width],
+                    1e-5,
+                ),
+                gpu.heads(
+                    [&input(&raw_keys), &turns, &placed_keys],
+                    weight(&key_weight).as_ref(),
+                    &now,
+                    [shared, width],
+                    1e-5,
+                ),
+                gpu.store([&placed_keys, &key_words], &now, [shared, width]),
+                gpu.store([&input(&raw_values), &value_words], &now, [shared, width]),
+            ]
+            .map(Result::unwrap);
+            let past = [&placed, &key_words, &value_words];
+            let one = gpu.attend([past[0], past[1], past[2], &sums, &y], &now, shape);
+            let many = gpu.attend_many([past[0], past[1], past[2], &y], &now, shape);
+            let (one, many) = (one.unwrap(), [many.unwrap()]);
+            let attend = if tokens == 1 { &one[..] } else { &many };
+            let steps = steps.iter().chain(attend);
+            let work: Vec<_> = steps.map(|step| (step, tokens as u32)).collect();
+            let mut actual = vec![0.0; queries.len()];
+            gpu.read(&work, &y, &mut actual).unwrap();
+
+            // The history is rounded to 16 bits. The attention over it is not.
+            let rounded = |words: &Buffer, exact: &[f32]| {
+                let mut packed = vec![0f32; words.size() as usize / 4];
+                gpu.read(&[], words, &mut packed).unwrap();
+                let heads = packed.chunks_exact(width / 2 + 2);
+                let values: Vec<f32> = heads
+                    .flat_map(|head| {
+                        let pairs = head[2..].iter().map(|pair| pair.to_bits() as i32);
+                        pairs.flat_map(|pair| [pair << 16, pair].map(|n| n as f32 * head[0]))
+                    })
+                    .collect();
+                assert_near(&values, exact, 2e-5);
+                values
+            };
+            let keys = rounded(&key_words, &keys);
+            let values = rounded(&value_words, &values);
             let mut expected = vec![0.0; queries.len()];
             for (index, output) in expected.chunks_exact_mut(width).enumerate() {
                 let head = index % heads / (heads / shared);
@@ -265,50 +366,7 @@ mod tests {
                     }
                 }
             }
-
-            let now = now(&gpu, tokens as u32, position as u32);
-            let turns = gpu.values(&rotation.table(total)).unwrap();
-            let history = |old: &[f32]| {
-                let buffer = gpu.numbers(total * shared * width).unwrap();
-                gpu.write(&buffer, old);
-                buffer
-            };
-            let (keys, values) = (history(&old_keys), history(&old_values));
-            let placed = gpu.numbers(raw_queries.len()).unwrap();
-            let y = gpu.numbers(raw_queries.len()).unwrap();
-            let input = |values: &[f32]| gpu.values(values).unwrap();
-            let weight = |values: &[f32]| normalized.then(|| input(values));
-            let steps = [
-                gpu.heads(
-                    [&input(&raw_queries), &turns, &placed],
-                    weight(&query_weight).as_ref(),
-                    &now,
-                    [heads, width],
-                    1e-5,
-                    false,
-                ),
-                gpu.heads(
-                    [&input(&raw_keys), &turns, &keys],
-                    weight(&key_weight).as_ref(),
-                    &now,
-                    [shared, width],
-                    1e-5,
-                    true,
-                ),
-                gpu.store([&input(&raw_values), &values], &now, shared * width),
-                gpu.attend([&placed, &keys, &values, &y], &now, [heads, shared, width]),
-            ]
-            .map(Result::unwrap);
-            let work: Vec<_> = steps.iter().map(|step| (step, tokens as u32)).collect();
-            let mut actual = vec![0.0; expected.len()];
-            gpu.read(&work, &y, &mut actual).unwrap();
-            assert_near(&actual, &expected, 5e-6);
-
-            let y = gpu.numbers(raw_queries.len()).unwrap();
-            let many = gpu.attend_many([&placed, &keys, &values, &y], &now, [heads, shared, width]);
-            gpu.read(&[(&many.unwrap(), tokens as u32)], &y, &mut actual)
-                .unwrap();
-            // One lane adds up all the old tokens, not every 32nd, so rounding adds up too.
+            // With several tokens, one lane adds up all the old ones, so rounding adds up too.
             assert_near(&actual, &expected, 1e-5);
         }
     }

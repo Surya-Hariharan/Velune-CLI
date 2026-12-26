@@ -36,6 +36,16 @@ impl Backend {
         }
     }
 
+    /// Gives memory back if other programs need it. For use between requests, because requests check
+    /// by themselves.
+    pub fn check_memory(&self) -> Result<()> {
+        match self {
+            Self::Layers(_) => Ok(()),
+            #[cfg(feature = "gpu")]
+            Self::Graph(graph) => graph.check_memory(),
+        }
+    }
+
     /// Marks the end of the text as the place to go back to, instead of an earlier one.
     pub fn mark(&self, sequence: &mut Sequence) -> Result<()> {
         match self {

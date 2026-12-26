@@ -175,6 +175,7 @@ def benchmark(args, arm, text, ids):
                 args.model,
                 "--tokens=" + ",".join(map(str, ids)),
                 "--count=64",
+                "--gpu-graph=off",
             ]
             if arm != "default":
                 cmd.append("--memory-mib=" + str(int(arm)))

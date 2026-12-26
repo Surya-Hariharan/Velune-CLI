@@ -172,7 +172,7 @@ mod tests {
         let experts = super::super::experts(&model.layers[2].feed_forward).to_vec();
         let size = expert_bytes(&experts[0]);
         let limits = Limits {
-            reserve_percent: 0,
+            reserve_percent: Some(0),
             most: None,
         };
         let mut store = Store::new(&[experts.len()], [2 * size, size, 0], limits);

@@ -10,7 +10,7 @@ use executor::{Graph, Model};
 use planner::{Limits, Workload};
 
 const LIMITS: Limits = Limits {
-    reserve_percent: 0,
+    reserve_percent: Some(0),
     most: None,
 };
 
@@ -41,7 +41,8 @@ fn assert_close(actual: &[f32], expected: &[f32]) {
     assert_eq!(actual.len(), expected.len());
     let largest = expected.iter().fold(0f32, |a, v| a.max(v.abs()));
     for (i, (a, e)) in actual.iter().zip(expected).enumerate() {
-        assert!((a - e).abs() <= 2e-5 * largest, "{i}: {a} vs {e}");
+        // The attention's history is rounded to 16 bits, which is up to 1.5e-5 of its largest value.
+        assert!((a - e).abs() <= 4e-5 * largest, "{i}: {a} vs {e}");
     }
 }
 

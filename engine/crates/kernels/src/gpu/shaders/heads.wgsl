@@ -1,10 +1,8 @@
 // Normalizes each head, then rotates it to mark the token's position. A number of the first half
 // turns together with one of the second half. PLAIN heads stay as they are and neighbours turn.
-// STORE writes behind the heads of all earlier tokens.
 override HEADS: u32;
 override HALF: u32;
 override EPSILON: f32;
-override STORE: bool;
 override PLAIN: bool;
 @group(0) @binding(0) var<storage, read> x: array<f32>;
 @group(0) @binding(1) var<storage, read> weight: array<f32>;
@@ -22,14 +20,13 @@ fn main(@builtin(workgroup_id) group: vec3<u32>, @builtin(subgroup_invocation_id
     }
     let norm = 1.0 / sqrt(subgroupAdd(sum) / f32(2u * HALF) + EPSILON);
     let scale = select(norm, 1.0, PLAIN);
-    let to = at + select(0u, now.y, STORE) * HEADS * 2u * HALF;
     for (var j = lane; j < HALF; j += 32u) {
         let first = select(j, 2u * j, PLAIN);
         let second = select(HALF + j, 2u * j + 1u, PLAIN);
         let a = x[at + first] * scale * weight[first];
         let b = x[at + second] * scale * weight[second];
         let turn = turns[(now.y + group.y) * HALF + j];
-        y[to + first] = a * turn.x - b * turn.y;
-        y[to + second] = a * turn.y + b * turn.x;
+        y[at + first] = a * turn.x - b * turn.y;
+        y[at + second] = a * turn.y + b * turn.x;
     }
 }

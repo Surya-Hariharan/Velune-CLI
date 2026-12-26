@@ -6,19 +6,25 @@ use sysinfo::{MemoryRefreshKind, ProcessRefreshKind, ProcessesToUpdate, System};
 use crate::mib;
 
 /// What the user allows.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct Limits {
-    /// Part of the computer's memory that always stays free for other programs.
-    pub reserve_percent: u64,
+    /// Part of the computer's memory that always stays free for other programs. By default the
+    /// larger of 15 percent and 3 GiB, because the graph may take everything else.
+    pub reserve_percent: Option<u64>,
     /// The most bytes the whole engine may use.
     pub most: Option<u64>,
 }
 
-impl Default for Limits {
-    fn default() -> Self {
-        Self {
-            reserve_percent: 15,
-            most: None,
+impl Limits {
+    /// Bytes that stay free on a computer with `total` bytes.
+    fn reserve(&self, total: u64) -> Result<u64> {
+        let part = |percent: u64| (u128::from(total) * u128::from(percent) / 100) as u64;
+        match self.reserve_percent {
+            Some(percent) if percent >= 100 => Err(EngineError::invalid_request(
+                "memory reserve must be below 100 percent",
+            )),
+            Some(percent) => Ok(part(percent)),
+            None => Ok(part(15).max(3 << 30)),
         }
     }
 }
@@ -57,13 +63,8 @@ impl Memory {
 
     /// Negative when the resident process exceeds its cap or the system reserve is gone.
     pub fn headroom(&self, limits: &Limits) -> Result<i128> {
-        if limits.reserve_percent >= 100 {
-            return Err(EngineError::invalid_request(
-                "memory reserve must be below 100 percent",
-            ));
-        }
-        let keep = i128::from(self.total) * i128::from(limits.reserve_percent) / 100;
-        let host = i128::from(self.free.min(self.total)) - keep;
+        let keep = limits.reserve(self.total)?;
+        let host = i128::from(self.free.min(self.total)) - i128::from(keep);
         let process = i128::from(limits.most.unwrap_or(u64::MAX)) - i128::from(self.used_by_engine);
         Ok(host.min(process))
     }
@@ -72,14 +73,13 @@ impl Memory {
     pub fn available(&self, limits: &Limits) -> Result<u64> {
         let available = self.headroom(limits)?;
         if available <= 0 {
-            let keep = (u128::from(self.total) * u128::from(limits.reserve_percent) / 100) as u64;
             return Err(EngineError::new(
                 ErrorCode::DoesNotFit,
                 format!(
                     "no memory may be used: {} MiB are free, {} MiB must stay free, \
                      the engine uses {} MiB",
                     mib(self.free),
-                    mib(keep),
+                    mib(limits.reserve(self.total)?),
                     mib(self.used_by_engine)
                 ),
             ));

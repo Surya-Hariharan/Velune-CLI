@@ -401,7 +401,7 @@ mod tests {
             count as u64 * size,
             size,
             Limits {
-                reserve_percent: 10,
+                reserve_percent: Some(10),
                 most: None,
             },
         )
@@ -546,7 +546,7 @@ mod tests {
             3 * size,
             size,
             Limits {
-                reserve_percent: 10,
+                reserve_percent: Some(10),
                 most: None,
             },
         )

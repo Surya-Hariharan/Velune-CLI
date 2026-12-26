@@ -416,7 +416,7 @@ The executor checks the model's plan on load and enforces its context, step and 
 owns one active sequence. Drop that sequence before creating another. Separate loaded instances cannot exchange
 sequence state, even when they use the same file.
 
-`--memory-mib` sets a process budget and `--reserve-percent` requests free host memory (default 15%).
+`--memory-mib` sets a process budget and `--reserve-percent` requests free host memory (default 15%, and at least 3 GiB).
 The CPU engine samples memory at layer and expert boundaries, at most once per 250 ms during normal execution.
 It can reduce the expert cache and return `DOES_NOT_FIT` if there is insufficient headroom after eviction.
 These are sampled controls. A large allocation, slow read or other process can still cause temporary overruns.
@@ -452,43 +452,49 @@ cache removals under pressure or to make room. The OS may serve these reads from
 
 ### The whole model as a GPU graph
 
-`--gpu-graph=on` runs every step of a mixture-of-experts model (LFM2, Qwen3 or Llama) on the graphics card. Build with
-`cargo build --release --locked --features gpu`. The graph is off by default and needs a card with 32-lane subgroups
-(NVIDIA) and Vulkan. Only LFM2 has been compared with a real model. Qwen3 and Llama were checked with small random models.
+`--gpu-graph` runs every step of a mixture-of-experts model (LFM2, Qwen3 or Llama) on the graphics card. Build with
+`cargo build --release --locked --features gpu`. It needs a card with 32-lane subgroups (NVIDIA) and Vulkan. With `auto`,
+the default, the engine uses the graph if the card and the model are suitable, and the processor otherwise. `on` makes
+that an error, and `off` always uses the processor. The `ready` line of a worker says which it is (`mode`) and why
+(`mode_reason`). Only LFM2 has been compared with a real model. Qwen3 and Llama were checked with small random models.
 
 ```powershell
-& $exe predict $blob --tokens=1,2,3 --count=8 --gpu-graph=on
+& $exe predict $blob --tokens=1,2,3 --count=8
 ```
 
 The weights get the card's free memory, except the 15% of the card that stays free and an allowance for history, scratch
 space and the driver. `--gpu-mib` can lower this limit. It is required if the card's free memory cannot be read, and is
-refused without the graph. What is left after all other weights becomes slots for experts:
+refused with `--gpu-graph=off`. What is left after all other weights becomes slots for experts:
 
 - **Every expert has a slot** (`lfm2.5:8b` from about 4,920 MiB): all weights load at the start, and a token is one
   submission.
 - **Some have** (`lfm2.5:24b`): the host reads the router's scores in each layer. For a single token, the card runs the
   experts that have a slot, and the processor runs the others at the same time. In a prompt, every expert runs on the
   card, and missing ones replace those used least.
-- **Less than one slot in each layer, or another kind of model**: a message on standard error says why, and the whole
-  model runs on the processor.
+- **Less than one slot in each layer, or another kind of model**: with `auto`, a message on standard error says why, and
+  the whole model runs on the processor.
 
 Experts without a slot are kept in RAM, as many as `--memory-mib` and `--reserve-percent` allow. Without `--memory-mib`, that
-is all free RAM except the reserve, if there are enough experts to fill it. The rest are read from the file each time, so
-more RAM means more speed. An expert that is used often moves to the card. While the engine works, it checks once per second
-and gives RAM back if other programs need it. An idle worker keeps its RAM until it exits.
+is all free RAM except the reserve, if there are enough experts to fill it. The rest are read from the file each time. Free
+RAM also helps the engine without being given to it, because Windows keeps parts of the file there. An expert that is used often moves to the card. The engine
+checks once per second while it works, and every five seconds while it waits, and gives RAM back if other programs need it.
 
 ```powershell
-& $exe predict $blob --tokens=1,2,3 --count=8 --gpu-graph=on --gpu-mib=3000 --memory-mib=1900
+& $exe predict $blob --tokens=1,2,3 --count=8 --gpu-mib=3000 --memory-mib=1900
 ```
 
 `--prefetch` does not change the graph. In its statistics, `device_hits` are experts found on the card, the other `hits`
 were in RAM, and `misses` came from the file. A model with every expert on the card counts one hit for each expert and
 token.
 
-Results differ from the processor's in the last bits, because sums run in another order. On prompts of up to 512 tokens the
-ten best log-probabilities stayed within 0.0001. In longer texts two experts can score so nearly the same that the last bit
-decides between them, and the results then move apart, by up to 0.8 in local comparisons. With the same experts chosen,
-they stayed within 0.0001 at 2,048 tokens too.
+The history of the attention layers is stored in 16 bits, which halves its memory. On 2,227 places in real text, 99.2% of
+the next tokens stayed the same as with 32 bits. After such a change, `crates/executor/tests/same_next_token.rs` compares
+a build with an earlier one.
+
+Results also differ from the processor's in the last bits, because sums run in another order. With a 32-bit history, the ten
+best log-probabilities stayed within 0.0001 on prompts of up to 512 tokens. In longer texts two experts can score so nearly
+the same that the last bit decides between them, and the results then move apart, by up to 0.8 in local comparisons. With
+the same experts chosen, they stayed within 0.0001 at 2,048 tokens too.
 
 The first run of a newly built program loads about 9 seconds slower, once, when it opens the card. Leave that run out of
 measurements.
@@ -560,9 +566,9 @@ If a client disconnects during a streamed answer, the bridge cancels the request
 conversation. The bridge notices this only when it sends the next piece of text, so not while a long prompt is read. A
 request without `"stream":true` runs to its end.
 
-The bridge forwards optional `--threads 4` and `--prefetch 2` to the worker. With a GPU build, `--gpu-graph` runs the
-model on the card, and `--gpu-mib 5000` lowers the limit for its weights. These settings apply at worker startup and
-cannot be changed by individual chat requests.
+The bridge forwards optional `--threads 4` and `--prefetch 2` to the worker. With a GPU build, the model runs on the card if
+possible. `--gpu-graph off` prevents that, and `--gpu-mib 5000` lowers the limit for its weights. These settings apply at
+worker startup and cannot be changed by individual chat requests.
 
 ### Comparing local runtimes
 
@@ -587,7 +593,7 @@ Within it the lowest median energy wins. Missing counters, fewer than three roun
 output IDs, fallback or incomplete runs disqualify a setting. The default must qualify too.
 
 To apply a result at startup, pass `--tuning path/to/selection.json` to `tools/chat_server.py`
-with the same explicit memory budget and settings, without `--gpu-graph`. The bridge checks the binary hash, model
+with the same explicit memory budget and settings, and `--gpu-graph off`. The bridge checks the binary hash, model
 filename, size and modification time, CPU count and budgets before applying a thread or reader
 count. A null selection leaves the defaults intact. Recalibrate after changing hardware or power
 mode. These measurements cover fresh predictions and may differ from sustained chat workloads.

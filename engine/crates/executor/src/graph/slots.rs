@@ -15,7 +15,7 @@ use families::ExpertSpec;
 use kernels::gpu::resident::{Awake, Buffer, Compute, Job, Step, Table, Uploader, Work};
 use rayon::prelude::*;
 
-use super::load::{Part, READERS, stream, whole};
+use super::load::{Part, READERS, stream, stream_beside, whole};
 use super::store::Store;
 use crate::expert_cache::{ExpertId, ExpertStats};
 use crate::feed_forward;
@@ -245,49 +245,56 @@ impl Slots {
             // into a slot after its group was submitted takes effect after the group.
             let (mut busy, mut waiting) = (Vec::new(), Vec::new());
             let absent = self.absent(missing, shared);
-            for &expert in missing.iter().filter(|expert| !absent.contains(expert)) {
-                let (slot, _) = self.least_used(shared.store, &busy)?;
-                self.move_to(slot, expert, shared)?;
-                busy.push(slot);
+            // Those in the store move to the card whenever the drive has nothing ready.
+            let mut stored = missing.to_vec();
+            stored.retain(|expert| !absent.contains(expert));
+            let stored_ids: Vec<ExpertId> = stored.iter().map(|&e| (self.layer, e)).collect();
+            let mut stored = stored.into_iter();
+            let mut slots = vec![None; absent.len()];
+            let mut left = vec![3; absent.len()];
+            let readers = shared.readers;
+            let reads = stream_beside(readers, &self.parts(&absent), |next| {
+                let slot = if let Some((part, bytes)) = next {
+                    let (index, matrix) = (part.matrix / 3, part.matrix % 3);
+                    let expert = absent[index];
+                    let id = (self.layer, expert);
+                    let slot = match slots[index] {
+                        Some(slot) => slot,
+                        None => {
+                            let (slot, _) = self.least_used(shared.store, &busy)?;
+                            // Empty until every part has arrived, in case a read fails.
+                            self.empty(slot, shared.stats);
+                            busy.push(slot);
+                            let (spec, score) = (&self.experts[expert], shared.store.score(id));
+                            shared.store.admit(id, spec, score, &stored_ids);
+                            *slots[index].insert(slot)
+                        }
+                    };
+                    self.upload([slot, matrix], &bytes, shared.uploader, shared.stats)?;
+                    let tensor = tensors(&self.experts[expert])[matrix];
+                    shared.store.fill(id, matrix, tensor, bytes)?;
+                    left[index] -= 1;
+                    if left[index] > 0 {
+                        return Ok(true);
+                    }
+                    self.holds[slot] = Some(expert);
+                    slot
+                } else {
+                    let Some(expert) = stored.next() else {
+                        return Ok(false);
+                    };
+                    let (slot, _) = self.least_used(shared.store, &busy)?;
+                    self.move_to(slot, expert, shared)?;
+                    busy.push(slot);
+                    slot
+                };
                 waiting.push(slot);
                 if waiting.len() == GROUP {
                     self.run_group(shared.gpu, steps, uses, &waiting);
-                    busy.clear();
+                    busy.retain(|slot| !waiting.contains(slot));
                     waiting.clear();
                 }
-            }
-            let mut slots = vec![None; absent.len()];
-            let mut left = vec![3; absent.len()];
-            let reads = stream(shared.readers, &self.parts(&absent), |part, bytes| {
-                let (index, matrix) = (part.matrix / 3, part.matrix % 3);
-                let expert = absent[index];
-                let id = (self.layer, expert);
-                let slot = match slots[index] {
-                    Some(slot) => slot,
-                    None => {
-                        let (slot, _) = self.least_used(shared.store, &busy)?;
-                        // Empty until every part has arrived, in case a read fails.
-                        self.empty(slot, shared.stats);
-                        busy.push(slot);
-                        let score = shared.store.score(id);
-                        shared.store.admit(id, &self.experts[expert], score, &[]);
-                        *slots[index].insert(slot)
-                    }
-                };
-                self.upload([slot, matrix], &bytes, shared.uploader, shared.stats)?;
-                let tensor = tensors(&self.experts[expert])[matrix];
-                shared.store.fill(id, matrix, tensor, bytes)?;
-                left[index] -= 1;
-                if left[index] == 0 {
-                    self.holds[slot] = Some(expert);
-                    waiting.push(slot);
-                    if waiting.len() == GROUP {
-                        self.run_group(shared.gpu, steps, uses, &waiting);
-                        busy.retain(|slot| !waiting.contains(slot));
-                        waiting.clear();
-                    }
-                }
-                Ok(())
+                Ok(true)
             })?;
             shared.stats.add_reads(&reads);
             self.run_group(shared.gpu, steps, uses, &waiting);

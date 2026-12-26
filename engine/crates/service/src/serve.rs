@@ -5,8 +5,8 @@ use std::io::{self, BufRead, Read, Write};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, SyncSender};
-use std::time::Duration;
+use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
+use std::time::{Duration, Instant};
 
 use contracts::{EngineError, Result};
 use serde_json::{Value, json};
@@ -15,6 +15,10 @@ use crate::chat::Chat;
 use crate::predict::Runtime;
 
 const MAX_LINE: u64 = 1 << 20;
+/// The worker ends after this long without a request.
+const EXPIRES: Duration = Duration::from_secs(300);
+/// Between two looks at the computer's memory without a request.
+const IDLE_CHECK: Duration = Duration::from_secs(5);
 
 /// A line, and the flag that stops its answer.
 type Request = (Vec<u8>, Arc<AtomicBool>);
@@ -100,7 +104,16 @@ pub fn run(path: &Path, args: &[&str], chat: bool) -> Result<()> {
     // One request in flight, at most one waiting in the reader. Expire idle weights.
     let (tx, rx) = mpsc::sync_channel(0);
     std::thread::Builder::new().spawn(move || requests(tx))?;
-    while let Ok(record) = rx.recv_timeout(Duration::from_secs(300)) {
+    let mut idle = Instant::now();
+    loop {
+        let record = match rx.recv_timeout(IDLE_CHECK) {
+            Ok(record) => record,
+            Err(RecvTimeoutError::Timeout) if idle.elapsed() < EXPIRES => {
+                worker.model.check_memory()?;
+                continue;
+            }
+            Err(_) => return Ok(()),
+        };
         let (line, stop) = record?;
         let response = match &mut chat {
             Some(chat) if line.len() as u64 <= MAX_LINE => chat.answer(&line, stop, &mut output),
@@ -111,6 +124,6 @@ pub fn run(path: &Path, args: &[&str], chat: bool) -> Result<()> {
         });
         writeln!(output, "{response}")?;
         output.flush()?;
+        idle = Instant::now();
     }
-    Ok(())
 }

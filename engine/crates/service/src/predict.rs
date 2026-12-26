@@ -28,8 +28,16 @@ struct Options {
     gpu_mib: Option<u32>,
     threads: Option<usize>,
     prefetch: usize,
-    /// Run the whole model as one graph on the GPU.
-    graph: bool,
+    graph: GraphMode,
+}
+
+/// Whether the whole model runs as one graph on the GPU.
+#[derive(Clone, Copy, PartialEq)]
+enum GraphMode {
+    /// If this build, the card and the model allow it.
+    Auto,
+    On,
+    Off,
 }
 
 pub fn predict(path: &Path, args: &[&str]) -> Result<String> {
@@ -43,6 +51,8 @@ pub(crate) struct Runtime {
     pub(crate) model: Backend,
     pub(crate) tokenizer: Option<crate::tokenizer::Tokenizer>,
     device: Option<String>,
+    /// Why the model runs where it does.
+    reason: String,
     available: u64,
     load_seconds: f64,
 }
@@ -75,8 +85,13 @@ impl Runtime {
             None
         };
         let available = Memory::measure()?.available(&limits)?;
+        #[cfg_attr(not(feature = "gpu"), allow(unused_mut))]
+        let mut reason = match options.graph {
+            GraphMode::Off => "--gpu-graph=off".to_owned(),
+            _ => "this build has no GPU support".to_owned(),
+        };
         #[cfg(feature = "gpu")]
-        if options.graph {
+        if options.graph != GraphMode::Off {
             let most = options.gpu_mib.map(|mib| u64::from(mib) << 20);
             let workload = planner::Workload {
                 context: capacity as u64,
@@ -96,14 +111,20 @@ impl Runtime {
                         tokenizer,
                         available,
                         device: Some(graph.device()),
+                        reason: match options.graph {
+                            GraphMode::On => "--gpu-graph=on".to_owned(),
+                            _ => "the card and the model are suitable".to_owned(),
+                        },
                         model: Backend::Graph(graph),
                         load_seconds: started.elapsed().as_secs_f64(),
                     });
                 }
                 Err(error)
-                    if matches!(error.code, ErrorCode::DoesNotFit | ErrorCode::Unsupported) =>
+                    if options.graph == GraphMode::Auto
+                        && matches!(error.code, ErrorCode::DoesNotFit | ErrorCode::Unsupported) =>
                 {
                     eprintln!("The GPU graph is not used: {error}");
+                    reason = error.to_string();
                 }
                 Err(error) => return Err(error),
             }
@@ -134,6 +155,7 @@ impl Runtime {
             tokenizer,
             model: Backend::Layers(model),
             device: None,
+            reason,
             available,
             load_seconds,
         })
@@ -146,6 +168,8 @@ impl Runtime {
             "threads": self.model.plan().workload.threads,
             "device_memory": device_memory(&self.model.expert_stats()),
             "device": self.device,
+            "mode": if self.device.is_some() { "gpu-graph" } else { "processor" },
+            "mode_reason": self.reason,
             "load_seconds": self.load_seconds
         })
     }
@@ -328,7 +352,7 @@ impl Options {
             gpu_mib: None,
             threads: None,
             prefetch: 1,
-            graph: false,
+            graph: GraphMode::Auto,
         };
         for arg in args {
             match arg.split_once('=') {
@@ -337,8 +361,9 @@ impl Options {
                 }
                 Some(("--count", count)) if !server => options.count = number(count)?,
                 Some(("--threads", n)) => options.threads = Some(number(n)?),
-                Some(("--gpu-graph", "on")) => options.graph = true,
-                Some(("--gpu-graph", "off")) => options.graph = false,
+                Some(("--gpu-graph", "auto")) => options.graph = GraphMode::Auto,
+                Some(("--gpu-graph", "on")) => options.graph = GraphMode::On,
+                Some(("--gpu-graph", "off")) => options.graph = GraphMode::Off,
                 Some(("--prefetch", value)) => {
                     options.prefetch = match value {
                         "off" => 0,
@@ -356,7 +381,7 @@ impl Options {
                     options.limits.most = Some(u64::from(number::<u32>(mib)?) << 20);
                 }
                 Some(("--reserve-percent", percent)) => {
-                    options.limits.reserve_percent = number(percent)?;
+                    options.limits.reserve_percent = Some(number(percent)?);
                 }
                 _ => {
                     return Err(EngineError::invalid_request(format!(
@@ -365,12 +390,12 @@ impl Options {
                 }
             }
         }
-        if options.gpu_mib.is_some() && !options.graph {
+        if options.gpu_mib.is_some() && options.graph == GraphMode::Off {
             return Err(EngineError::invalid_request(
-                "--gpu-mib requires --gpu-graph=on",
+                "--gpu-mib cannot be used with --gpu-graph=off",
             ));
         }
-        if options.graph && !cfg!(feature = "gpu") {
+        if options.graph == GraphMode::On && !cfg!(feature = "gpu") {
             return Err(EngineError::unsupported("rebuild with --features gpu"));
         }
         if !server && options.tokens.is_empty() {

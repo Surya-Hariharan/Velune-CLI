@@ -107,7 +107,7 @@ def ask_server(args) -> dict[str, dict]:
 
 
 def ask_engine(args, tokens: list[int]) -> dict:
-    command = [args.engine, "predict", args.model, *args.engine_option]
+    command = [args.engine, "predict", args.model, "--gpu-graph=off", *args.engine_option]
     command += ["--tokens=" + ",".join(map(str, tokens)), f"--count={args.count}"]
     result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8")
     if result.returncode:

@@ -56,7 +56,7 @@ fn check_residual(model: fixtures::GgufWriter) -> Result<()> {
         file,
         plan,
         planner::Limits {
-            reserve_percent: 0,
+            reserve_percent: Some(0),
             most: None,
         },
     )?;

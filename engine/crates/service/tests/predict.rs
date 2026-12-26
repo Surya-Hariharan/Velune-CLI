@@ -8,6 +8,7 @@ fn predict(count: u32) -> Value {
         .args([
             "--tokens=1,2,3",
             "--reserve-percent=0",
+            "--gpu-graph=off",
             &format!("--count={count}"),
         ])
         .output()
@@ -76,7 +77,7 @@ fn the_graph_needs_a_gpu_build() {
 #[test]
 #[ignore = "requires a discrete GPU"]
 fn a_model_the_graph_cannot_run_is_still_answered() {
-    for options in [&["--gpu-graph=on"][..], &["--gpu-graph=on", "--gpu-mib=64"]] {
+    let run = |options: &[&str]| {
         let result = Command::new(env!("CARGO_BIN_EXE_velune-engine"))
             .arg("predict")
             .arg(fixtures::tiny_model())
@@ -85,6 +86,13 @@ fn a_model_the_graph_cannot_run_is_still_answered() {
             .output()
             .unwrap();
         let error = String::from_utf8_lossy(&result.stderr).into_owned();
+        (result, error)
+    };
+    // Unless the graph was asked for.
+    let (result, error) = run(&["--gpu-graph=on"]);
+    assert!(!result.status.success(), "{error}");
+    for options in [&[][..], &["--gpu-graph=auto", "--gpu-mib=64"]] {
+        let (result, error) = run(options);
         assert!(error.contains("The GPU graph is not used"), "{error}");
         let answer: Value = serde_json::from_slice(&result.stdout).unwrap();
         assert_eq!(answer["generated"], serde_json::json!([6, 30]));

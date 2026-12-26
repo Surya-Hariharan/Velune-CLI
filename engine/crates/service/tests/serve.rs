@@ -7,7 +7,7 @@ fn requests_share_weights_but_never_sequence_state() {
     let mut child = Command::new(env!("CARGO_BIN_EXE_velune-engine"))
         .arg("serve-tokens")
         .arg(fixtures::tiny_model())
-        .args(["--context=12", "--reserve-percent=0"])
+        .args(["--context=12", "--reserve-percent=0", "--gpu-graph=off"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -34,6 +34,8 @@ fn requests_share_weights_but_never_sequence_state() {
         .collect();
     assert_eq!(lines.len(), 7);
     assert_eq!(lines[0]["ready"], true);
+    assert_eq!(lines[0]["mode"], "processor");
+    assert_eq!(lines[0]["mode_reason"], "--gpu-graph=off");
     assert_eq!(lines[1]["generated"], json!([6, 30]));
     for line in &lines[2..6] {
         assert!(line["error"]["code"].is_string());

@@ -259,7 +259,12 @@ def main():
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--context", type=int, default=2048)
     parser.add_argument("--memory-mib", type=int, default=3000)
-    parser.add_argument("--gpu-graph", action="store_true", help="Run the model on the GPU")
+    parser.add_argument(
+        "--gpu-graph",
+        choices=["auto", "on", "off"],
+        default="auto",
+        help="Run the model on the GPU (auto: if the card and the model are suitable)",
+    )
     parser.add_argument("--gpu-mib", type=int, default=0, help="Lower the limit for GPU weights")
     parser.add_argument("--threads", type=int)
     parser.add_argument("--prefetch", choices=["off", "on", "1", "2", "3", "4"])
@@ -267,6 +272,8 @@ def main():
         "--tuning", type=Path, help="Local selection.json from a matching benchmark"
     )
     args = parser.parse_args()
+    if args.tuning and args.gpu_graph != "off":
+        parser.error("--tuning is measured on the processor, so it needs --gpu-graph off")
     if args.tuning:
         from energy import apply_selection
 
@@ -281,10 +288,8 @@ def main():
         )
     if not 0 <= args.gpu_mib < 2**32:
         parser.error("GPU budget must be a nonnegative 32-bit integer")
-    if args.gpu_mib and not args.gpu_graph:
-        parser.error("--gpu-mib requires --gpu-graph")
-    if args.tuning and args.gpu_graph:
-        parser.error("--tuning is measured without the GPU, so it cannot be used with --gpu-graph")
+    if args.gpu_mib and args.gpu_graph == "off":
+        parser.error("--gpu-mib cannot be used with --gpu-graph off")
     if args.threads is not None and args.threads < 1:
         parser.error("--threads must be positive")
     command = [
@@ -293,11 +298,10 @@ def main():
         str(args.model.resolve(strict=True)),
         f"--context={args.context}",
         f"--memory-mib={args.memory_mib}",
+        f"--gpu-graph={args.gpu_graph}",
     ]
     if args.gpu_mib:
         command.append(f"--gpu-mib={args.gpu_mib}")
-    if args.gpu_graph:
-        command.append("--gpu-graph=on")
     if args.threads is not None:
         command.append(f"--threads={args.threads}")
     if args.prefetch:

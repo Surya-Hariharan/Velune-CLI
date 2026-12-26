@@ -121,17 +121,28 @@ fn the_reserve_stays_free() {
             most,
         })
     };
-    assert_eq!(available(15, None).unwrap(), 16_320_875_725);
-    assert_eq!(available(0, None).unwrap(), 20 * GIB);
+    assert_eq!(available(Some(15), None).unwrap(), 16_320_875_725);
+    assert_eq!(available(Some(0), None).unwrap(), 20 * GIB);
+    // Without a choice, 15 percent or 3 GiB, whichever is more.
+    assert_eq!(available(None, None), available(Some(15), None));
+    let small = Memory {
+        total: 16 * GIB,
+        ..memory
+    };
+    let free = small.available(&Limits::default()).unwrap();
+    assert_eq!(free, 13 * GIB);
     // A limit covers the whole program, so what it uses already counts.
-    assert_eq!(available(15, Some(12 * GIB)).unwrap(), 11 * GIB);
-    assert_eq!(available(15, Some(100 * GIB)).unwrap(), 16_320_875_725);
+    assert_eq!(available(Some(15), Some(12 * GIB)).unwrap(), 11 * GIB);
+    assert_eq!(
+        available(Some(15), Some(100 * GIB)).unwrap(),
+        16_320_875_725
+    );
 
-    for (percent, most) in [(63, None), (15, Some(GIB))] {
+    for (percent, most) in [(Some(63), None), (Some(15), Some(GIB))] {
         let error = available(percent, most).unwrap_err();
         assert_eq!(error.code, ErrorCode::DoesNotFit);
     }
-    let error = available(100, None).unwrap_err();
+    let error = available(Some(100), None).unwrap_err();
     assert_eq!(error.code, ErrorCode::InvalidRequest);
 }
 

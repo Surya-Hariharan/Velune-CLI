@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc;
+use std::sync::mpsc::{self, TryRecvError};
 use std::time::{Duration, Instant};
 
 use artifacts::{Blob, Tensor};
@@ -189,6 +189,19 @@ pub fn stream(
     parts: &[Part],
     mut arrived: impl FnMut(&Part, Vec<u8>) -> Result<()>,
 ) -> Result<Reads> {
+    stream_beside(readers, parts, |next| match next {
+        Some((part, bytes)) => arrived(part, bytes).map(|()| true),
+        None => Ok(false),
+    })
+}
+
+/// The same for a caller with other work. It gets `None` if no part is there yet, and returns
+/// whether it did some of that work. At the end it is asked until nothing is left.
+pub fn stream_beside(
+    readers: &[Blob],
+    parts: &[Part],
+    mut work: impl FnMut(Option<(&Part, Vec<u8>)>) -> Result<bool>,
+) -> Result<Reads> {
     let next = AtomicUsize::new(0);
     let started = Instant::now();
     let mut reads = Reads::default();
@@ -210,16 +223,27 @@ pub fn stream(
             });
         }
         drop(sender);
-        let mut asked = Instant::now();
-        while let Ok(part) = receiver.recv() {
-            let (part, bytes, busy) = part?;
-            reads.waited += asked.elapsed();
+        loop {
+            let next = match receiver.try_recv() {
+                Err(TryRecvError::Empty) => {
+                    if work(None)? {
+                        continue;
+                    }
+                    let asked = Instant::now();
+                    let next = receiver.recv().ok();
+                    reads.waited += asked.elapsed();
+                    next
+                }
+                next => next.ok(),
+            };
+            let Some(next) = next else { break };
+            let (part, bytes, busy) = next?;
             reads.busy += busy;
             reads.bytes += part.bytes;
-            arrived(part, bytes)?;
-            asked = Instant::now();
+            work(Some((part, bytes)))?;
         }
         reads.time = started.elapsed();
+        while work(None)? {}
         Ok(reads)
     })
 }

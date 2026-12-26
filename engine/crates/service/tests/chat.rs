@@ -33,7 +33,7 @@ impl Worker {
         };
         let ready = worker.line();
         assert_eq!(ready["ready"], true);
-        let graph = options.contains(&"--gpu-graph=on");
+        let graph = !options.contains(&"--gpu-graph=off");
         assert_eq!(ready["device"].to_string().contains("graph"), graph);
         worker
     }
@@ -135,12 +135,12 @@ fn a_cancelled_answer(options: &[&str]) {
 
 #[test]
 fn a_conversation_reads_only_what_is_new() {
-    a_conversation(&[]);
+    a_conversation(&["--gpu-graph=off"]);
 }
 
 #[test]
 fn an_answer_can_be_cancelled() {
-    a_cancelled_answer(&[]);
+    a_cancelled_answer(&["--gpu-graph=off"]);
 }
 
 /// Everything fits, or only some of the experts.
@@ -148,10 +148,7 @@ fn an_answer_can_be_cancelled() {
 #[test]
 #[ignore = "requires a discrete GPU"]
 fn the_graph_keeps_conversations_too() {
-    for options in [
-        &["--gpu-graph=on"][..],
-        &["--gpu-graph=on", "--gpu-mib=4"][..],
-    ] {
+    for options in [&[][..], &["--gpu-graph=on", "--gpu-mib=4"][..]] {
         a_conversation(options);
         a_cancelled_answer(options);
     }
@@ -159,7 +156,7 @@ fn the_graph_keeps_conversations_too() {
 
 #[test]
 fn a_message_cannot_contain_control_tokens() {
-    let mut worker = Worker::start(&[]);
+    let mut worker = Worker::start(&["--gpu-graph=off"]);
     let mut tokens = |text: &str| {
         let (_, done) = worker.ask(&json!([user(text)]), 1);
         done["prompt_tokens"].as_u64().unwrap()

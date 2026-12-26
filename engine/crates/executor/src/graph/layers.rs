@@ -14,14 +14,14 @@ use super::load::{Placement, Tables};
 use super::slots::{Slots, Steps, tensors};
 use crate::weights::load_values;
 
-/// The step for one token, and the one for several.
-pub type Pair = [Step; 2];
+/// The steps for one token, and those for several.
+pub type Pair = [Vec<Step>; 2];
 
 pub struct Layer {
-    /// One list for each turn. They differ only in the state a short convolution reads.
-    pub mixer: [Vec<Pair>; 2],
+    /// One for each turn. They differ only in the state a short convolution reads.
+    pub mixer: [Pair; 2],
     /// The norm, then the dense network or the router.
-    pub feed_forward: Vec<Pair>,
+    pub feed_forward: Pair,
     pub experts: Option<(Steps, RefCell<Slots>)>,
     /// The state a short convolution reads in each turn, then the state at the mark.
     pub states: Option<[Buffer; 3]>,
@@ -109,14 +109,16 @@ pub fn build(
                 }
                 Mixer::ShortConv(conv) => builder.short_conv(conv)?,
             };
-            let mixer = mixer.map(|steps| [vec![norm.clone()], steps].concat());
-            let mut feed_forward = vec![builder.norm(&layer.feed_forward_norm)?];
+            let mixer = mixer.map(|steps| join([norm.clone(), steps]));
+            let norm = builder.norm(&layer.feed_forward_norm)?;
+            let feed_forward;
             let mut experts = None;
             match &layer.feed_forward {
-                FeedForward::Dense(dense) => feed_forward.extend(builder.dense(dense)?),
+                FeedForward::Dense(dense) => feed_forward = join([norm, builder.dense(dense)?]),
                 FeedForward::Routed(routed) => {
                     let (x, y) = (&builder.normed, &builder.routes);
-                    feed_forward.push(builder.product("router", &routed.router, x, y, false)?);
+                    let router = builder.product("router", &routed.router, x, y, false)?;
+                    feed_forward = join([norm, router]);
                     let count = placement.slots[index];
                     let (steps, slots) =
                         builder.experts(index, routed, count, placement.complete)?;
@@ -160,8 +162,8 @@ impl Builder<'_> {
     ) -> Result<Pair> {
         let a = self.tables.get(a)?;
         Ok([
-            self.gpu.plain(label, a, x, y, add)?,
-            self.gpu.eight(label, &[a], [x, y, &self.tokens], add)?,
+            vec![self.gpu.plain(label, a, x, y, add)?],
+            vec![self.gpu.eight(label, &[a], [x, y, &self.tokens], add)?],
         ])
     }
 
@@ -174,18 +176,26 @@ impl Builder<'_> {
         Ok(both(step))
     }
 
-    fn attention(&self, spec: &AttentionSpec, turns: &Buffer) -> Result<Vec<Pair>> {
+    fn attention(&self, spec: &AttentionSpec, turns: &Buffer) -> Result<Pair> {
         let (gpu, now) = (self.gpu, self.now);
         let load = |norm: &Tensor| gpu.values(&load_values(self.blob, norm)?);
         let norms = spec.head_norms.as_ref();
         let query_norm = norms.map(|(query, _)| load(query)).transpose()?;
         let key_norm = norms.map(|(_, key)| load(key)).transpose()?;
         let (heads, shared, width) = (spec.heads, spec.key_value_heads, spec.head_width);
-        let past_keys = gpu.numbers(self.context * shared * width)?;
-        let past_values = gpu.numbers(self.context * shared * width)?;
-        let attended = [&self.queries, &past_keys, &past_values, &self.hidden];
+        let past_keys = gpu.numbers(self.context * Compute::stored([shared, width]))?;
+        let past_values = gpu.numbers(self.context * Compute::stored([shared, width]))?;
         let shape = [heads, shared, width];
-        Ok(vec![
+        // `parts` has the raw queries first, then the new keys, then sums of the attention.
+        let one = [
+            &self.queries,
+            &past_keys,
+            &past_values,
+            &self.parts,
+            &self.hidden,
+        ];
+        let many = [&self.queries, &past_keys, &past_values, &self.hidden];
+        Ok(join([
             self.product("query", &spec.query, &self.normed, &self.parts, false)?,
             self.product("key", &spec.key, &self.normed, &self.keys, false)?,
             self.product("value", &spec.value, &self.normed, &self.values, false)?,
@@ -195,30 +205,28 @@ impl Builder<'_> {
                 now,
                 [heads, width],
                 self.epsilon,
-                false,
             )?),
             both(gpu.heads(
-                [&self.keys, turns, &past_keys],
+                [&self.keys, turns, &self.parts],
                 key_norm.as_ref(),
                 now,
                 [shared, width],
                 self.epsilon,
-                true,
             )?),
-            both(gpu.store([&self.values, &past_values], now, shared * width)?),
+            both(gpu.store([&self.parts, &past_keys], now, [shared, width])?),
+            both(gpu.store([&self.values, &past_values], now, [shared, width])?),
             [
-                gpu.attend(attended, now, shape)?,
-                gpu.attend_many(attended, now, shape)?,
+                gpu.attend(one, now, shape)?.into(),
+                vec![gpu.attend_many(many, now, shape)?],
             ],
             self.product("mixer out", &spec.output, &self.hidden, self.x, true)?,
-        ])
+        ]))
     }
 
-    #[allow(clippy::type_complexity)] // The steps of both turns, and the states.
     fn short_conv(
         &self,
         spec: &families::ShortConvSpec,
-    ) -> Result<([Vec<Pair>; 2], Option<[Buffer; 3]>)> {
+    ) -> Result<([Pair; 2], Option<[Buffer; 3]>)> {
         let gpu = self.gpu;
         let kernel = gpu.values(&load_values(self.blob, &spec.kernel)?)?;
         let size = ((spec.length - 1) * self.width).max(1);
@@ -238,21 +246,21 @@ impl Builder<'_> {
                 [self.width, spec.length],
             )
         };
-        let steps = |conv| vec![input.clone(), both(conv), output.clone()];
+        let steps = |conv| join([input.clone(), both(conv), output.clone()]);
         let turns = [steps(conv(0)?), steps(conv(1)?)];
         Ok((turns, Some(states)))
     }
 
-    fn dense(&self, spec: &DenseSpec) -> Result<[Pair; 2]> {
+    fn dense(&self, spec: &DenseSpec) -> Result<Pair> {
         let gpu = self.gpu;
         let [gate, up] = [self.tables.get(&spec.gate)?, self.tables.get(&spec.up)?];
         let (x, y, tokens) = (&self.normed, &self.hidden, &self.tokens);
         let gated = [
-            gpu.gated("dense in", [gate, up], x, y, tokens)?,
-            gpu.eight("dense in", &[gate, up], [x, y, tokens], false)?,
+            vec![gpu.gated("dense in", [gate, up], x, y, tokens)?],
+            vec![gpu.eight("dense in", &[gate, up], [x, y, tokens], false)?],
         ];
         let down = self.product("dense out", &spec.down, &self.hidden, self.x, true)?;
-        Ok([gated, down])
+        Ok(join([gated, down]))
     }
 
     fn experts(
@@ -311,5 +319,15 @@ impl Builder<'_> {
 
 /// A step that takes any number of tokens.
 fn both(step: Step) -> Pair {
-    [step.clone(), step]
+    [vec![step.clone()], vec![step]]
+}
+
+/// One after another.
+fn join<const N: usize>(pairs: [Pair; N]) -> Pair {
+    let mut all = Pair::default();
+    for [one, several] in pairs {
+        all[0].extend(one);
+        all[1].extend(several);
+    }
+    all
 }
