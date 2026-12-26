@@ -665,11 +665,17 @@ async def _validate_engine(_api_key: str = "") -> ValidationResult:
 
     issue = engine_manager.installation_issue()
     if issue is None:
+        if engine_manager.native_enabled():
+            from velune.providers.native_engine import native_models
+
+            models = [item.model_id for item in await native_models()]
+        else:
+            models = [item["id"] for item in engine_manager.saved_model_list()]
         return ValidationResult(
             "velune-engine",
             ValidationStatus.OK,
             "The Velune engine is installed",
-            models=[item["id"] for item in engine_manager.saved_model_list()],
+            models=models,
         )
     return ValidationResult(
         "velune-engine", ValidationStatus.UNCONFIRMED, f"{issue}. {engine_manager.HOW_TO_GET}"

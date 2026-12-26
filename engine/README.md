@@ -5,8 +5,32 @@ Velune can launch a private local inference server. The design target is to run 
 used weights on a GPU and fetch selected experts from host memory or the original model file.
 
 This folder documents how the engine connects to Velune and holds the source of a **new engine that is being written
-from scratch**. The new engine has an experimental text-only chat worker. Velune still uses its installed provider. Sections 1 to 11 describe the existing
-integration, which works only with an engine that is already installed. See [Source code](#12-source-code).
+from scratch**. Sections 1 to 11 describe the installed provider, which remains the default.
+The Rust worker also connects directly to the CLI. See [Source code](#12-source-code) for build instructions.
+
+## Try native chat and tools
+
+From the repository root, use a trusted GPU build and the project environment.
+
+```powershell
+$env:VELUNE_NATIVE_ENGINE = (Resolve-Path .\engine\target\release\velune-engine.exe).Path
+# Optional when your LFM2 MoE model is already in a registered local Ollama store
+$env:VELUNE_NATIVE_MODEL = (Resolve-Path "D:\Models\my-model.gguf").Path
+.\.venv\Scripts\velune.exe
+```
+
+Choose `/connect velune-engine` and select a model. Discovery checks GGUF metadata without
+starting inference. The first request starts one `serve-chat` process over pipes with
+`--profile=laptop` and up to 4,096 tokens of context. This mode requires a supported GPU and
+the built-in guard. It refuses custom installed-engine `resources.json` policies. Remove the two
+environment variables and restart Velune to return to the installed backend.
+
+The CLI and Python bridge accept OpenAI function tools with auto, required, none or named
+selection. They buffer tool-enabled turns until completion, parse JSON or LFM2 calls and
+validate all arguments against JSON Schema Draft 2020-12 before releasing the batch.
+Use local schema references. The CLI applies its usual permissions. The bridge only returns calls
+to its client. Invalid tool output fails the request. Generation can still produce malformed calls.
+The raw Rust protocol remains text-only.
 
 | | |
 |---|---|

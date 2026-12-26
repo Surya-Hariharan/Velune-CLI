@@ -145,8 +145,31 @@ def _binary() -> Path:
     return engine_home() / "installation" / "bin" / name
 
 
+def native_enabled() -> bool:
+    return bool(os.environ.get("VELUNE_NATIVE_ENGINE"))
+
+
+def native_binary() -> Path:
+    return Path(os.environ["VELUNE_NATIVE_ENGINE"])
+
+
 def installation_issue() -> str | None:
     """Check the native layout without starting a process or probing the GPU."""
+    if native_enabled():
+        binary = native_binary()
+        if (
+            not binary.is_absolute()
+            or not binary.is_file()
+            or not os.access(binary, os.X_OK)
+            or (sys.platform == "win32" and binary.suffix.lower() != ".exe")
+        ):
+            return "Set VELUNE_NATIVE_ENGINE to the absolute path of the trusted Rust executable"
+        try:
+            if resources.ResourcePolicy.read(engine_home()):
+                return "The native laptop profile cannot apply resources.json. Use the installed backend for custom limits"
+        except ProviderConnectionError as exc:
+            return str(exc)
+        return None
     root = engine_home() / "installation"
     if not root.exists():
         return f"The Velune engine is not installed at {root}"
@@ -185,6 +208,10 @@ def is_installed() -> bool:
 
 
 def is_running() -> bool:
+    if native_enabled():
+        from velune.providers.native_engine import worker
+
+        return worker.running()
     return _running is not None and _running.process.poll() is None
 
 
@@ -196,7 +223,11 @@ def energy_window() -> resources.EnergyWindow | None:
 
 
 def strict_resources() -> bool:
-    if _resource_failure or (_running and _running.policy and _running.policy.strict):
+    if (
+        native_enabled()
+        or _resource_failure
+        or (_running and _running.policy and _running.policy.strict)
+    ):
         return True
     try:
         policy = resources.ResourcePolicy.read(engine_home())
@@ -467,6 +498,10 @@ def _loopback_origin(record: str | None) -> str:
 def stop() -> bool:
     """Stop the engine Velune started. True if one was running."""
     global _running
+    if native_enabled():
+        from velune.providers.native_engine import worker
+
+        return worker.stop()
     with _start_lock:
         running, _running = _running, None
         if running is not None:

@@ -108,3 +108,11 @@ def descriptor(item: dict) -> ModelDescriptor:
         is_local=True,
         tags=["local"],
     )
+
+
+def create_provider():
+    if engine_manager.native_enabled():
+        from velune.providers.native_engine import NativeEngineProvider
+
+        return NativeEngineProvider()
+    return VeluneEngineProvider()

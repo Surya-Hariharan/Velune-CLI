@@ -239,9 +239,7 @@ class ProviderRegistry:
         # No base_url: Velune starts this server itself, on a port chosen at that moment.
         self.register_factory(
             "velune-engine",
-            self._provider_factory(
-                "velune.providers.adapters.velune_engine", "VeluneEngineProvider"
-            ),
+            self._provider_factory("velune.providers.adapters.velune_engine", "create_provider"),
         )
 
         # ── Cloud — key resolved via keystore at instantiation time ───
@@ -380,9 +378,12 @@ class ProviderRegistry:
 
         max_concurrent = getattr(self._config, "max_concurrent_requests", 4) or 4
         if provider.provider_id == "velune-engine":
-            from velune.providers.engine_manager import engine_home
+            from velune.providers.engine_manager import engine_home, native_enabled
             from velune.providers.engine_resources import ResourcePolicy
 
+            if native_enabled():
+                # Never repeat a deterministic invalid call or restart after a guard trip.
+                return RetryingProvider(provider, max_concurrent=1, max_attempts=1)
             policy = ResourcePolicy.read(engine_home())
             if policy:
                 max_concurrent = policy.concurrency(max_concurrent)

@@ -33,6 +33,33 @@ async def connect_engine(repl: VeluneREPL) -> None:
             f"[{design.MUTED}]{engine_manager.HOW_TO_GET}[/{design.MUTED}]"
         )
         return
+    if engine_manager.native_enabled():
+        from velune.providers.native_engine import native_models
+
+        local = await native_models()
+        if not local:
+            repl.console.print(
+                "No local LFM2 MoE model found. Set VELUNE_NATIVE_MODEL to an absolute GGUF path."
+            )
+            return
+        picked = await single_select(
+            "Choose a local model",
+            [
+                Option(m.model_id, m.display_name, f"{m.context_length} tokens, laptop profile")
+                for m in local
+            ],
+            filterable=True,
+            palette=True,
+            frame_title="Velune Engine",
+        )
+        if picked in (BACK, CANCEL):
+            return
+        selected = next(m for m in local if m.model_id == picked)
+        registry = repl._require("runtime.model_registry", "model registry")
+        if registry is not None:
+            registry.register(selected)
+            await activate_model(repl, selected)
+        return
     try:
         connection = await run_with_status(
             engine_manager.ensure_running(),

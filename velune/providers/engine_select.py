@@ -131,6 +131,15 @@ async def engine_choice(model: ModelDescriptor, path: Path) -> EngineChoice:
 
     if issue := engine_manager.installation_issue():
         return EngineChoice(reason=issue)
+    if engine_manager.native_enabled():
+        import asyncio
+
+        from velune.providers.native_engine import catalog
+
+        for found, blob in await asyncio.to_thread(catalog):
+            if blob == path.resolve() and found.display_name == model.model_id:
+                return EngineChoice(found)
+        return EngineChoice(reason="Native chat requires a registered LFM2 MoE GGUF")
     try:
         async with EngineModels(await engine_manager.ensure_running()) as engine:
             found, reason = await engine.model_for_file(path)
