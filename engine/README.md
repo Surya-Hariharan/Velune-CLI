@@ -15,7 +15,7 @@ integration, which works only with an engine that is already installed. See [Sou
 | Download | None yet. Velune only uses an engine that is already installed |
 | Provider ID | `velune-engine` |
 | Previously reported end-to-end test | `inkling-2-mini` only |
-| Speed against Ollama | Not measured |
+| Speed against Ollama | Installed engine: not measured. New source: slower, with less RAM. See [Measured against Ollama](#measured-against-ollama) |
 | Attribution | See [NOTICE](../NOTICE) |
 
 **Contents:** [Scope](#1-scope-local-ollama-moe-models-only) · [Requirements](#2-requirements) ·
@@ -312,7 +312,7 @@ While a policy is active, Velune checks memory about once a second. If free memo
 | `moe_ids` includes catalog models, and `with_ollama_roots` keeps non-Ollama folders | Models from outside Ollama can be listed | Keep only files in Ollama stores |
 | A GGUF header that takes over 3 seconds to read counts as "not MoE", and that answer is kept until cache eviction, a file change or restart | A model on a slow or sleeping drive goes to Ollama without a reason, even in strict mode | Do not remember failed reads, and report them |
 | Installation help points to missing build sources | New users cannot install the engine | Correct the help and provide verified release artifacts or reproducible source builds |
-| No speed or memory comparison with Ollama | The benefit is unproven | Measure first-token time, tokens per second, RAM and VRAM on the same models |
+| No speed or memory comparison of the installed engine with Ollama | Its benefit is unproven. Only the new source has been [measured](#measured-against-ollama) | Measure first-token time, tokens per second, RAM and VRAM on the same models |
 | Only one model tested end to end | Other models may be listed but fail or run slowly | Test each supported architecture with chat and tool calls |
 
 Being listed, or reported as fitting, does not show that a model runs at a useful speed.
@@ -366,7 +366,7 @@ A Rust workspace. Each crate has one job and may only use the crates above it in
 | [families](crates/families/src) | Describes a model: layers, sizes and tensors. One file for each model family |
 | [planner](crates/planner/src) | Decides how much memory each part may use, before anything is loaded |
 | [kernels](crates/kernels/src) | Arithmetic: unpacks weights, multiplies matrices, activations |
-| [executor](crates/executor/src) | Runs the CPU model with optional GPU expert projections |
+| [executor](crates/executor/src) | Runs the model: as a graph on the graphics card, or on the processor |
 | [service](crates/service/src) | The `velune-engine` program |
 | [fixtures](crates/fixtures/src) | Writes small model files for tests only |
 
@@ -626,6 +626,22 @@ Compare warm results only, from one session: the first request to a server and o
 `tools/compare_total.py` times a whole answer from a cold start, in turn with Ollama: loading, reading the prompt and
 generating. It empties the file cache before each run by reading another large file. `python tools/compare_total.py --help`
 lists the options. A model larger than the free memory can bring the computer to a halt under Ollama, so save your work.
+
+### Measured against Ollama
+
+One laptop (RTX 4060 Laptop with 8 GB, 16 GB of RAM), December 2026, `lfm2.5:8b` with every expert on the card. Most figures
+come from one or two runs, and the two programs were measured in different sessions, so treat them as approximate.
+
+| | Ollama | This engine |
+|---|---:|---:|
+| Generation, short history | 185 tokens/s | 129 tokens/s |
+| Generation after 29,904 tokens | 123 tokens/s | 109 tokens/s |
+| Reading a prompt of 1,793 tokens | 6,000 tokens/s | 1,015 tokens/s |
+| Loading, cold | 6.7 s | 4.1 s |
+| Highest RAM of the process | 1,006 MiB | 247 MiB |
+
+The RAM figures leave out the operating system's file cache. `lfm2.5:24b`, which does not fit on this card, has not been compared
+with Ollama under equal conditions.
 
 ### Finding the cause of an error
 
