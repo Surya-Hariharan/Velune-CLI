@@ -355,3 +355,66 @@ async def test_discovery_uses_the_last_list_without_starting_the_engine(engine):
 
 def test_a_large_model_gets_time_to_load():
     assert RetryingProvider(VeluneEngineProvider())._first_chunk_timeout_s == 900.0
+
+
+def test_experimental_chat_stream_options_are_handled_by_bridge():
+    from socketserver import TCPServer
+    from threading import Thread
+
+    from engine.tools.chat_server import handler
+
+    seen = []
+
+    class Worker:
+        def events(self, body):
+            seen.append(json.loads(body))
+            yield {"delta": "ok"}
+            yield {
+                "done": True,
+                "finish_reason": "stop",
+                "prompt_tokens": 5,
+                "completion_tokens": 2,
+            }
+
+    request = {
+        "model": "test",
+        "messages": [{"role": "user", "content": "hello"}],
+        "temperature": 0.3,
+        "top_p": 0.9,
+        "stop": ["END"],
+        "stream": True,
+    }
+    with TCPServer(("127.0.0.1", 0), handler(Worker(), b"test", "test")) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_address[1]}/v1/chat/completions"
+            with httpx.Client(headers={"Authorization": "Bearer test"}, trust_env=False) as client:
+                for enabled in (True, False):
+                    body = {**request, "stream_options": {"include_usage": enabled}}
+                    response = client.post(url, json=body)
+                    assert response.status_code == 200
+                    events = [
+                        line[6:] for line in response.iter_lines() if line.startswith("data: ")
+                    ]
+                    assert events[-1] == "[DONE]"
+                    chunks = [json.loads(event) for event in events[:-1]]
+                    if enabled:
+                        usage = chunks.pop()
+                        assert usage["choices"] == []
+                        assert usage["usage"] == {
+                            "prompt_tokens": 5,
+                            "completion_tokens": 2,
+                            "total_tokens": 7,
+                        }
+                    assert chunks[-1]["choices"][0]["finish_reason"] == "stop"
+                    assert seen[-1] == {
+                        k: v for k, v in request.items() if k not in ("model", "stream")
+                    }
+                for options in ({"include_usage": "true"}, {"unknown": True}, None):
+                    body = {**request, "stream_options": options}
+                    assert client.post(url, json=body).status_code == 400
+                assert len(seen) == 2
+        finally:
+            server.shutdown()
+            thread.join()

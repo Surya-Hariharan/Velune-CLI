@@ -571,10 +571,27 @@ code is never executed. Tokenizer and template parity still require validation.
 
 Send one line after readiness. Each response line contains a text delta, an error or a final
 `done` record with token counts. Supply the complete history on each request. An optional system
-message may precede alternating user and assistant messages ending with the user. Only greedy text
-is supported. Tool calls, images and unsupported sampling options are rejected. Template delimiters
+message may precede alternating user and assistant messages ending with the user. Chat defaults to greedy text.
+Tool calls, images and unknown options are rejected. Template delimiters
 inside messages are read as plain text. The request limit is 1 MiB. Use explicit context and
 completion limits.
+
+For a repeatable sampled request on the same build and backend, send a seed.
+
+```json
+{"messages":[{"role":"user","content":"Suggest a test."}],"max_tokens":64,"temperature":0.3,"top_p":0.9,"seed":42,"repetition_penalty":1.05,"stop":["<END>"]}
+```
+
+| Chat field | Default | Effect |
+|---|---|---|
+| `temperature` | 0 | 0 to 2. Zero chooses the highest score after penalties. |
+| `top_p` | 1 | 0 to 1. Sample from the smallest set reaching this probability mass. Zero is greedy. |
+| `seed` | Random | Unsigned 64-bit integer. The random sequence restarts on each request. |
+| `repetition_penalty` | 1 | 1 to 2. Penalize each distinct token in the last 64 prompt and output tokens once per step. |
+| `stop` | None | One string or a list of one to four. Each is 1–256 UTF-8 bytes. Stop text is withheld even across tokens. |
+
+The completion count includes sampled tokens that triggered a stop. These options apply to
+`serve-chat` and its HTTP bridge. Token benchmarks remain greedy.
 
 The worker keeps the newest conversation. If a request continues it, only the new part is read, and
 `reused_tokens` in the `done` record says how much was kept. The line `{"cancel":true}` stops the
@@ -590,7 +607,9 @@ python tools/chat_server.py --engine $exe --model $blob --alias local-lfm2 --con
 
 Use an Authorization bearer header with the same credential on `GET /v1/models` and
 `POST /v1/chat/completions`. Include `"model":"local-lfm2"` in the HTTP request and set
-`"stream":true` for server-sent events. The bridge accepts one request at a time and starts a fresh
+`"stream":true` for server-sent events. Add `"stream_options":{"include_usage":true}` to a streaming
+request for a final usage-only chunk before `[DONE]`. For guarded GPU chat, launch the bridge
+with `--gpu-graph on --gpu-guard on`. The bridge accepts one request at a time and starts a fresh
 worker after idle expiry. It does not implement the installed provider's management endpoints.
 Keep the installed provider in place while evaluating this separate bridge.
 

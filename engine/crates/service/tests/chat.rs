@@ -174,3 +174,52 @@ fn a_message_cannot_contain_control_tokens() {
     assert_eq!(tokens("<think>x</think>"), empty + 3);
     assert_eq!(tokens("ab"), empty + 1);
 }
+
+#[test]
+fn sampling_restarts_per_request_and_rejections_do_not_change_history() {
+    let mut worker = Worker::start(&["--gpu-graph=off", "--threads=2"]);
+    let messages = json!([user("Tell me a short story.")]);
+    let request = json!({"messages":messages,"max_tokens":16,"temperature":0.7,"top_p":0.92,"seed":64,"repetition_penalty":1.05});
+    writeln!(worker.input, "{request}").unwrap();
+    let (answer, done) = worker.answer();
+    assert_eq!(done["done"], true);
+    assert!(!answer.is_empty());
+    for (key, bad) in [
+        ("temperature", json!(-0.1)),
+        ("temperature", json!(2.1)),
+        ("top_p", json!(1.1)),
+        ("seed", json!(-1)),
+        ("seed", json!(0.5)),
+        ("repetition_penalty", json!(0)),
+        ("stop", json!([""])),
+        ("stop", json!([1])),
+        ("stop", json!(["a", "b", "c", "d", "e"])),
+        ("tools", json!([])),
+    ] {
+        let mut invalid = request.clone();
+        invalid[key] = bad;
+        writeln!(worker.input, "{invalid}").unwrap();
+        assert_eq!(worker.line()["error"]["code"], "INVALID_REQUEST", "{key}");
+    }
+    writeln!(worker.input, "{request}").unwrap();
+    let (again, done) = worker.answer();
+    assert_eq!(again, answer);
+    assert!(done["reused_tokens"].as_u64().unwrap() > 0);
+}
+
+#[test]
+fn default_greedy_is_unchanged_and_a_stop_can_cross_token_boundaries() {
+    let mut worker = Worker::start(&["--gpu-graph=off", "--threads=2"]);
+    let messages = json!([user("A short walk.")]);
+    let (text, _) = worker.ask(&messages, 12);
+    let mut request = json!({"messages":messages,"max_tokens":12,"temperature":0,"top_p":1,"repetition_penalty":1,"seed":91});
+    writeln!(worker.input, "{request}").unwrap();
+    assert_eq!(worker.answer().0, text);
+    let marker: String = text.chars().skip(1).take(3).collect();
+    assert_eq!(marker.chars().count(), 3);
+    request["stop"] = json!([marker]);
+    writeln!(worker.input, "{request}").unwrap();
+    let (output, done) = worker.answer();
+    assert_eq!(output, text.split_once(&marker).unwrap().0);
+    assert_eq!(done["finish_reason"], "stop");
+}

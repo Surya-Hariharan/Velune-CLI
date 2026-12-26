@@ -154,6 +154,18 @@ def handler(worker, secret, alias):
                 stream = request.pop("stream", False)
                 if not isinstance(stream, bool):
                     raise ValueError
+                include_usage = False
+                if "stream_options" in request:
+                    options = request.pop("stream_options")
+                    if (
+                        not stream
+                        or not isinstance(options, dict)
+                        or set(options) - {"include_usage"}
+                    ):
+                        raise ValueError
+                    include_usage = options.get("include_usage", False)
+                    if not isinstance(include_usage, bool):
+                        raise ValueError
                 body = (
                     json.dumps(request, ensure_ascii=False, separators=(",", ":")).encode() + b"\n"
                 )
@@ -163,7 +175,7 @@ def handler(worker, secret, alias):
                 self.reply(400, {"error": {"message": "Invalid request or model"}})
                 return
             try:
-                self.respond(body, stream)
+                self.respond(body, stream, include_usage)
             except (OSError, ValueError, RecursionError):
                 # A disconnected client must never leave output for the next request.
                 worker.cancel()
@@ -174,7 +186,7 @@ def handler(worker, secret, alias):
             self.wfile.write(b"data: " + json.dumps(event).encode() + b"\n\n")
             self.wfile.flush()
 
-        def respond(self, body, stream):
+        def respond(self, body, stream, include_usage):
             common = {
                 "id": "chatcmpl-" + uuid.uuid4().hex,
                 "created": int(time.time()),
@@ -216,12 +228,26 @@ def handler(worker, secret, alias):
                         fragments.append(event["delta"])
                 elif event.get("done"):
                     reason = event["finish_reason"]
+                    prompt = event["prompt_tokens"]
+                    count = event["completion_tokens"]
+                    usage = {
+                        "prompt_tokens": prompt,
+                        "completion_tokens": count,
+                        "total_tokens": prompt + count,
+                    }
                     if stream:
                         self.sse(chunk({}, reason))
+                        if include_usage:
+                            self.sse(
+                                {
+                                    **common,
+                                    "object": "chat.completion.chunk",
+                                    "choices": [],
+                                    "usage": usage,
+                                }
+                            )
                         self.wfile.write(b"data: [DONE]\n\n")
                     else:
-                        prompt = event["prompt_tokens"]
-                        count = event["completion_tokens"]
                         self.reply(
                             200,
                             {
@@ -237,11 +263,7 @@ def handler(worker, secret, alias):
                                         "finish_reason": reason,
                                     }
                                 ],
-                                "usage": {
-                                    "prompt_tokens": prompt,
-                                    "completion_tokens": count,
-                                    "total_tokens": prompt + count,
-                                },
+                                "usage": usage,
                             },
                         )
                     return
@@ -265,6 +287,9 @@ def main():
         default="auto",
         help="Run the model on the GPU (auto: if the card and the model are suitable)",
     )
+    parser.add_argument(
+        "--gpu-guard", choices=["on", "off"], default="off", help="Enable GPU thermal pacing"
+    )
     parser.add_argument("--gpu-mib", type=int, default=0, help="Lower the limit for GPU weights")
     parser.add_argument("--threads", type=int)
     parser.add_argument("--prefetch", choices=["off", "on", "1", "2", "3", "4"])
@@ -272,6 +297,8 @@ def main():
         "--tuning", type=Path, help="Local selection.json from a matching benchmark"
     )
     args = parser.parse_args()
+    if args.gpu_guard == "on" and args.gpu_graph != "on":
+        parser.error("--gpu-guard on requires --gpu-graph on")
     if args.tuning and args.gpu_graph != "off":
         parser.error("--tuning is measured on the processor, so it needs --gpu-graph off")
     if args.tuning:
@@ -300,6 +327,8 @@ def main():
         f"--memory-mib={args.memory_mib}",
         f"--gpu-graph={args.gpu_graph}",
     ]
+    if args.gpu_guard == "on":
+        command.append("--gpu-guard=on")
     if args.gpu_mib:
         command.append(f"--gpu-mib={args.gpu_mib}")
     if args.threads is not None:

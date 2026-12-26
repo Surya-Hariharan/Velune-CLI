@@ -2,7 +2,7 @@
 //!
 //! The model keeps what it has read. A request that continues the conversation reads only what is
 //! new.
-use crate::{backend::Backend, predict::Runtime, tokenizer::Tokenizer};
+use crate::{backend::Backend, predict::Runtime, sampling::Sampler, tokenizer::Tokenizer};
 use contracts::{EngineError, ErrorCode, Result};
 use executor::Sequence;
 use serde_json::{Value, json};
@@ -11,9 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 fn invalid() -> EngineError {
-    EngineError::invalid_request(
-        "expected text messages, optional max_tokens and greedy temperature",
-    )
+    EngineError::invalid_request("expected text messages and supported chat options")
 }
 
 fn prompt(tokenizer: &Tokenizer, request: &Value, capacity: usize) -> Result<Vec<u32>> {
@@ -50,6 +48,53 @@ fn prompt(tokenizer: &Tokenizer, request: &Value, capacity: usize) -> Result<Vec
         return Err(too_long());
     }
     Ok(tokens)
+}
+
+fn stops(request: &Value) -> Result<Vec<&[u8]>> {
+    let bad =
+        || EngineError::invalid_request("stop must be one to four strings of 1 to 256 bytes each");
+    let Some(value) = request.get("stop") else {
+        return Ok(Vec::new());
+    };
+    let list = match value {
+        Value::String(_) => std::slice::from_ref(value),
+        Value::Array(values) if (1..=4).contains(&values.len()) => values.as_slice(),
+        _ => return Err(bad()),
+    };
+    list.iter()
+        .map(|v| {
+            v.as_str()
+                .filter(|s| (1..=256).contains(&s.len()))
+                .map(str::as_bytes)
+                .ok_or_else(bad)
+        })
+        .collect()
+}
+
+/// Stop before the earliest complete marker. Keep a possible prefix private
+/// until the next token proves whether it belongs to the answer.
+fn visible(bytes: &[u8], stops: &[&[u8]], final_piece: bool) -> (usize, bool) {
+    if let Some(end) = stops
+        .iter()
+        .filter_map(|s| bytes.windows(s.len()).position(|w| w == *s))
+        .min()
+    {
+        return (end, true);
+    }
+    if final_piece {
+        return (bytes.len(), false);
+    }
+    let mut n = match std::str::from_utf8(bytes) {
+        Err(e) if e.error_len().is_none() => e.valid_up_to(),
+        _ => bytes.len(),
+    };
+    for stop in stops {
+        let max = bytes.len().min(stop.len() - 1);
+        if let Some(k) = (1..=max).rev().find(|&k| bytes.ends_with(&stop[..k])) {
+            n = n.min(bytes.len() - k);
+        }
+    }
+    (n, false)
 }
 
 fn too_long() -> EngineError {
@@ -108,17 +153,22 @@ impl<'a> Chat<'a> {
         output: &mut impl Write,
     ) -> Result<String> {
         let request: Value = serde_json::from_slice(line).map_err(|_| invalid())?;
-        if request
-            .as_object()
-            .ok_or_else(invalid)?
-            .keys()
-            .any(|k| !matches!(k.as_str(), "messages" | "max_tokens" | "temperature"))
-            || request
-                .get("temperature")
-                .is_some_and(|v| v.as_f64() != Some(0.0))
-        {
+        if request.as_object().ok_or_else(invalid)?.keys().any(|k| {
+            !matches!(
+                k.as_str(),
+                "messages"
+                    | "max_tokens"
+                    | "temperature"
+                    | "top_p"
+                    | "seed"
+                    | "repetition_penalty"
+                    | "stop"
+            )
+        }) {
             return Err(invalid());
         }
+        let sampler = Sampler::parse(&request)?;
+        let stops = stops(&request)?;
         let capacity = self.model.plan().workload.context as usize;
         let tokens = prompt(self.tokenizer, &request, capacity)?;
         let remaining = capacity - tokens.len();
@@ -135,7 +185,7 @@ impl<'a> Chat<'a> {
         }
         let reused = self.resume(&tokens, stop)?;
         let mut generated = 0;
-        let reason = match self.generate(&tokens, count, &mut generated, output) {
+        let reason = match self.generate(&tokens, count, &mut generated, output, sampler, &stops) {
             Err(error) if error.code == ErrorCode::Cancelled => "cancelled",
             reason => reason?,
         };
@@ -176,6 +226,8 @@ impl<'a> Chat<'a> {
         count: usize,
         generated: &mut usize,
         output: &mut impl Write,
+        mut sampler: Sampler,
+        stops: &[&[u8]],
     ) -> Result<&'static str> {
         let (before, last) = prompt.split_at(prompt.len() - 1);
         let new = &before[self.read.len()..];
@@ -190,22 +242,20 @@ impl<'a> Chat<'a> {
         let mut scores = self.advance(last)?;
         let mut pending = Vec::new();
         loop {
-            let id = kernels::top_k(&scores, 1)[0] as u32;
+            let id = sampler.choose(&mut scores, &self.read);
             *generated += 1;
             let ended = id == self.tokenizer.eos || id == self.tokenizer.end;
             if !ended {
                 pending.extend_from_slice(self.tokenizer.piece(id));
             }
-            if ended || *generated == count {
-                emit(output, &String::from_utf8_lossy(&pending))?;
-                return Ok(if ended { "stop" } else { "length" });
-            }
-            // Keep only an incomplete UTF-8 suffix for the next token.
-            let n = match std::str::from_utf8(&pending) {
-                Err(e) if e.error_len().is_none() => e.valid_up_to(),
-                _ => pending.len(),
-            };
+            let (n, matched) = visible(&pending, stops, ended || *generated == count);
             emit(output, &String::from_utf8_lossy(&pending[..n]))?;
+            if matched || ended {
+                return Ok("stop");
+            }
+            if *generated == count {
+                return Ok("length");
+            }
             pending.drain(..n);
             scores = self.advance(&[id])?;
         }
@@ -221,7 +271,19 @@ impl<'a> Chat<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::kept;
+    use super::{kept, visible};
+
+    #[test]
+    fn stops_keep_split_utf8_and_never_leak_a_marker() {
+        let markers: &[&[u8]] = &[b"STOP", b"END"];
+        assert_eq!(visible(b"xST", markers, false), (1, false));
+        assert_eq!(visible(b"ST", markers, true), (2, false));
+        assert_eq!(visible(b"STill", markers, false), (5, false));
+        assert_eq!(visible(b"xENDSTOP", markers, true), (1, true));
+        let symbol = "☀".as_bytes();
+        assert_eq!(visible(&symbol[..2], &[symbol], false), (0, false));
+        assert_eq!(visible(symbol, &[symbol], false), (0, true));
+    }
 
     #[test]
     fn a_text_continues_at_its_end_or_its_mark() {

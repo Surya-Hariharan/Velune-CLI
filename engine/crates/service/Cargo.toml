@@ -13,6 +13,7 @@ families.workspace = true
 kernels.workspace = true
 planner.workspace = true
 rayon.workspace = true
+fastrand = "2"
 regex = "1"
 serde_json.workspace = true
 

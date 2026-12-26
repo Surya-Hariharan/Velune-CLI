@@ -4,6 +4,7 @@ mod backend;
 mod chat;
 mod inspect;
 mod predict;
+mod sampling;
 mod serve;
 mod tokenizer;
 
@@ -20,7 +21,7 @@ Commands:
   version --json    Print the version and what this build can do
   inspect <file>    Print what a GGUF model file contains
   serve-chat <file> --context=<n> [memory and GPU options]
-                    Stream greedy LFM2 text responses on private JSON lines.
+                    Stream greedy or sampled LFM2 text responses on private JSON lines.
   serve-tokens <file> --context=<n> [memory and GPU options]
                     Serve a sequence of JSON requests on private standard input and output.
   predict <file> --tokens=1,2,3 [--count=<n>] [--memory-mib=<n>] [--reserve-percent=<n>] [--threads=<n>] [--prefetch=off|on|1..4] [--gpu-graph=auto|on|off] [--gpu-guard=on|off] [--gpu-mib=<n>]
