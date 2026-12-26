@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import uuid
@@ -113,6 +114,61 @@ def _history(messages: Any, instruction: str) -> list[dict[str, str]]:
     return output
 
 
+_START = "<|tool_call_start|>"
+_END = "<|tool_call_end|>"
+
+
+def _literal(node: ast.AST) -> Any:
+    """Read JSON-compatible literals from LFM2 syntax without evaluating expressions."""
+    if isinstance(node, ast.Constant) and (
+        node.value is None or type(node.value) in (str, bool, int, float)
+    ):
+        return node.value
+    if (
+        isinstance(node, ast.UnaryOp)
+        and isinstance(node.op, ast.USub)
+        and isinstance(node.operand, ast.Constant)
+        and type(node.operand.value) in (int, float)
+    ):
+        return -node.operand.value
+    if isinstance(node, ast.List):
+        return [_literal(child) for child in node.elts]
+    if isinstance(node, ast.Dict):
+        pairs = []
+        for key, value in zip(node.keys, node.values, strict=True):
+            if not isinstance(key, ast.Constant) or not isinstance(key.value, str):
+                raise ValueError("Expected string keys")
+            pairs.append((key.value, _literal(value)))
+        return _unique(pairs)
+    raise ValueError("Expected literal tool arguments")
+
+
+def _lfm_calls(text: str) -> dict[str, Any]:
+    if not text.startswith(_START) or not text.endswith(_END):
+        raise ValueError("Incomplete LFM2 tool response")
+    source = text[len(_START) : -len(_END)].strip()
+    if not source.startswith("[") or not source.endswith("]") or len(source) > 65536:
+        raise ValueError("Expected a list of LFM2 calls")
+    try:
+        root = ast.parse(source, mode="eval").body
+    except SyntaxError as exc:
+        raise ValueError("Invalid LFM2 tool response") from exc
+    if not isinstance(root, ast.List):
+        raise ValueError("Expected a tool list")
+    calls = []
+    for item in root.elts:
+        if not isinstance(item, ast.Call) or not isinstance(item.func, ast.Name) or item.args:
+            raise ValueError("Expected a named function with keyword arguments")
+        pairs = []
+        for arg in item.keywords:
+            if arg.arg is None:
+                raise ValueError("Argument unpacking is unsupported")
+            pairs.append((arg.arg, _literal(arg.value)))
+        calls.append({"name": item.func.id, "arguments": _unique(pairs)})
+    compact(calls).encode()
+    return {"tool_calls": calls}
+
+
 class ToolTurn:
     """Validate the entire response before exposing any call to the tool loop."""
 
@@ -178,11 +234,17 @@ class ToolTurn:
             if not end:
                 raise ValueError("Incomplete reasoning")
             text = text.strip()
-        if not self.required and '"tool_calls"' not in text and not text.startswith("{"):
+        native = _START in text or _END in text
+        if (
+            not native
+            and not self.required
+            and '"tool_calls"' not in text
+            and not text.startswith("{")
+        ):
             return text, []
         if reason != "stop":
             raise ValueError("Incomplete tool response")
-        data = _parse(text)
+        data = _lfm_calls(text) if native else _parse(text)
         if not isinstance(data, dict) or "tool_calls" not in data:
             if not self.required:
                 return text, []

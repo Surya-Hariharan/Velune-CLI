@@ -153,3 +153,27 @@ def test_bridge(stream):
         finally:
             server.shutdown()
             thread.join()
+
+
+def test_lfm2_call():
+    text = "<|tool_call_start|>[weather(city='Paris')]<|tool_call_end|>"
+    _, calls = ToolTurn(request()).finish(text, "stop")
+    assert calls[0].arguments == {"city": "Paris"}
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "weather(city=run())",
+        "foo.weather(city='Paris')",
+        "weather(city='Rome',city='Paris')",
+        "weather(**{})",
+        "weather(city='Madrid')",
+        "weather('Paris')",
+        "weather(city={'key':1,'key':2})",
+    ],
+)
+def test_lfm2_rejects_invalid(source):
+    text = f"<|tool_call_start|>[{source}]<|tool_call_end|>"
+    with pytest.raises(ValueError):
+        ToolTurn(request()).finish(text, "stop")
