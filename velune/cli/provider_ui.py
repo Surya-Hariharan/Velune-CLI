@@ -29,6 +29,7 @@ revoked key as "configured".
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import TYPE_CHECKING
 
@@ -37,6 +38,7 @@ from velune.cli.interactive import (
     BACK,
     CANCEL,
     Option,
+    host,
     run_with_status,
     single_select,
     text_input,
@@ -107,6 +109,11 @@ _FAILURE_HINTS: dict[ValidationStatus, str] = {
 }
 
 
+#: A local provider's badge until it answers: that takes up to half a second when it is not
+#: running, so the picker opens without waiting for it.
+_CHECKING = "checking…"
+
+
 def _is_local(pid: str) -> bool:
     meta = catalog.get(pid)
     return meta is not None and not meta.requires_key
@@ -132,8 +139,17 @@ def _local_status(pid: str) -> str:
     return "unknown"
 
 
+async def _fill_status(row: Option) -> None:
+    """Ask a local provider whether it is running and show the answer on its open row."""
+    status = await asyncio.to_thread(_local_status, row.id)
+    row.badge = status
+    row.badge_style = design.OK if status == "running" else design.MUTED
+    if (panel := host.active()) is not None:
+        panel.refresh()
+
+
 def _row(pid: str) -> Option:
-    """One provider row, badged with its live credential or liveness state."""
+    """One provider row, badged with its credential state (cloud) or ``_CHECKING`` (local)."""
     from velune.providers.connections import disconnected
 
     meta = catalog.get(pid)
@@ -151,10 +167,13 @@ def _row(pid: str) -> Option:
         )
 
     if _is_local(pid):
-        status = _local_status(pid)
-        style = design.OK if status == "running" else design.MUTED
         return Option(
-            id=pid, label=label, meta=desc, group="Local", badge=status, badge_style=style
+            id=pid,
+            label=label,
+            meta=desc,
+            group="Local",
+            badge=_CHECKING,
+            badge_style=design.MUTED,
         )
 
     badge, style = _STATE_BADGE[verification_state(pid)]
@@ -215,14 +234,19 @@ class ProviderPalette:
     async def _flow_add(self) -> None:
         rows = [_row(p.id) for p in catalog.list_local_providers_alphabetical()]
         rows += [_row(p.id) for p in catalog.list_cloud_providers_alphabetical()]
-        pid = await single_select(
-            "Add Provider",
-            rows,
-            subtitle="Local models need no key — pick one to find its models",
-            filterable=True,
-            palette=True,
-            frame_title="Connect provider",
-        )
+        checks = [asyncio.create_task(_fill_status(r)) for r in rows if r.badge == _CHECKING]
+        try:
+            pid = await single_select(
+                "Add Provider",
+                rows,
+                subtitle="Local models need no key — pick one to find its models",
+                filterable=True,
+                palette=True,
+                frame_title="Connect provider",
+            )
+        finally:
+            for check in checks:
+                check.cancel()
         if pid in (BACK, CANCEL):
             return
         await self._connect(str(pid))

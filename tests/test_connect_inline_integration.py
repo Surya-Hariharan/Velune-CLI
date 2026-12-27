@@ -15,10 +15,12 @@ flow to work and for /connect to still bypass it, because the routing lives in
 from __future__ import annotations
 
 import asyncio
+import threading
 
 import pytest
 
 from velune.cli.inline_flow import InlineFlow
+from velune.cli.interactive import BACK
 from velune.cli.interactive import host as interactive_host
 from velune.providers.validation import ValidationResult, ValidationStatus
 
@@ -190,3 +192,63 @@ def test_ctrl_c_at_the_key_field_never_saves_a_partial_key(flow, monkeypatch):
 def test_without_a_host_the_helpers_still_run_standalone():
     """velune setup and other non-REPL entry points must be unaffected."""
     assert interactive_host.active() is None
+
+
+@pytest.mark.usefixtures("flow")
+def test_the_picker_opens_before_local_servers_answer(flow, monkeypatch):
+    """A stopped server takes half a second to say so; the screen must not wait for it."""
+    from velune.cli import provider_ui
+
+    answer = threading.Event()
+    monkeypatch.setattr(
+        provider_ui,
+        "_local_status",
+        lambda pid: answer.wait(10) and ("running" if pid == "ollama" else "offline"),
+    )
+    redraws: list[int] = []
+
+    async def _drive():
+        flow.bind(_FakeBuffer(), lambda: redraws.append(1))
+        task = asyncio.ensure_future(
+            provider_ui.ProviderPalette(console=_Console(), container=None).run()
+        )
+        await asyncio.sleep(0)
+        assert flow.is_active()
+        rows = {o.id: o for o in flow._stage._widget.options}
+        assert rows["ollama"].badge == rows["lmstudio"].badge == "checking…"
+
+        before = len(redraws)
+        answer.set()
+        for _ in range(200):
+            if rows["ollama"].badge != "checking…" and rows["lmstudio"].badge != "checking…":
+                break
+            await asyncio.sleep(0.01)
+        assert (rows["ollama"].badge, rows["lmstudio"].badge) == ("running", "offline")
+        assert len(redraws) > before
+        flow._resolve(BACK)
+        await task
+
+    asyncio.run(_drive())
+
+
+@pytest.mark.usefixtures("flow")
+def test_a_late_answer_does_not_touch_the_next_step(flow, monkeypatch):
+    from velune.cli import provider_ui
+
+    answer = threading.Event()
+    monkeypatch.setattr(provider_ui, "_local_status", lambda pid: answer.wait(10) and "running")
+
+    async def _drive():
+        task = asyncio.ensure_future(
+            provider_ui.ProviderPalette(console=_Console(), container=None).run()
+        )
+        await asyncio.sleep(0)
+        rows = flow._stage._widget.options
+        flow._resolve(BACK)
+        await task
+        answer.set()
+        await asyncio.sleep(0.05)
+        assert [o.badge for o in rows if o.id == "ollama"] == ["checking…"]
+        assert not flow.is_active()
+
+    asyncio.run(_drive())

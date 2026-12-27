@@ -301,6 +301,10 @@ class InlineFlow:
         self._buffer = buffer
         self._invalidate = invalidate
 
+    def refresh(self) -> None:
+        """Redraw the open step after its options changed."""
+        self._invalidate()
+
     def is_active(self) -> bool:
         return self._stage is not None
 
