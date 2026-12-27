@@ -14,8 +14,9 @@ from Postman's cloud with the user's API key (``/resource configure postman``).
 
 from __future__ import annotations
 
-import hashlib
+import hmac
 import os
+import secrets
 import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -102,12 +103,17 @@ class PostmanConnector(ResourceConnector):
         self._workspace = Path(workspace).resolve() if workspace else None
         self._transport = transport  # an httpx transport, for tests
         self._error: str | None = None
+        self._verification_key = secrets.token_bytes(32)
         self._verified: bytes | None = None
 
     # ── Lifecycle ────────────────────────────────────────────────────────────
 
     def _key(self) -> str:
         return str((load_resource_secret("postman", "postman") or {}).get("api_key") or "")
+
+    def _verification_tag(self, key: str) -> bytes:
+        """Bind verification to this connector without retaining a reusable key fingerprint."""
+        return hmac.digest(self._verification_key, key.encode("utf-8"), "sha256")
 
     def configuration_problem(self) -> str | None:
         return None if self._key() else _NO_KEY
@@ -119,7 +125,7 @@ class PostmanConnector(ResourceConnector):
             await probe._get("/me", candidate=key)
         except PostmanError as exc:
             return ResourceResult.failure(str(exc), action="connect", code=exc.code, hint=exc.hint)
-        self._verified = probe._verified
+        self._verified = self._verification_tag(key)
         self._error = None
         return ResourceResult.success("connect")
 
@@ -142,7 +148,9 @@ class PostmanConnector(ResourceConnector):
         if self._error:
             state, detail = ResourceState.ERROR, ""
         elif key := self._key():
-            if self._verified == hashlib.sha256(key.encode()).digest():
+            if self._verified is not None and hmac.compare_digest(
+                self._verified, self._verification_tag(key)
+            ):
                 state, detail = ResourceState.CONNECTED, "API key verified"
             else:
                 state, detail = ResourceState.DISCONNECTED, "API key saved, unverified"
@@ -371,7 +379,8 @@ class PostmanConnector(ResourceConnector):
             body = None
         if not isinstance(body, dict):
             raise PostmanError(ErrorCode.ADAPTER_FAILURE, "Postman's answer could not be read.")
-        self._verified = hashlib.sha256(key.encode()).digest()
+        if candidate is None:
+            self._verified = self._verification_tag(key)
         return body
 
 

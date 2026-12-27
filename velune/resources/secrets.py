@@ -45,7 +45,6 @@ def save_resource_secret(resource_type: str, name: str, config: dict[str, Any]) 
     """
     payload = json.dumps(config, separators=(",", ":"))
     save_key(_storage_id(resource_type, name), payload)
-    logger.debug("Stored encrypted config for %s:%s (%d fields)", resource_type, name, len(config))
 
 
 def load_resource_secret(resource_type: str, name: str) -> dict[str, Any] | None:

@@ -294,6 +294,24 @@ def test_missing_parts_and_unusual_requests_do_not_stop_the_import():
     assert "PURGE is not supported" in text and "'empty' (it has no URL)" in text
 
 
+async def test_verified_replacement_must_match_saved_key(postman, monkeypatch):
+    replacement = "candidate-test-key"
+    assert (await postman.verify_key(replacement)).ok
+    assert not postman.status().connected
+    saved = {"api_key": replacement}
+    monkeypatch.setattr(module, "load_resource_secret", lambda *a: saved)
+    assert postman.status().connected
+    saved["api_key"] = KEY
+    assert not postman.status().connected
+
+
+async def test_verification_tags_are_unique_to_each_connector(postman, cloud):
+    other = PostmanConnector(transport=httpx.MockTransport(cloud))
+    assert (await postman.connect()).ok and (await other.connect()).ok
+    assert postman.status().connected and other.status().connected
+    assert postman._verified != other._verified
+
+
 async def test_rejected_replacement_does_not_invalidate_verified_key(postman, cloud):
     assert (await postman.connect()).ok
     cloud.answer = httpx.Response(401)

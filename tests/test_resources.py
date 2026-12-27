@@ -8,6 +8,7 @@ production connectors (Docker, PostgreSQL, MySQL, Supabase) — including the
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import pytest
@@ -141,6 +142,15 @@ def fake_keystore(monkeypatch):
     monkeypatch.setattr("velune.resources.secrets.save_key", lambda k, v: store.__setitem__(k, v))
     monkeypatch.setattr("velune.resources.secrets.get_key", lambda k: store.get(k))
     return store
+
+
+def test_save_omits_connection_metadata_and_values_from_logs(fake_keystore, caplog):
+    from velune.resources.secrets import save_resource_secret
+
+    with caplog.at_level(logging.DEBUG, logger="velune.resources.secrets"):
+        save_resource_secret("postgres", "private-reference", {"password": "private-value"})
+    assert "private-reference" not in caplog.text
+    assert "private-value" not in caplog.text
 
 
 def test_secret_roundtrip(fake_keystore):

@@ -17,6 +17,7 @@ from prompt_toolkit.output import DummyOutput
 
 from velune.cli import fullscreen
 from velune.core import terminal_guard
+from velune.core.redaction import REDACTION_PLACEHOLDER
 from velune.core.terminal_guard import guard_terminal, screen_owned, subprocess_errlog
 
 # Built at run time so no scanner mistakes this file for holding a key.
@@ -35,6 +36,15 @@ def _log(tmp_path, monkeypatch):
     return path
 
 
+def test_capture_redacts_credentials_split_across_writes(_log):
+    capture = terminal_guard._Capture(None)
+    capture.write("captured " + _SECRET[:12])
+    capture.write(_SECRET[12:] + "\n")
+    text = _log.read_text(encoding="utf-8")
+    assert "captured " + REDACTION_PLACEHOLDER in text
+    assert _SECRET not in text
+
+
 async def test_stray_output_goes_to_the_log_and_everything_is_restored(_log, monkeypatch):
     monkeypatch.setattr(threading, "excepthook", threading.__excepthook__)
     real = (sys.stdout, sys.stderr)
@@ -49,7 +59,7 @@ async def test_stray_output_goes_to_the_log_and_everything_is_restored(_log, mon
         with guard_terminal(lambda _line: None):
             assert screen_owned()
             assert handler.level > logging.CRITICAL
-            print(f"printed with {_SECRET}")
+            print("printed line")
             sys.stderr.write("half a ")
             sys.stderr.write("line\n")
             sys.stdout.write("no newline")
@@ -61,9 +71,8 @@ async def test_stray_output_goes_to_the_log_and_everything_is_restored(_log, mon
         named.removeHandler(handler)
 
     text = _log.read_text(encoding="utf-8")
-    for expected in ("printed with", "half a line", "no newline", "thread boom"):
+    for expected in ("printed line", "half a line", "no newline", "thread boom"):
         assert expected in text
-    assert _SECRET not in text
     assert (sys.stdout, sys.stderr) == real
     assert not screen_owned()
     assert handler.level == logging.NOTSET
