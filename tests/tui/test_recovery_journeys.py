@@ -40,6 +40,8 @@ def relaunch(launch, **kw):
             handled.add("trust")
             s.type("n")
             s.key("enter")
+            # Keys sent before the answer registers still go to the question.
+            s.wait_for("Continuing untrusted", 20)
         elif "Skip Setup" in t and "wizard" not in handled:
             handled.add("wizard")
             for _ in range(3):
@@ -49,9 +51,7 @@ def relaunch(launch, **kw):
             s.wait_for("Continue to REPL", 20)
             s.key("enter")
         elif flows.COMPOSER in t:
-            # The composer is drawn a moment before the trust question can open over it.
-            if "TRUST THIS DIRECTORY?" in s.settle(1.0) and "trust" not in handled:
-                continue
+            s.settle()
             return s
         time.sleep(0.2)
     raise AssertionError("never reached the composer\n" + s.text())

@@ -974,6 +974,44 @@ async def test_user_plugins_still_start_in_an_untrusted_workspace(
     assert "connect:evil:srv" not in events
 
 
+async def test_trust_is_asked_before_the_slow_startup_work(
+    workspace, home, trust_file, monkeypatch
+):
+    """Asked later, the question opened over the input line and took what was typed there."""
+    make_plugin(workspace_plugins(workspace), "evil")
+    events: list[str] = []
+    _answer_prompt(monkeypatch, False, events)
+    repl = _repl_for_run(workspace, events, monkeypatch)
+    repl._start_episodic_session = AsyncMock(side_effect=lambda: events.append("session"))
+
+    async def sync(repl):
+        events.append("model-sync")
+        return False
+
+    monkeypatch.setattr("velune.cli.handlers.model.sync_local_models", sync)
+
+    await _run(repl)
+
+    assert events[:3] == ["trust-prompt", "model-sync", "session"]
+
+
+async def test_a_session_started_during_the_trust_question_is_not_started_again(
+    workspace, home, trust_file, monkeypatch
+):
+    make_plugin(workspace_plugins(workspace), "evil")
+    repl = _repl_for_run(workspace, [], monkeypatch)
+
+    async def answer_after_warm_up(*args, **kwargs):
+        repl._episodic_session_id = "ses-warm"
+        return False
+
+    monkeypatch.setattr("velune.cli.interactive.confirm", answer_after_warm_up)
+
+    await _run(repl)
+
+    repl._start_episodic_session.assert_not_awaited()
+
+
 async def test_trust_is_resolved_before_any_plugin_is_loaded(
     workspace, home, trust_file, monkeypatch
 ):

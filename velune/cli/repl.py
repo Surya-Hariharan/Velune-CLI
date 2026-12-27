@@ -982,17 +982,20 @@ class VeluneREPL:
         from velune.cli.handlers.model import sync_local_models
 
         restore_active_model(self)
+        # Asked before anything slow, so the question is in the first frame. Later, it would
+        # open over the input line and take what the user had started to type.
+        trusted = await self._apply_workspace_trust()
         if await sync_local_models(self):
             restore_active_model(self)
         self._warn_if_credentials_unreadable()
-        await self._start_episodic_session()
+        if self._episodic_session_id is None:  # warm-up may finish while the question is open
+            await self._start_episodic_session()
         if resume_session:
             from velune.cli.handlers.session_mgmt import _resume_snapshot
 
             if not await _resume_snapshot(self, resume_session):
                 self.console.print(f"[red]Session '{resume_session}' not found.[/red]")
 
-        trusted = await self._apply_workspace_trust()
         if trusted and not resume_session and self.active_model and not self._conversation:
             await self._resume_last_conversation()
         await self._load_workspace_extensions(trusted)

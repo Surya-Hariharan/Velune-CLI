@@ -60,6 +60,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **The question about trusting a folder no longer takes what you are typing.** At startup it could open a moment after
+  the input line, most often on a slow computer or with Ollama stopped, and your message went into the question. It is
+  now the first thing shown.
 - **Importing a Postman collection no longer drops parts without saying so.** Logins set on a folder, repeated query
   parameters, path variables such as `:id`, variables built from others and JSON bodies with unquoted variables now
   work, and everything left out is listed. Variables that look secret are no longer written to the imported file.
