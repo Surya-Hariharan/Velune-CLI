@@ -1082,6 +1082,11 @@ class FullscreenREPLUI:
         self._queue.put_nowait(text)
         self.invalidate()
 
+    @property
+    def showing_home(self) -> bool:
+        """True while nothing has been written to the conversation yet."""
+        return not self._history_started
+
     def invalidate(self) -> None:
         app = self._app or get_app_or_none()
         if app is not None:

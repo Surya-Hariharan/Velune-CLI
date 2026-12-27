@@ -75,6 +75,17 @@ def test_first_run_wizard_then_home(launch):
     s.snapshot("02_home")
 
 
+def test_home_lists_the_tools_found_on_this_computer(launch, monkeypatch):
+    monkeypatch.setenv("VELUNE_TUI_LOCAL_TOOLS", "invented")
+    s = launch()
+    flows.skip_onboarding(s)
+    s.wait_for("/resource connect", 30)
+    t = s.text()
+    assert "Local-first multi-model AI developer CLI" in t  # the welcome screen stays
+    assert "Docker connected" in t and "MySQL / MariaDB not connected" in t, t
+    assert_clean_frame(s)
+
+
 @pytest.mark.parametrize(
     "rows,cols", [(24, 60), (30, 80), (50, 200)], ids=["24x60", "30x80", "50x200"]
 )

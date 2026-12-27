@@ -37,6 +37,7 @@ from velune.models.registry import model_usable as _model_usable
 
 if TYPE_CHECKING:
     from velune.providers.base import ModelProvider
+    from velune.resources.manager import LocalTool
 
 
 def _report_ui_crash(exc: Exception) -> None:
@@ -174,6 +175,8 @@ class VeluneREPL:
         )
         self._mcp_watch_task: asyncio.Task | None = None
         self._auto_connect_task: asyncio.Task | None = None
+        self._local_tools: list[LocalTool] = []
+        self._local_tools_notice: list[str] = []
         from velune.plugins.manager import PluginManager
 
         self._plugin_manager = PluginManager(
@@ -259,10 +262,12 @@ class VeluneREPL:
             _log.debug("MCP auto-connect error (non-fatal): %s", exc)
 
         try:
+            from velune.cli.handlers.resources import connect_local_tools
+
             # In the background: a daemon that is slow to answer must not delay the prompt.
             self._auto_connect_task = track(
                 asyncio.create_task(
-                    self._resource_manager.auto_connect(trusted=trusted),
+                    connect_local_tools(self, trusted=trusted),
                     name="velune.resource_auto_connect",
                 )
             )
@@ -316,6 +321,7 @@ class VeluneREPL:
         from velune.cli.commands.file_commands import has_workspace_commands
         from velune.cli.ignored_settings import ignored_in
         from velune.plugins.declarative.scanner import has_workspace_plugins
+        from velune.resources.discovery import local_project_databases
 
         container = getattr(self, "container", None)
         config = container.get_optional("runtime.config") if container else None
@@ -328,16 +334,25 @@ class VeluneREPL:
             # A .env counts only when it holds Velune settings.
             or any(i.file.parent.resolve() == workspace.resolve() for i in ignored_in(config))
         )
-        if not has_project_config:
+        # A database in .env is opened by itself, with its password, only once trusted.
+        databases = local_project_databases(workspace)
+        if not has_project_config and not databases:
             return False
 
         from velune.cli import interactive
 
-        self.console.print(
-            f"[yellow]This workspace ({workspace}) is not trusted.[/yellow]\n"
-            "[dim]It contains project-level hook / MCP / provider / slash-command / plugin config "
-            "or settings that can run local commands without asking and redirect API traffic.[/dim]"
-        )
+        self.console.print(f"[yellow]This workspace ({workspace}) is not trusted.[/yellow]")
+        if has_project_config:
+            self.console.print(
+                "[dim]It contains project-level hook / MCP / provider / slash-command / plugin "
+                "config or settings that can run local commands without asking and redirect API "
+                "traffic.[/dim]"
+            )
+        if databases:
+            self.console.print(
+                f"[dim]Its .env names a database on this computer ({', '.join(databases)}). Once "
+                "trusted, Velune connects to it with the password written there.[/dim]"
+            )
         try:
             decision = (
                 await interactive.confirm("Trust this directory?", default=False, docked=True)
@@ -872,6 +887,7 @@ class VeluneREPL:
                 project_type = getattr(self._project_profile, "display_name", None)
 
         entries = list(self._mcp_registry._entries.values())
+        tools = [(t.state == "connected", (t.resource_id, t.name)) for t in self._local_tools]
 
         return HomeState(
             version=__version__,
@@ -886,6 +902,8 @@ class VeluneREPL:
             mcp_total=len(entries),
             providers=cloud,
             local_runtime=local,
+            tools_connected=tuple(tool for connected, tool in tools if connected),
+            tools_found=tuple(tool for connected, tool in tools if not connected),
         )
 
     def _indexed_file_count(self, workspace_path: str) -> int | None:
@@ -981,6 +999,7 @@ class VeluneREPL:
 
         self._start_background_checks()
         from velune.cli.handlers import updates
+        from velune.cli.handlers.resources import show_local_tools_notice
 
         self._interrupts.install()
         try:
@@ -996,6 +1015,7 @@ class VeluneREPL:
                     # Asked here, between prompts, so the question never draws over the
                     # input line. No-op unless the background check found a new release.
                     await updates.maybe_ask(self)
+                    show_local_tools_notice(self)
                     seed = self._pending_prompt_text
                     self._pending_prompt_text = ""
                     if plain:

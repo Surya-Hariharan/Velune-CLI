@@ -200,7 +200,7 @@ _BUILTIN_SUBCOMMANDS: dict[str, tuple[Subcommand, ...]] = {
     ),
     "resource": (
         _S("list", "List known local resources"),
-        _S("discover", "Look for Docker, databases and more on this machine"),
+        _S("discover", "Look for Docker, databases, Postman and more on this machine"),
         _S("configure", "Save credentials for a resource", args_hint="<id>"),
         _S("connect", "Connect a resource", args_hint="<id>"),
         _S("disconnect", "Disconnect a resource", args_hint="<id>"),
@@ -1115,7 +1115,7 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
         SlashCommand(
             name="resource",
             aliases=["resources", "res"],
-            description="Connect and inspect local resources — Docker, PostgreSQL, MySQL, Supabase",
+            description="Connect and inspect resources — Docker, PostgreSQL, MySQL, Supabase, Postman",
             usage="/resource [list|discover|configure <id>|connect <id>|disconnect <id>|status|info <id>]",
             handler=repl._cmd_resource,
             examples=(
@@ -1126,6 +1126,7 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
             ),
             search_terms=(
                 "docker",
+                "postman",
                 "postgres",
                 "postgresql",
                 "mysql",

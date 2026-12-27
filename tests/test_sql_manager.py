@@ -208,7 +208,12 @@ class _Answers:
 
 
 def _repl():
-    manager = SimpleNamespace(discover=lambda: asyncio.sleep(0, result=[]))
+    ok = SimpleNamespace(ok=True)
+    manager = SimpleNamespace(
+        discover=lambda: asyncio.sleep(0, result=[]),
+        disconnect=lambda rid: asyncio.sleep(0),
+        connect=lambda rid, connection: asyncio.sleep(0, result=ok),
+    )
     return SimpleNamespace(
         console=Console(file=io.StringIO(), width=140), _resource_manager=manager
     )

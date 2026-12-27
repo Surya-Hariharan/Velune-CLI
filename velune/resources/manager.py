@@ -23,8 +23,9 @@ import asyncio
 import logging
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from velune.resources.base import (
     Approver,
@@ -39,6 +40,7 @@ from velune.resources.base import (
     ResourceStatus,
     resolve_effective,
 )
+from velune.resources.connections import NamedConnections
 from velune.resources.discovery import scan_workspace
 from velune.resources.ownership import OwnershipLedger
 
@@ -51,6 +53,20 @@ if TYPE_CHECKING:
 ContextFactory = Callable[[], "ToolCallContext | None"]
 
 logger = logging.getLogger("velune.resources.manager")
+
+#: Looked for on every computer, without the user naming them.
+LOCAL_TOOLS = ("docker", "postgres", "mysql", "postman")
+
+
+@dataclass(frozen=True, slots=True)
+class LocalTool:
+    """A tool found on this computer. ``detail`` never contains a password."""
+
+    resource_id: str
+    name: str
+    state: Literal["connected", "needs_setup", "not_connected"]
+    detail: str = ""
+
 
 #: Factory that builds a connector on demand (mirrors ProviderRegistry factories).
 ConnectorFactory = Callable[[], ResourceConnector]
@@ -142,7 +158,7 @@ class ResourceManager:
         self.register("process", lambda: ProcessConnector(registry))
 
     def register_defaults(self) -> None:
-        """Register the built-in connectors (Docker, Postgres, MySQL, Supabase, HTTP).
+        """Register the built-in connectors (Docker, Postgres, MySQL, Supabase, HTTP, Postman).
 
         ``process`` is added too when a job registry is attached.
 
@@ -157,6 +173,7 @@ class ResourceManager:
         self.register("mysql", lambda: self._sql_connector(MySQLConnector, "mysql"))
         self.register("supabase", lambda: self._sql_connector(SupabaseConnector, "supabase"))
         self.register("http", self._http_connector)
+        self.register("postman", self._postman_connector)
         if self._job_registry is not None:
             self.attach_job_registry(self._job_registry)
 
@@ -179,6 +196,15 @@ class ResourceManager:
         from velune.resources.http.connector import HttpConnector
 
         return HttpConnector(config=self._config.get("http"), workspace=self._workspace)
+
+    def _postman_connector(self) -> ResourceConnector:
+        """The Postman integration; it saves imports where the HTTP integration reads them."""
+        from velune.resources.postman.connector import PostmanConnector
+
+        def store() -> Any:
+            return getattr(self.get("http"), "collections", None)
+
+        return PostmanConnector(store=store, workspace=self._workspace)
 
     def set_context_factory(self, factory: ContextFactory | None) -> None:
         """Route authorization through the session's permission gate."""
@@ -231,17 +257,8 @@ class ResourceManager:
         and merges the workspace file scan. Deduplicated so a resource seen both
         live and in config appears once, preferring the live/detailed hint.
         """
-        hints: list[DiscoveryHint] = []
-
-        for rid in self.list_ids():
-            connector = self.get(rid)
-            if connector is None:
-                continue
-            try:
-                hints.extend(await connector.discover())
-            except Exception as exc:  # never let one connector abort discovery
-                logger.debug("Connector '%s' discover() failed: %s", rid, exc)
-
+        found = await asyncio.gather(*(self._discover_one(rid) for rid in self.list_ids()))
+        hints = [hint for part in found for hint in part]
         hints.extend(scan_workspace(self._workspace))
 
         # Dedupe by (resource_id, detail); keep the first (live) occurrence.
@@ -254,6 +271,42 @@ class ResourceManager:
             seen.add(key)
             unique.append(hint)
         return unique
+
+    async def _discover_one(self, resource_id: str) -> list[DiscoveryHint]:
+        connector = self.get(resource_id)
+        if connector is None:
+            return []
+        try:
+            return await connector.discover()
+        except Exception as exc:  # never let one connector abort discovery
+            logger.debug("Connector '%s' discover() failed: %s", resource_id, exc)
+            return []
+
+    async def local_tools(self) -> list[LocalTool]:
+        """What :meth:`auto_connect` left behind: connected, stopped, failed or needs setup.
+
+        A tool that is not on this computer is left out. Nothing remote is contacted.
+        """
+
+        async def look(rid: str) -> LocalTool | None:
+            connector = self.get(rid)
+            if connector is None:
+                return None
+            status, name = connector.status(), connector.display_name
+            if status.connected:
+                return LocalTool(rid, name, "connected", status.detail)
+            found = bool(await self._discover_one(rid))
+            if connector.configuration_problem():
+                return LocalTool(rid, name, "needs_setup") if found else None
+            if status.error and (found or rid != "docker"):
+                return LocalTool(rid, name, "not_connected", status.error)
+            return LocalTool(rid, name, "not_connected", "found, not connected") if found else None
+
+        from velune.providers.crypto import unattended
+
+        with unattended():
+            tools = await asyncio.gather(*(look(rid) for rid in LOCAL_TOOLS))
+        return [tool for tool in tools if tool is not None]
 
     def auto_connect_targets(self) -> list[str]:
         """Connector ids whose config sets ``auto_connect: true`` and are enabled."""
@@ -293,8 +346,8 @@ class ResourceManager:
 
     # ── Lifecycle ────────────────────────────────────────────────────────────
 
-    async def connect(self, resource_id: str) -> ResourceResult:
-        """Connect the named resource. Structured result — never raises."""
+    async def connect(self, resource_id: str, connection: str = "") -> ResourceResult:
+        """Connect the named resource (a database: one *connection* of it). Never raises."""
         connector = self.get(resource_id)
         if connector is None:
             return _finish(
@@ -305,10 +358,17 @@ class ResourceManager:
                 ),
                 resource_id,
             )
-        return await self._connect(resource_id, connector, only_if_needed=False)
+        return await self._connect(
+            resource_id, connector, only_if_needed=False, connection=connection
+        )
 
     async def _connect(
-        self, resource_id: str, connector: ResourceConnector, *, only_if_needed: bool
+        self,
+        resource_id: str,
+        connector: ResourceConnector,
+        *,
+        only_if_needed: bool,
+        connection: str = "",
     ) -> ResourceResult:
         # The state check and the connect happen under one per-resource lock,
         # so concurrent callers never open two sessions.
@@ -316,7 +376,8 @@ class ResourceManager:
             if only_if_needed and _safe_state(connector) is ResourceState.CONNECTED:
                 return _finish(ResourceResult.success(action="connect"), resource_id)
             try:
-                result = await connector.connect()
+                named = isinstance(connector, NamedConnections) and connection
+                result = await (connector.connect(connection) if named else connector.connect())
             except Exception as exc:
                 logger.debug("connect(%s) raised: %s", resource_id, exc, exc_info=True)
                 result = ResourceResult.failure(

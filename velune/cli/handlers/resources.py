@@ -2,13 +2,14 @@
 
 Surfaces the :class:`velune.resources.manager.ResourceManager` in the REPL:
 discovery, connection lifecycle, status, and capability inspection for Docker,
-local PostgreSQL/MySQL, and Supabase. Non-read actions triggered through the
+local PostgreSQL/MySQL, Supabase and Postman. Non-read actions triggered through the
 manager are gated by the same interactive approver the tool loop uses.
 """
 
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from rich.table import Table
@@ -18,6 +19,7 @@ from velune.resources.base import ResourcePermission, ResourceState
 
 if TYPE_CHECKING:
     from velune.cli.repl import VeluneREPL
+    from velune.resources.manager import LocalTool
 
 _log = logging.getLogger("velune.cli.handlers.resources")
 
@@ -53,6 +55,22 @@ async def cmd_resource(repl: VeluneREPL, args: str) -> None:
             "[yellow]Unknown sub-command. Try: /resource list | discover | "
             "configure <id> | connect <id> | disconnect <id> | status | info <id>[/yellow]"
         )
+        return
+    if sub in ("configure", "set", "config", "connect", "disconnect"):
+        _update_local_tools(repl)
+
+
+def _update_local_tools(repl: VeluneREPL) -> None:
+    """Keep the tools listed on the welcome screen true after one is opened or closed."""
+    tools = []
+    for tool in repl._local_tools:
+        status = repl._resource_manager.status(tool.resource_id)
+        if status is not None and status.connected:
+            tool = replace(tool, state="connected")
+        elif tool.state == "connected":
+            tool = replace(tool, state="not_connected")
+        tools.append(tool)
+    repl._local_tools = tools
 
 
 def _show_status(repl: VeluneREPL) -> None:
@@ -119,29 +137,79 @@ async def _discover(repl: VeluneREPL) -> None:
     repl.console.print(table)
 
     ids = sorted({h.resource_id for h in hints})
-    commands = [
-        f"[cyan]/resource connect {rid}[/cyan]"
-        if rid == "docker"
-        else f"[cyan]/resource configure {rid}[/cyan]"
-        for rid in ids
-    ]
+    commands = [f"[cyan]/resource connect {rid}[/cyan]" for rid in ids if rid != "http"]
+    if not commands:
+        return
     repl.console.print("\n[dim]Get started:[/dim] " + " ".join(commands))
 
 
+async def connect_local_tools(repl: VeluneREPL, *, trusted: bool) -> None:
+    """Connect what can be connected at startup, then say once what was found."""
+    from velune.cli.onboarding.logic import local_tools_changed
+
+    manager = repl._resource_manager
+    repl._local_tools = []
+    await manager.auto_connect(trusted=trusted)
+    tools = await manager.local_tools()
+    if manager is not repl._resource_manager:  # the project was switched meanwhile
+        return
+    repl._local_tools = tools
+    ui = repl._fullscreen_ui
+    changed = local_tools_changed([f"{t.resource_id}:{t.state}" for t in tools])
+    if ui is not None and ui.showing_home:
+        ui.invalidate()  # the welcome screen lists them; writing a line would replace it
+    elif changed:
+        repl._local_tools_notice = local_tools_notice(tools)
+        # Never draw over a running answer or a plain input line: the prompt loop shows it then.
+        if ui is not None and not repl._interrupts.has_foreground:
+            show_local_tools_notice(repl)
+
+
+def show_local_tools_notice(repl: VeluneREPL) -> None:
+    lines, repl._local_tools_notice = repl._local_tools_notice, []
+    for line in lines:
+        repl.console.print(line)
+
+
+def local_tools_notice(tools: list[LocalTool]) -> list[str]:
+    """Rich markup lines for the tools found on this computer."""
+    from rich.markup import escape
+
+    lines = []
+    connected = [
+        t.name + (f" ({t.detail})" if t.detail and t.resource_id in _SQL_DEFAULT_PORT else "")
+        for t in tools
+        if t.state == "connected"
+    ]
+    if connected:
+        lines.append(f"[green]Connected:[/green] {escape(', '.join(connected))}")
+    for tool in tools:
+        command = f"[bold]/resource connect {tool.resource_id}[/bold]"
+        if tool.state == "needs_setup":
+            secret = "an API key" if tool.resource_id == "postman" else "its password"
+            lines.append(f"[yellow]Found {tool.name}.[/yellow] Enter {secret} once: {command}")
+        elif tool.state == "not_connected":
+            reason = escape(tool.detail.rstrip("."))
+            lines.append(f"[yellow]{tool.name}: {reason}.[/yellow] Try again: {command}")
+    return lines
+
+
 _SQL_DEFAULT_PORT = {"postgres": 5432, "mysql": 3306}
+_CONFIGURABLE = ("postgres", "mysql", "supabase", "postman")
 
 
 async def _configure(repl: VeluneREPL, resource_id: str) -> None:
     """Interactively collect and store credentials for a connector.
 
     Docker needs nothing — ``/resource connect docker`` works with no prior
-    setup. PostgreSQL/MySQL/Supabase have no other way to become reachable:
-    they refuse to connect until a config exists in the encrypted keystore.
+    setup. The others have no other way to become reachable: they refuse to connect
+    until a config exists in the encrypted keystore. Connects once it is saved.
     """
     resource_id, _, argument = resource_id.strip().partition(" ")
     if not resource_id:
         repl.console.print(
-            "[yellow]Usage: /resource configure <postgres|mysql|supabase|http <reference>>[/yellow]"
+            "[yellow]Usage: /resource configure "
+            "<postgres|mysql|supabase|postman|http <reference>>[/yellow]"
         )
         return
     if resource_id == "http":
@@ -153,10 +221,13 @@ async def _configure(repl: VeluneREPL, resource_id: str) -> None:
             "[cyan]/resource connect docker[/cyan] directly.[/dim]"
         )
         return
-    if resource_id not in ("postgres", "mysql", "supabase"):
+    if resource_id not in _CONFIGURABLE:
         repl.console.print(
-            f"[yellow]'{resource_id}' is not configurable. Try: postgres, mysql, supabase.[/yellow]"
+            f"[yellow]'{resource_id}' is not configurable. Try: {', '.join(_CONFIGURABLE)}.[/yellow]"
         )
+        return
+    if resource_id == "postman":
+        await _configure_postman(repl)
         return
 
     from velune.resources.connections import CONNECTION_NAME
@@ -232,9 +303,28 @@ async def _configure(repl: VeluneREPL, resource_id: str) -> None:
     named = "" if connection == resource_id else f" {connection}"
     repl.console.print(
         f"[green]Saved {resource_id}{named} configuration.[/green] "
-        f"[dim]Connect with /resource connect {resource_id}; operations name it with "
-        f"connection={connection}[/dim]"
+        f"[dim]Operations name it with connection={connection}[/dim]"
     )
+    # A session opened with the earlier settings must not stay in use.
+    await repl._resource_manager.disconnect(resource_id)
+    await _open(repl, resource_id, connection)
+
+
+async def _configure_postman(repl: VeluneREPL) -> None:
+    """Save the user's Postman API key and check it."""
+    from velune.cli.interactive import ask
+    from velune.resources.secrets import save_resource_secret
+
+    repl.console.print(
+        "[dim]Velune reads your collections with a Postman API key. Create one at "
+        "https://go.postman.co/settings/me/api-keys — it is encrypted at rest.[/dim]"
+    )
+    key = await ask("Postman API key", password=True)
+    if not key or not key.strip():
+        repl.console.print("[yellow]Cancelled.[/yellow]")
+        return
+    save_resource_secret("postman", "postman", {"api_key": key.strip()})
+    await _open(repl, "postman")
 
 
 _TLS_MODES = ("require", "verify-ca", "verify-full")
@@ -374,8 +464,16 @@ async def _connect(repl: VeluneREPL, resource_id: str) -> None:
     if not resource_id:
         repl.console.print("[yellow]Usage: /resource connect <id>[/yellow]")
         return
+    connector = repl._resource_manager.get(resource_id)
+    if resource_id in _CONFIGURABLE and connector and connector.configuration_problem():
+        await _configure(repl, resource_id)  # it asks for what is missing, then connects
+        return
+    await _open(repl, resource_id)
+
+
+async def _open(repl: VeluneREPL, resource_id: str, connection: str = "") -> None:
     repl.console.print(f"[dim]Connecting to '{resource_id}'…[/dim]")
-    result = await repl._resource_manager.connect(resource_id)
+    result = await repl._resource_manager.connect(resource_id, connection)
     if result.ok:
         repl.console.print(f"[green]Connected to [bold]{resource_id}[/bold].[/green]")
     else:

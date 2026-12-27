@@ -33,9 +33,10 @@ Rules:
 * Assertions use the same compact lines or objects as ad-hoc requests.
 
 Postman Collection v2.1 import/export is a **scoped subset**: requests (method,
-URL, headers, raw / urlencoded / form-data text bodies), folders (flattened) and
-collection variables. Scripts, tests, pre-request logic, auth blocks and
-environments are *not* imported; the importer lists what it skipped.
+URL, headers, raw / urlencoded / form-data text bodies), folders (flattened),
+bearer and API-key auth that names a variable, and the variables of the collection and of one
+environment. Scripts, tests, literal credentials and secret-looking variable values are
+*not* imported; the importer lists what it skipped and which variables still need a value.
 """
 
 from __future__ import annotations
@@ -43,10 +44,13 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
+from velune.core.redaction import redact_secrets
 from velune.resources.http.assertions import (
     Assertion,
     AssertionSyntaxError,
@@ -54,6 +58,7 @@ from velune.resources.http.assertions import (
 )
 from velune.resources.http.auth import valid_reference
 from velune.resources.http.client import FORBIDDEN_HEADERS, METHODS
+from velune.resources.http.environments import VAR_RE, references
 
 FORMAT = "velune-api-collection/1"
 POSTMAN_SCHEMA = "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
@@ -147,11 +152,18 @@ def _text(value: Any, what: str, limit: int = MAX_STRING) -> str:
     return value
 
 
-def _pairs(value: Any, what: str, *, headers: bool = False) -> tuple[tuple[str, str], ...]:
+def _pairs(
+    value: Any, what: str, *, headers: bool = False, repeat: bool = False
+) -> tuple[tuple[str, str], ...]:
+    """Names to values. With *repeat*, a list of values gives the name once for each."""
     if value is None:
         return ()
     if isinstance(value, dict):
-        items = list(value.items())
+        items = [
+            (key, one)
+            for key, val in value.items()
+            for one in (val if repeat and isinstance(val, list) else [val])
+        ]
     elif isinstance(value, list):
         items = []
         for entry in value:
@@ -303,7 +315,7 @@ def parse_collection(data: Any, *, max_requests: int = 100) -> Collection:
         try:
             body = _body(raw.get("body"))
             req_headers = _pairs(raw.get("headers"), f"{label} headers", headers=True)
-            req_query = _pairs(raw.get("query"), f"{label} query")
+            req_query = _pairs(raw.get("query"), f"{label} query", repeat=True)
             req_extract = _extract(raw.get("extract"))
         except CollectionError as exc:
             raise CollectionError(f"{label}: {exc}") from None
@@ -334,6 +346,19 @@ def parse_collection(data: Any, *, max_requests: int = 100) -> Collection:
     )
 
 
+def _grouped(pairs: Iterable[tuple[str, str]]) -> dict[str, Any]:
+    """*pairs* as an object; a repeated name (``tag=a&tag=b``) keeps every value in a list."""
+    out: dict[str, Any] = {}
+    for key, value in pairs:
+        if key not in out:
+            out[key] = value
+        elif isinstance(out[key], list):
+            out[key].append(value)
+        else:
+            out[key] = [out[key], value]
+    return out
+
+
 def collection_to_dict(collection: Collection) -> dict[str, Any]:
     """The stable JSON form of *collection* (round-trips through :func:`parse_collection`)."""
     out: dict[str, Any] = {"format": FORMAT, "name": collection.name}
@@ -355,7 +380,7 @@ def collection_to_dict(collection: Collection) -> dict[str, Any]:
         if r.headers:
             entry["headers"] = dict(r.headers)
         if r.query:
-            entry["query"] = dict(r.query)
+            entry["query"] = _grouped(r.query)
         if r.body:
             entry["body"] = r.body
         if r.auth:
@@ -435,112 +460,269 @@ class CollectionStore:
 class PostmanImport:
     collection: Collection
     skipped: list[str] = field(default_factory=list)
+    #: Variables the requests use that the import could not fill in.
+    needs: list[str] = field(default_factory=list)
+
+
+#: Words in a variable or field name that say its value is a secret.
+_SECRET_NAME = re.compile(
+    r"(?i)passw(?:or)?d|passphrase|secret|token|api[_-]?key|credential|private[_-]?key"
+)
+_PATH_VARIABLE = re.compile(r"/:([A-Za-z_][A-Za-z0-9_-]*)(?=[/?#]|$)")
+
+
+def is_postman(data: Any) -> bool:
+    return isinstance(data, dict) and isinstance(data.get("info"), dict) and "item" in data
+
+
+def _plain(value: Any) -> str:
+    return "" if value is None else str(value)
+
+
+def _entries(value: Any) -> list[dict[str, Any]]:
+    """The switched-on, named entries of a Postman ``[{"key": …, "value": …}]`` list."""
+    if not isinstance(value, list):
+        return []
+    return [
+        e
+        for e in value
+        if isinstance(e, dict)
+        and e.get("key")
+        and not e.get("disabled")
+        and e.get("enabled", True) is not False
+    ]
+
+
+def looks_secret(name: str, value: str) -> bool:
+    """Whether *value* should not be written to a file in clear text."""
+    literal = VAR_RE.sub("", value).strip()
+    if not literal:
+        return False
+    named = bool(_SECRET_NAME.search(name)) and "{{" not in value and "://" not in value
+    return named or redact_secrets(literal) != literal
 
 
 def _postman_url(url: Any) -> tuple[str, list[tuple[str, str]]]:
-    if isinstance(url, str):
-        return url, []
+    query: list[tuple[str, str]] = []
     if isinstance(url, dict):
-        raw = url.get("raw")
-        query = [
-            (str(q.get("key", "")), str(q.get("value", "")))
-            for q in url.get("query", [])
-            if isinstance(q, dict) and not q.get("disabled") and q.get("key")
-        ]
-        if isinstance(raw, str):
-            return raw.split("?", 1)[0], query
-        host = ".".join(url.get("host", [])) if isinstance(url.get("host"), list) else ""
-        path = "/".join(url.get("path", [])) if isinstance(url.get("path"), list) else ""
-        return f"{host}/{path}".strip("/"), query
-    return "", []
+        text = _plain(url.get("raw"))
+        if not text:
+            parts = {k: url[k] if isinstance(url.get(k), list) else [] for k in ("host", "path")}
+            text = ".".join(map(_plain, parts["host"])) + "/" + "/".join(map(_plain, parts["path"]))
+            text = text.strip("/")
+            if url.get("protocol") and text:
+                text = f"{url['protocol']}://{text}"
+        if isinstance(url.get("query"), list):
+            text = text.split("?", 1)[0]
+            query = [(str(q["key"]), _plain(q.get("value"))) for q in _entries(url["query"])]
+        values = {str(v["key"]): _plain(v.get("value")) for v in _entries(url.get("variable"))}
+    else:
+        text, values = _plain(url), {}
+
+    def fill(match: re.Match[str]) -> str:
+        name = match.group(1)
+        value = values.get(name, "")
+        if not value:
+            return "/{{" + name + "}}"
+        return "/" + (value if "{{" in value else quote(value, safe=""))
+
+    return _PATH_VARIABLE.sub(fill, text), query
+
+
+def _postman_auth(
+    owner: dict[str, Any], where: str, skipped: list[str], inherited: tuple[str, str, str] | None
+) -> tuple[str, str, str] | None:
+    """What *owner*'s auth block sends, as ``(header or query, name, value)``.
+
+    A folder or request without a block uses its parent's, as in Postman. Only an auth
+    block that names a ``{{variable}}`` is kept: a literal credential never enters the file.
+    """
+    block = owner.get("auth")
+    if not isinstance(block, dict):
+        return inherited
+    kind = _plain(block.get("type"))
+    if kind in ("", "noauth"):
+        return None
+    raw = block.get(kind)
+    values = raw if isinstance(raw, dict) else {e["key"]: e.get("value") for e in _entries(raw)}
+    if kind == "bearer":
+        sent = ("header", "Authorization", f"Bearer {_plain(values.get('token'))}")
+    else:
+        place = "query" if values.get("in") == "query" else "header"
+        sent = (place, _plain(values.get("key")), _plain(values.get("value")))
+    if kind in ("bearer", "apikey") and sent[1] and references(sent[2]):
+        return sent
+    skipped.append(f"{kind} {where} (configure a credential reference instead)")
+    return None
 
 
 def _flatten(
-    items: Any, prefix: str, out: list[tuple[str, dict[str, Any]]], skipped: list[str]
+    items: Any,
+    prefix: str,
+    out: list[tuple[str, dict[str, Any], tuple[str, str, str] | None]],
+    skipped: list[str],
+    auth: tuple[str, str, str] | None,
 ) -> None:
-    if not isinstance(items, list):
-        return
-    for item in items:
+    for item in items if isinstance(items, list) else []:
         if not isinstance(item, dict):
             continue
-        title = f"{prefix}{item.get('name', 'request')}"
-        if isinstance(item.get("item"), list):
-            _flatten(item["item"], f"{title} / ", out, skipped)
-        elif isinstance(item.get("request"), dict):
-            out.append((title, item))
-            if item.get("event"):
-                skipped.append(f"scripts on '{title}' (scripts are never executed)")
-            if item["request"].get("auth"):
-                skipped.append(
-                    f"auth block on '{title}' (configure a credential reference instead)"
-                )
+        title = f"{prefix}{item.get('name') or 'request'}"
+        is_folder = isinstance(item.get("item"), list)
+        request = item.get("request")
+        if isinstance(request, str):  # Postman's short form of a GET
+            request = {"url": request}
+        if not is_folder and not isinstance(request, dict):
+            continue
+        if item.get("event"):
+            skipped.append(f"scripts on '{title}' (scripts are never executed)")
+        own = _postman_auth(item if is_folder else request, f"auth on '{title}'", skipped, auth)
+        if is_folder:
+            _flatten(item["item"], f"{title} / ", out, skipped, own)
+        else:
+            out.append((title, request, own))
 
 
-def from_postman(data: Any, *, name: str | None = None, max_requests: int = 100) -> PostmanImport:
-    """Convert a Postman Collection v2.1 document (supported subset) into a collection."""
+def _postman_variables(entries: list[dict[str, Any]], skipped: list[str]) -> dict[str, str]:
+    """Usable variables: references to each other are filled in, secrets are left out."""
+    known: dict[str, str] = {}
+    for entry in entries:
+        name, value = str(entry["key"]), _plain(entry.get("value"))
+        if not _VAR_NAME.match(name):
+            skipped.append(f"variable '{name[:40]}' (its name is not usable here)")
+        elif value and (entry.get("type") == "secret" or looks_secret(name, value)):
+            known.pop(name, None)
+            skipped.append(
+                f"the value of variable '{name}' (it looks secret; save it with /resource "
+                "configure http and name it under secret_variables)"
+            )
+        elif value:
+            known[name] = value[:MAX_STRING]
+    for _ in range(5):  # a variable may be built from others, a few levels deep
+        for name, value in known.items():
+            filled = VAR_RE.sub(lambda m: known.get(m.group(1), m.group(0)), value)
+            known[name] = filled[:MAX_STRING]
+    for name in [n for n, v in known.items() if "{{" in v]:
+        skipped.append(f"variable '{name}' (its value uses a variable that has no value)")
+        del known[name]
+    return known
+
+
+def _without_secrets(value: Any, name: str, where: str, skipped: list[str]) -> Any:
+    """*value* with every literal secret replaced by a ``{{variable}}`` or masked."""
+    if isinstance(value, dict):
+        return {k: _without_secrets(v, str(k), where, skipped) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_without_secrets(v, name, where, skipped) for v in value]
+    if not isinstance(value, str) or not looks_secret(name, value):
+        return value
+    if _SECRET_NAME.search(name) and _VAR_NAME.match(name):
+        skipped.append(f"the literal '{name}' value {where} (now the variable {{{{{name}}}}})")
+        return "{{" + name + "}}"
+    skipped.append(f"a literal secret {where}")
+    return redact_secrets(value)
+
+
+def from_postman(
+    data: Any,
+    *,
+    name: str | None = None,
+    max_requests: int = 100,
+    environment: Any = None,
+    keep_literals: bool = True,
+) -> PostmanImport:
+    """Convert a Postman Collection v2.1 document (supported subset) into a collection.
+
+    *environment* is a Postman environment document; its variables win over the collection's.
+    ``keep_literals=False`` also takes secret-looking literals out of the requests, for a
+    collection that comes from Postman's cloud and was not in the workspace before.
+    """
+    if isinstance(data, dict) and isinstance(data.get("collection"), dict):
+        data = data["collection"]
     if not isinstance(data, dict) or not isinstance(data.get("item"), list):
         raise CollectionError("this does not look like a Postman Collection v2.1 file")
-    info = data.get("info") if isinstance(data.get("info"), dict) else {}
+    info = data["info"] if isinstance(data.get("info"), dict) else {}
     schema = str(info.get("schema", ""))
     if schema and "v2.1" not in schema and "v2.0" not in schema:
         raise CollectionError("only Postman Collection v2.0/v2.1 files can be imported")
     skipped: list[str] = []
-    flat: list[tuple[str, dict[str, Any]]] = []
-    _flatten(data["item"], "", flat, skipped)
+    flat: list[tuple[str, dict[str, Any], tuple[str, str, str] | None]] = []
     if data.get("event"):
         skipped.append("collection-level scripts")
-    if data.get("auth"):
-        skipped.append("collection-level auth block")
-    if not flat:
-        raise CollectionError("the Postman collection has no requests")
+    auth = _postman_auth(data, "collection-level auth", skipped, None)
+    _flatten(data["item"], "", flat, skipped, auth)
     requests: list[dict[str, Any]] = []
     used: set[str] = set()
-    for index, (title, item) in enumerate(flat[:max_requests], start=1):
-        req = item["request"]
-        url, query = _postman_url(req.get("url"))
-        headers = {
-            str(h["key"]): str(h.get("value", ""))
-            for h in req.get("header", [])
-            if isinstance(h, dict) and h.get("key") and not h.get("disabled")
-        }
-        for key in list(headers):
-            if key.lower() in CREDENTIAL_HEADERS and "{{" not in headers[key]:
-                skipped.append(f"literal '{key}' header on '{title}' (use a credential reference)")
-                del headers[key]
-            elif key.lower() in FORBIDDEN_HEADERS:
-                del headers[key]
-        entry: dict[str, Any] = {
-            "id": _unique(slugify(title, f"request-{index}"), used),
-            "name": title[:120],
-            "method": str(req.get("method", "GET")).upper(),
-            "url": url,
-        }
-        if headers:
-            entry["headers"] = headers
-        if query:
-            entry["query"] = dict(query)
-        body = _postman_body(req.get("body"), headers, skipped, title)
-        if body:
-            entry["body"] = body
-        requests.append(entry)
+    for index, (title, req, auth) in enumerate(flat[:max_requests], start=1):
+        entry = _postman_request(title, req, auth, skipped)
+        if entry is not None:
+            entry["id"] = _unique(slugify(title, f"request-{index}"), used)
+            if not keep_literals:
+                for part in ("url", "headers", "query", "body"):
+                    if part in entry:
+                        entry[part] = _without_secrets(entry[part], part, f"in '{title}'", skipped)
+            requests.append(entry)
+    if not requests:
+        raise CollectionError("the Postman collection has no requests that can be imported")
     if len(flat) > max_requests:
         skipped.append(f"{len(flat) - max_requests} request(s) beyond the limit of {max_requests}")
-    variables = {
-        str(v["key"]): str(v.get("value", ""))
-        for v in data.get("variable", [])
-        if isinstance(v, dict) and v.get("key") and "{{" not in str(v.get("value", ""))
-    }
+    entries = _entries(data.get("variable"))
+    if environment is not None:
+        if isinstance(environment, dict) and isinstance(environment.get("environment"), dict):
+            environment = environment["environment"]
+        values = environment.get("values") if isinstance(environment, dict) else None
+        if not isinstance(values, list):
+            raise CollectionError("this does not look like a Postman environment file")
+        entries = entries + _entries(values)
+    variables = _postman_variables(entries, skipped)
+    description = info.get("description", "")
     document: dict[str, Any] = {
         "format": FORMAT,
         "name": name or slugify(str(info.get("name", "imported")), "imported"),
-        "description": str(info.get("description", ""))[:1000]
-        if isinstance(info.get("description", ""), str)
-        else "",
+        "description": description[:1000] if isinstance(description, str) else "",
         "requests": requests,
     }
     if variables:
         document["variables"] = variables
-    return PostmanImport(parse_collection(document, max_requests=max_requests), skipped)
+    collection = parse_collection(document, max_requests=max_requests)
+    wanted = references(json.dumps(requests))
+    return PostmanImport(collection, skipped, [n for n in wanted if n not in variables])
+
+
+def _postman_request(
+    title: str, req: dict[str, Any], auth: tuple[str, str, str] | None, skipped: list[str]
+) -> dict[str, Any] | None:
+    """One request in Velune's format, or None (reported in *skipped*) when it has no equivalent."""
+    method = _plain(req.get("method") or "GET").upper()
+    url, query = _postman_url(req.get("url"))
+    if method not in METHODS or not url.strip():
+        why = "it has no URL" if method in METHODS else f"method {method[:12]} is not supported"
+        skipped.append(f"request '{title}' ({why})")
+        return None
+    headers: dict[str, str] = {}
+    for h in _entries(req.get("header")):
+        key, value = str(h["key"]), _plain(h.get("value"))
+        if key.lower() in CREDENTIAL_HEADERS and "{{" not in value:
+            skipped.append(f"literal '{key}' header on '{title}' (use a credential reference)")
+        elif key.lower() not in FORBIDDEN_HEADERS:
+            headers[key] = value
+    if auth is not None:
+        place, key, value = auth
+        if place == "query":
+            query.append((key, value))
+        elif _header(headers, key) is None:
+            headers[key] = value
+    entry: dict[str, Any] = {"name": title[:120], "method": method, "url": url}
+    if headers:
+        entry["headers"] = headers
+    if query:
+        entry["query"] = _grouped(query)
+    if body := _postman_body(req.get("body"), headers, skipped, title):
+        entry["body"] = body
+    return entry
+
+
+def _header(headers: dict[str, str], name: str) -> str | None:
+    return next((v for k, v in headers.items() if k.lower() == name.lower()), None)
 
 
 def _unique(slug: str, used: set[str]) -> str:
@@ -559,27 +741,28 @@ def _postman_body(
         return None
     mode = body["mode"]
     if mode == "raw":
-        raw = str(body.get("raw", ""))
-        language = (body.get("options") or {}).get("raw", {}).get("language", "")
-        if language == "json" or headers.get("Content-Type", "").lower().startswith(
-            "application/json"
-        ):
+        raw = _plain(body.get("raw"))
+        options = body.get("options")
+        options = options.get("raw") if isinstance(options, dict) else None
+        language = options.get("language") if isinstance(options, dict) else None
+        sent_type = _header(headers, "Content-Type")
+        if language == "json" or (sent_type or "").lower().startswith("application/json"):
+            sent_type = sent_type or "application/json"
             try:
                 return {"json": json.loads(raw)}
             except ValueError:
-                pass  # a templated body is not valid JSON until variables are filled
-        return {"text": raw, "content_type": headers.get("Content-Type", "text/plain")}
+                pass  # {"id": {{id}}} is not valid JSON until the variable is filled in
+        return {"text": raw, "content_type": sent_type or "text/plain"}
     if mode in ("urlencoded", "formdata"):
-        fields = {}
-        for entry in body.get(mode, []):
-            if not isinstance(entry, dict) or entry.get("disabled") or not entry.get("key"):
-                continue
+        fields: dict[str, str] = {}
+        for entry in _entries(body.get(mode)):
+            key = str(entry["key"])
             if entry.get("type") == "file":
-                skipped.append(
-                    f"file field '{entry['key']}' on '{title}' (file uploads are not imported)"
-                )
+                skipped.append(f"file field '{key}' on '{title}' (file uploads are not imported)")
                 continue
-            fields[str(entry["key"])] = str(entry.get("value", ""))
+            if key in fields:
+                skipped.append(f"a repeated '{key}' form field on '{title}' (the last one is kept)")
+            fields[key] = _plain(entry.get("value"))
         return {"form" if mode == "urlencoded" else "multipart": fields} if fields else None
     skipped.append(f"'{mode}' body on '{title}'")
     return None

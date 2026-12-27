@@ -82,8 +82,10 @@ async def test_a_remote_docker_is_not_contacted_at_startup(tmp_path):
 async def test_a_database_connects_by_itself_only_in_a_trusted_workspace(
     tmp_path, monkeypatch, trusted
 ):
-    config = ResourcesConfig(docker={"enabled": False}, postgres={"auto_connect": True})
+    (tmp_path / ".env").write_text("DATABASE_URL=postgres://a:b@localhost/c", encoding="utf-8")
+    config = ResourcesConfig(docker={"enabled": False})
     manager = build_default_manager(config=config.model_dump(), workspace=tmp_path)
+    monkeypatch.setattr("velune.core.trust.is_trusted", lambda folder: trusted)
     tried = []
 
     async def ensure(rid):

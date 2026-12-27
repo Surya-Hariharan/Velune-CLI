@@ -111,6 +111,12 @@ dependencies = [
     "pyyaml>=6.0.1; python_version < '3.13'",
     "pyyaml>=6.0.2; python_version == '3.13'",
     "pyyaml>=6.0.3; python_version >= '3.14'",
+    # Database drivers: a local PostgreSQL or MySQL is connected without installing anything.
+    # Imported only when a connection is opened. 3.2.13 is the first psycopg with wheels for
+    # every supported Python. psycopg-binary has no Windows on ARM64 wheel and no source
+    # package, so requiring it there would break the whole install.
+    "psycopg[binary]>=3.2.13; sys_platform != 'win32' or platform_machine != 'ARM64'",
+    "pymysql>=1.1.1",
 ]
 
 [project.optional-dependencies]
@@ -168,10 +174,9 @@ git = []
 gguf = ["gguf>=0.6.0"]
 # The Docker SDK and PyYAML are core dependencies now; empty and retained for compatibility.
 docker = []
-# Database integrations. Drivers are imported lazily; a missing one degrades to a
-# "driver not installed" result. Not part of ``all``: they ship platform wheels.
-postgres = ["psycopg[binary]>=3.1"]
-mysql = ["pymysql>=1.1"]
+# The database drivers are core dependencies now; empty and retained for compatibility.
+postgres = []
+mysql = []
 # YAML OpenAPI specifications for the HTTP integration (JSON specifications and every
 # other HTTP feature work without it). Parsed with yaml.safe_load only.
 api = ["pyyaml>=6.0.1"]

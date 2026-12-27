@@ -111,6 +111,7 @@ The two `retrieval` settings apply only when Velune can't tell what kind of ques
 | `[mcp]` | [MCP servers](../integrations/mcp.md) |
 | `[resources.docker]` | [Docker](../integrations/docker.md) |
 | `[resources.postgres]`, `[resources.mysql]`, `[resources.supabase]` | [Databases](../integrations/databases.md) |
+| `[resources.postman]` | [Postman](../integrations/postman.md) |
 | `[resources.http]` | [HTTP APIs](../integrations/http.md) |
 | `[hooks]` | [Hooks](../extending/hooks.md) |
 

@@ -199,9 +199,9 @@ def test_scan_workspace_env_db_url_drops_password(tmp_path):
 # ── Manager: registration & lifecycle ────────────────────────────────────────
 
 
-def test_default_manager_registers_four():
+def test_default_manager_registers_the_built_in_connectors():
     m = build_default_manager()
-    assert set(m.list_ids()) == {"docker", "postgres", "mysql", "supabase", "http"}
+    assert set(m.list_ids()) == {"docker", "postgres", "mysql", "supabase", "http", "postman"}
 
 
 def test_manager_respects_disabled_config():
@@ -1141,6 +1141,12 @@ async def test_manager_disconnect_all_swallows_errors():
 class _FakeResourceManager:
     async def discover(self):
         return []
+
+    async def disconnect(self, resource_id):
+        pass
+
+    async def connect(self, resource_id, connection=""):
+        return ResourceResult.success("connect")
 
 
 class _FakeRepl:

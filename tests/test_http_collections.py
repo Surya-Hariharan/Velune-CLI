@@ -251,18 +251,22 @@ def test_postman_import_maps_the_supported_subset_and_lists_what_it_skipped():
     login = collection.request("auth-login")
     assert login.method == "POST" and login.url == "{{base_url}}/auth/login"
     assert dict(login.query) == {"a": "1"} and login.body == {"json": {"email": "a@b.c"}}
-    assert [h for h, _ in login.headers] == [
-        "Content-Type"
-    ]  # disabled and literal-credential headers dropped
+    # Disabled and literal-credential headers are dropped; the collection's own auth names a
+    # variable, so it is kept.
+    assert dict(login.headers) == {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer {{token}}",
+    }
     assert collection.request("upload").body == {
         "multipart": {"title": "T"}
     }  # file fields are not imported
     assert collection.request("form").body == {"form": {"a": "1"}}
-    assert dict(collection.variables) == {"version": "v1"}  # a templated variable value is skipped
+    assert dict(collection.variables) == {"version": "v1"}
+    assert imported.needs == ["base_url", "token"]
     skipped = " ".join(imported.skipped)
     for expected in (
         "scripts on 'Auth / Login'",
-        "collection-level auth",
+        "variable 'tpl'",
         "literal 'Authorization' header",
         "file field 'doc'",
     ):

@@ -347,3 +347,13 @@ def test_applying_an_oauth_credential_needs_a_token():
         apply_credential(load_credential("oauth"), parse_origin(API))
     applied = apply_credential(load_credential("oauth"), parse_origin(API), token="access-xyz")
     assert applied.headers == [("Authorization", "Bearer access-xyz")]
+
+
+def test_postmans_generated_values_are_filled_in_and_never_sent_as_written():
+    scope = VariableScope(env())
+    first, second = (scope.interpolate("{{$guid}}").text for _ in range(2))
+    assert len(first) == 36 and first != second
+    assert scope.interpolate("{{$timestamp}}").text.isdigit()
+    for text in ("{{$randomFirstName}}", "{{my var}}", "{{1st}}"):
+        with pytest.raises(VariableError, match="cannot fill in"):
+            scope.interpolate(text)

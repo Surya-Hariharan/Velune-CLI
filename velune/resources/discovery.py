@@ -6,19 +6,22 @@ configuration that reveals a resource the user likely wants to connect:
 
     docker-compose.yml / compose.yaml / compose.yml
     supabase/                     (a Supabase project directory)
+    *.postman_collection.json     (Postman exports, also in postman/)
     .env  →  DATABASE_URL, POSTGRES_URL, MYSQL_URL,
              SUPABASE_URL, SUPABASE_ANON_KEY
 
 Everything here is read-only and defensive: unreadable or malformed files yield
 no hints rather than an error, and connection URLs are parsed for host/port/db
-only — passwords in a ``DATABASE_URL`` are never copied into a hint.
+only — passwords in a ``DATABASE_URL`` are never copied into a hint. The one function that
+returns a password is :func:`project_database`, for connecting, never for display.
 """
 
 from __future__ import annotations
 
 import logging
 from pathlib import Path
-from urllib.parse import urlparse
+from typing import Any
+from urllib.parse import parse_qs, unquote, urlparse
 
 from velune.resources.base import DiscoveryHint
 
@@ -34,14 +37,23 @@ _OPENAPI_FILES = (
     "swagger.yml",
 )
 
-# .env keys → the connector that consumes them.
-_ENV_DB_KEYS = {
-    "DATABASE_URL": ("postgres", "PostgreSQL"),
-    "POSTGRES_URL": ("postgres", "PostgreSQL"),
-    "POSTGRESQL_URL": ("postgres", "PostgreSQL"),
-    "MYSQL_URL": ("mysql", "MySQL"),
-    "DATABASE_URL_MYSQL": ("mysql", "MySQL"),
+#: .env keys that hold a database URL. The URL's scheme says which database it is.
+_ENV_DB_KEYS = (
+    "DATABASE_URL",
+    "POSTGRES_URL",
+    "POSTGRESQL_URL",
+    "MYSQL_URL",
+    "DATABASE_URL_MYSQL",
+)
+_DB_SCHEMES = {
+    "postgres": "postgres",
+    "postgresql": "postgres",
+    "mysql": "mysql",
+    "mariadb": "mysql",
 }
+_DB_NAMES = {"postgres": "PostgreSQL", "mysql": "MySQL"}
+#: URL options that name another server than the host part does.
+_REDIRECTING_OPTIONS = {"host", "hostaddr", "port", "service", "socket", "unix_socket"}
 
 
 def _parse_dotenv(path: Path) -> dict[str, str]:
@@ -57,39 +69,78 @@ def _parse_dotenv(path: Path) -> dict[str, str]:
         if not line or line.startswith("#") or "=" not in line:
             continue
         key, _, raw = line.partition("=")
-        key = key.strip()
+        key = key.strip().removeprefix("export ").strip()
         val = raw.strip().strip('"').strip("'")
         if key:
             values[key] = val
     return values
 
 
-def _hint_from_db_url(
-    resource_id: str, display: str, url: str, source: str
-) -> DiscoveryHint | None:
-    """Build a secret-free hint from a database URL. Password is dropped."""
+def _parse_database_url(url: str) -> tuple[str, dict[str, Any]] | None:
+    """``(connector id, connection settings)`` of a database URL, or None.
+
+    Only the separate parts are returned: a driver given the URL itself would also obey its
+    options, and ``?host=`` can name another server. A URL with such an option, with an
+    unfilled ``${VARIABLE}`` or with an unescaped password is not used at all.
+    """
     try:
         parsed = urlparse(url)
+        port = parsed.port
+        options = parse_qs(parsed.query, keep_blank_values=True)
     except ValueError:
         return None
-    host = parsed.hostname or "localhost"
-    port = parsed.port
-    database = parsed.path.lstrip("/") or None
-    suggested: dict[str, object] = {"host": host}
-    if port:
-        suggested["port"] = port
-    if database:
-        suggested["database"] = database
-    if parsed.username:
-        suggested["username"] = parsed.username  # username is not a secret; password is dropped
-    detail = f"{host}:{port}" if port else host
-    return DiscoveryHint(
-        resource_id=resource_id,
-        display_name=display,
-        detail=detail,
-        source=source,
-        suggested=suggested,
-    )
+    resource_id = _DB_SCHEMES.get(parsed.scheme.split("+")[0])
+    misread = "@" in url and "@" not in parsed.netloc
+    if resource_id is None or "${" in url or misread or _REDIRECTING_OPTIONS & set(options):
+        return None
+    found = {
+        "host": parsed.hostname or "localhost",
+        "port": port,
+        "database": unquote(parsed.path.lstrip("/")),
+        "username": unquote(parsed.username or ""),
+        "password": unquote(parsed.password or ""),
+    }
+    return resource_id, {k: v for k, v in found.items() if v}
+
+
+def _project_databases(root: Path) -> dict[str, dict[str, Any]]:
+    """The first database of each kind named by ``.env``. Contains passwords."""
+    env = _parse_dotenv(root / ".env") if (root / ".env").is_file() else {}
+    found: dict[str, dict[str, Any]] = {}
+    for key in _ENV_DB_KEYS:
+        parsed = _parse_database_url(env.get(key, ""))
+        if parsed is not None:
+            found.setdefault(*parsed)
+    return found
+
+
+def project_database(workspace: Path | None, resource_id: str) -> dict[str, Any] | None:
+    """The project's own database settings from its ``.env``, **with the password**.
+
+    For opening a connection only. The caller decides whether the project may be trusted and
+    whether the host is allowed.
+    """
+    return _project_databases(Path(workspace)).get(resource_id) if workspace else None
+
+
+def local_project_databases(workspace: Path) -> list[str]:
+    """Names of the databases on this computer that the project's ``.env`` points to."""
+    found = _project_databases(Path(workspace))
+    if not found:
+        return []
+    from velune.resources.sql_base import SQLConnector
+
+    names = {"postgres": "PostgreSQL", "mysql": "MySQL"}
+    return [names[rid] for rid, db in found.items() if SQLConnector.is_local_host(db.get("host"))]
+
+
+def postman_files(root: Path) -> list[Path]:
+    """Postman collections and environments exported into the project."""
+    found: list[Path] = []
+    for folder in (root, root / "postman"):
+        for kind in ("collection", "environment"):
+            found += sorted(folder.glob(f"*.postman_{kind}.json"))
+    return found[:50]
 
 
 def scan_workspace(workspace: Path | None) -> list[DiscoveryHint]:
@@ -141,6 +192,16 @@ def scan_workspace(workspace: Path | None) -> list[DiscoveryHint]:
             )
         )
 
+    if exported := postman_files(root):
+        hints.append(
+            DiscoveryHint(
+                resource_id="http",
+                display_name="Postman collection",
+                detail=exported[0].name,
+                source=exported[0].relative_to(root).as_posix(),
+            )
+        )
+
     # ── Supabase project directory ────────────────────────────────────────
     supabase_dir = root / "supabase"
     if supabase_dir.is_dir():
@@ -159,12 +220,18 @@ def scan_workspace(workspace: Path | None) -> list[DiscoveryHint]:
         env = _parse_dotenv(env_path)
         seen_ids: set[str] = {h.resource_id for h in hints}
 
-        for key, (rid, display) in _ENV_DB_KEYS.items():
-            if key in env and env[key]:
-                hint = _hint_from_db_url(rid, display, env[key], ".env")
-                if hint and rid not in seen_ids:
-                    hints.append(hint)
-                    seen_ids.add(rid)
+        for rid, settings in _project_databases(root).items():
+            host, port = settings["host"], settings.get("port")
+            hints.append(
+                DiscoveryHint(
+                    resource_id=rid,
+                    display_name=_DB_NAMES[rid],
+                    detail=f"{host}:{port}" if port else host,
+                    source=".env",
+                    # The user name is not a secret; the password is dropped.
+                    suggested={k: v for k, v in settings.items() if k != "password"},
+                )
+            )
 
         if env.get("SUPABASE_URL"):
             if "supabase" not in seen_ids:

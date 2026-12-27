@@ -160,9 +160,34 @@ def _leave_something_running(kind: str) -> None:
     updates.background_check = background_check
 
 
+def _local_tools(which: str | None) -> None:
+    """Hide the developer's own Docker, databases and Postman, or show an invented set.
+
+    ``real`` leaves the search as it is, to look at the screen by hand.
+    """
+    if which == "real":
+        return
+    from velune.resources import manager
+
+    async def auto_connect(self, *, trusted) -> list[str]:
+        return []
+
+    async def local_tools(self) -> list[manager.LocalTool]:
+        if which != "invented":
+            return []
+        return [
+            manager.LocalTool("docker", "Docker", "connected"),
+            manager.LocalTool("mysql", "MySQL / MariaDB", "needs_setup"),
+        ]
+
+    manager.ResourceManager.auto_connect = auto_connect  # type: ignore[method-assign]
+    manager.ResourceManager.local_tools = local_tools  # type: ignore[method-assign]
+
+
 if __name__ == "__main__":
     _isolate()
     _ignore_outside_settings()
+    _local_tools(os.environ.get("VELUNE_TUI_LOCAL_TOOLS"))
     if os.environ.get("VELUNE_TUI_LEAVE_RUNNING"):
         _leave_something_running(os.environ["VELUNE_TUI_LEAVE_RUNNING"])
     from velune.main import main

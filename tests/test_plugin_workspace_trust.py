@@ -22,6 +22,9 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from velune.cli.handlers.plugins import load_and_register_plugins
+from velune.cli.onboarding import (
+    logic as _logic,  # noqa: F401 - its path is fixed before HOME is faked
+)
 from velune.cli.repl import VeluneREPL
 from velune.cli.slash_commands import SlashCommandRegistry
 from velune.core import trust
@@ -757,6 +760,29 @@ def test_a_workspace_without_plugins_or_other_config_does_not_prompt(workspace, 
     workspace_plugins(workspace).mkdir(parents=True)  # an empty plugins folder is not config
     decision, asked, _ = _ask(workspace, monkeypatch)
     assert decision is False and asked == []
+
+
+@pytest.mark.parametrize(
+    "line, asks",
+    [
+        ("DATABASE_URL=postgresql://ana:pw-secret-7@localhost:5432/shop", True),
+        ("DATABASE_URL=mysql://ana:pw-secret-7@db.example.com/shop", False),  # never automatic
+        ("DEBUG=1", False),
+    ],
+)
+def test_a_database_on_this_computer_in_env_prompts_for_trust(workspace, monkeypatch, line, asks):
+    from velune.cli import interactive
+
+    (workspace / ".env").write_text(line, encoding="utf-8")
+    monkeypatch.setattr(trust, "is_trusted", lambda path: False)
+    asked = AsyncMock(return_value=False)
+    monkeypatch.setattr(interactive, "confirm", asked)
+    console = MagicMock()
+    stub = SimpleNamespace(_mcp_registry=SimpleNamespace(workspace=workspace), console=console)
+    assert asyncio.run(VeluneREPL._ensure_workspace_trust(stub)) is False
+    assert asked.called is asks
+    said = str(console.print.call_args_list)
+    assert ("PostgreSQL" in said) is asks and "pw-secret-7" not in said
 
 
 def test_an_already_trusted_workspace_does_not_prompt_again(workspace, monkeypatch):

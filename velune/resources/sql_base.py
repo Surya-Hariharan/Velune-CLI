@@ -377,8 +377,19 @@ class SQLConnector(NamedConnections, ResourceConnector):
             sess.profile = profile
         return sess
 
+    def may_auto_connect(self, *, trusted: bool) -> bool:
+        """Only the default connection, and only a server on this computer.
+
+        A connection the user saved is their own, so it needs no trusted workspace; the one
+        in the project's ``.env`` does.
+        """
+        profile, _ = self._profile_for(None)
+        if profile is None or profile.remote:
+            return False
+        return trusted or profile.source == "keystore"
+
     async def _connect_named(self, name: str | None) -> ResourceResult:
-        if not self.driver_available():
+        if not await asyncio.to_thread(self.driver_available):  # the first import is slow
             self._state_hint = ResourceState.UNAVAILABLE
             return ResourceResult.failure(
                 f"{self.driver_name} driver is not installed. "

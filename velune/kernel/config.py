@@ -424,8 +424,16 @@ class DatabaseConfig(ResourceEntry):
     redact_columns: list[str] = Field(default_factory=list)
 
 
+class LocalDatabaseConfig(DatabaseConfig):
+    """PostgreSQL and MySQL: these usually run on the user's own computer."""
+
+    #: Connect in the background at startup when the address and password are known and the
+    #: server is on this computer. A remote server is contacted when an operation uses it.
+    auto_connect: bool = True
+
+
 class ResourcesConfig(BaseModel):
-    """Configuration for external resource connectors (Docker, DBs, Supabase).
+    """Configuration for external resource connectors (Docker, DBs, Supabase, Postman).
 
     Each connector has its own ``enabled`` / ``auto_connect`` entry. Secrets
     (DB passwords, Supabase keys) are never stored here — they live in the
@@ -433,10 +441,12 @@ class ResourcesConfig(BaseModel):
     """
 
     docker: DockerConfig = Field(default_factory=DockerConfig)
-    postgres: DatabaseConfig = Field(default_factory=DatabaseConfig)
-    mysql: DatabaseConfig = Field(default_factory=DatabaseConfig)
+    postgres: LocalDatabaseConfig = Field(default_factory=LocalDatabaseConfig)
+    mysql: LocalDatabaseConfig = Field(default_factory=LocalDatabaseConfig)
     supabase: DatabaseConfig = Field(default_factory=DatabaseConfig)
     http: HttpConfig = Field(default_factory=HttpConfig)
+    #: Postman's cloud, reached only when an operation uses it and only with the user's key.
+    postman: ResourceEntry = Field(default_factory=ResourceEntry)
     #: When False the model is never offered integration tools (the discovery tools
     #: and every integration operation are withheld). ``/resource`` is unaffected.
     expose_to_model: bool = True

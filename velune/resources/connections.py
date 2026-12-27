@@ -9,7 +9,10 @@ PostgreSQL, MySQL and Supabase each serve any number of *named* connections
 * configuration (``[resources.<type>.connections.<name>]``) only *names* a credential and
   sets policy — ``read_only``, ``environment``, limits, column redaction;
 * an endpoint given in configuration is honoured only for a trusted workspace and only
-  when there is no stored credential (so there is no password to protect).
+  when there is no stored credential (so there is no password to protect);
+* the database a trusted project's own ``.env`` names is offered as :data:`PROJECT_CONNECTION`,
+  only on this computer. Its address and password are used together, never mixed with a stored
+  connection, and nothing is saved.
 
 No new credential storage: it reads the existing keystore through
 :mod:`velune.resources.secrets`.
@@ -22,10 +25,13 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from velune.resources.base import ErrorCode, ResourceResult
+from velune.resources.discovery import project_database
 from velune.resources.secrets import load_resource_secret, register_config_secrets
 from velune.resources.sql_results import ResultLimits
 
 CONNECTION_NAME = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,39}$")
+#: The connection read from the project's ``.env``.
+PROJECT_CONNECTION = "project-env"
 
 
 @dataclass(slots=True)
@@ -75,6 +81,7 @@ class NamedConnections:
     name: str
     display_name: str
     settings: Any
+    workspace: Any
     _trusted: bool
     _explicit_config: dict[str, Any] | None
 
@@ -101,6 +108,16 @@ class NamedConnections:
             return []
         return sorted(i[len(prefix) :] for i in ids if isinstance(i, str) and i.startswith(prefix))
 
+    def _project_config(self) -> dict[str, Any] | None:
+        """The database in the project's ``.env``: trusted project, this computer only."""
+        if not self._trusted:
+            return None
+        config = project_database(self.workspace, self.resource_id)
+        if config is None or self._is_remote(config):
+            return None
+        register_config_secrets(config)
+        return config
+
     def connection_names(self) -> list[str]:
         """Every connection this connector can open, default first."""
         names: list[str] = []
@@ -108,6 +125,8 @@ class NamedConnections:
             names.append(self.name)
         names.extend(self.settings.connections)
         names.extend(self._stored_names())
+        if self._project_config():
+            names.append(PROJECT_CONNECTION)
         seen: dict[str, None] = {}
         for n in names:
             if CONNECTION_NAME.match(n):
@@ -124,12 +143,14 @@ class NamedConnections:
             return self.settings.default_connection
         if self.name in names:
             return self.name
-        if len(names) == 1:
-            return names[0]
-        return None
+        # What the user saved comes before what the project's .env says.
+        saved = [n for n in names if n != PROJECT_CONNECTION] or names
+        return saved[0] if len(saved) == 1 else None
 
-    async def connect(self) -> ResourceResult:
-        """Connect the default connection (or every configured one when ambiguous)."""
+    async def connect(self, connection: str = "") -> ResourceResult:
+        """Connect *connection*, else the default one (or every one when ambiguous)."""
+        if connection:
+            return await self._connect_named(connection)
         names = self.connection_names()
         default = self._default_name(names)
         if default is not None or len(names) <= 1:
@@ -175,6 +196,9 @@ class NamedConnections:
                 if v
             }
             source = "config"
+        if stored is None and name == PROJECT_CONNECTION:
+            stored = self._project_config()
+            source = "project"
         if not stored:
             return None, (
                 f"No stored configuration for {self.display_name} '{name}'. "

@@ -73,7 +73,7 @@ def definitions(tmp_path):
 @pytest.fixture
 def all_direct_definitions(tmp_path):
     """Every shipped operation as its own tool (a budget large enough for all of them)."""
-    runner, source = build(tmp_path, max_tools=100)
+    runner, source = build(tmp_path, max_tools=120)
     assert not source.scope.dispatched
     return runner.build_tool_definitions()
 
@@ -152,7 +152,15 @@ def test_discovery_tools_are_always_present_and_enum_constrained(tmp_path):
     runner, source = build(tmp_path, enable_all=False)
     defs = {d["function"]["name"]: d["function"] for d in runner.build_tool_definitions()}
     enable = defs["integrations_enable"]["parameters"]["properties"]["integration"]
-    assert set(enable["enum"]) == {"docker", "postgres", "mysql", "supabase", "process", "http"}
+    assert set(enable["enum"]) == {
+        "docker",
+        "postgres",
+        "mysql",
+        "supabase",
+        "postman",
+        "process",
+        "http",
+    }
     assert "integrations_list" in defs and "integrations_disable" not in defs
 
 

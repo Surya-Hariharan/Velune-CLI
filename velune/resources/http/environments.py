@@ -26,21 +26,35 @@ Rules, all enforced here:
   environment's own origin (or an ``extra_origins`` entry), so switching
   environments or editing a URL cannot carry one environment's secret to another
   host.
+* Postman's ``{{$guid}}``, ``{{$timestamp}}`` and a few more give a fresh value each time. Any
+  other ``{{…}}`` that is not a variable name is an error and never sent as written.
 * Nothing model-visible ever contains a secret value: listings show variable
   *names*, and the text of a request keeps ``{{admin_token}}`` as written.
 """
 
 from __future__ import annotations
 
+import random
 import re
+import time
+import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any
 
 from velune.resources.http.auth import CredentialError, secret_value, valid_reference
 from velune.resources.http.netpolicy import Origin, PolicyViolation, parse_origin, parse_url
 
 VAR_RE = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_.-]{0,63})\s*\}\}")
+_ANY_RE = re.compile(r"\{\{([^{}]*)\}\}")
+_GENERATED: dict[str, Callable[[], str]] = {
+    "$guid": lambda: str(uuid.uuid4()),
+    "$randomUUID": lambda: str(uuid.uuid4()),
+    "$timestamp": lambda: str(int(time.time())),
+    "$isoTimestamp": lambda: datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+    "$randomInt": lambda: str(random.randint(0, 1000)),
+}
 _NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]{0,63}$")
 _ENV_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$")
 BUILTINS = ("base_url",)
@@ -190,6 +204,16 @@ class VariableScope:
 
     def interpolate(self, text: str) -> Interpolated:
         """Replace ``{{name}}`` with its value; unknown names raise :class:`VariableError`."""
+        unusable = [
+            m.group(0)
+            for m in _ANY_RE.finditer(text)
+            if not VAR_RE.fullmatch(m.group(0)) and m.group(1).strip() not in ("", *_GENERATED)
+        ]
+        if unusable:
+            raise VariableError(
+                f"cannot fill in {', '.join(unusable[:5])[:200]}. Generated values: "
+                f"{', '.join(_GENERATED)}"
+            )
         unknown = [n for n in references(text) if n not in self.names()]
         if unknown:
             available = ", ".join(self.names()) or "none (no environment selected)"
@@ -200,7 +224,11 @@ class VariableScope:
 
         def lookup(match: re.Match[str]) -> str:
             nonlocal used_secret
-            name = match.group(1)
+            name = match.group(1).strip()
+            if not name:
+                return match.group(0)
+            if name in _GENERATED:
+                return _GENERATED[name]()
             if name in self._extra:
                 if name in self._extra_secrets:
                     used_secret = True
@@ -217,4 +245,4 @@ class VariableScope:
             except CredentialError as exc:
                 raise VariableError(f"secret variable '{name}': {exc}") from None
 
-        return Interpolated(VAR_RE.sub(lookup, text), used_secret)
+        return Interpolated(_ANY_RE.sub(lookup, text), used_secret)

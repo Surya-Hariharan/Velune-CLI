@@ -52,6 +52,7 @@ from velune.resources.base import (
     ResourceState,
     ResourceStatus,
 )
+from velune.resources.discovery import postman_files
 from velune.resources.http import openapi as oa
 from velune.resources.http.assertions import (
     AssertionSyntaxError,
@@ -84,6 +85,7 @@ from velune.resources.http.collections import (
     collection_to_dict,
     fingerprint,
     from_postman,
+    is_postman,
     parse_collection,
     to_postman,
     valid_name,
@@ -339,6 +341,11 @@ class HttpConnector(ResourceConnector):
             except ValueError:
                 self._problem = "collections_dir must be inside the workspace"
 
+    @property
+    def collections(self) -> CollectionStore | None:
+        """Where this workspace's collections are kept."""
+        return self._store
+
     # ── Policy ───────────────────────────────────────────────────────────────
 
     def _build_policy(self) -> NetworkPolicy:
@@ -474,7 +481,8 @@ class HttpConnector(ResourceConnector):
             ResourceCapability(
                 "collection_import",
                 write,
-                "Import a collection from a workspace file (Velune format, or a Postman v2.1 subset)",
+                "Import a collection from a workspace file (Velune format, or a Postman v2.1 export "
+                "with an optional Postman environment)",
                 scope="http.collection.write",
                 category="collections",
                 params={
@@ -485,8 +493,12 @@ class HttpConnector(ResourceConnector):
                         },
                         "format": {
                             "type": "string",
-                            "description": "File format (default velune).",
+                            "description": "File format (default: recognised from the file).",
                             "enum": ["velune", "postman"],
+                        },
+                        "environment_file": {
+                            "type": "string",
+                            "description": "Postman environment file that fills the variables.",
                         },
                         "name": {"type": "string", "description": "Name to save it under."},
                         "overwrite": {
@@ -1494,7 +1506,12 @@ class HttpConnector(ResourceConnector):
                 )
             except CollectionError as exc:
                 entries.append({"name": name, "error": str(exc)})
-        return ResourceResult.success("collection_list", {"collections": entries})
+        data: dict[str, Any] = {"collections": entries}
+        exported = postman_files(self.workspace) if self.workspace else []
+        if exported:
+            data["postman_files"] = [p.relative_to(self.workspace).as_posix() for p in exported]
+            data["note"] = "collection_import saves a Postman file as a collection you can run"
+        return ResourceResult.success("collection_list", data)
 
     async def _do_collection_show(self, params: dict[str, Any]) -> ResourceResult:
         collection = self._load_collection(str(params.get("name", "")))
@@ -1592,14 +1609,18 @@ class HttpConnector(ResourceConnector):
             raise HttpFailure(ErrorCode.NOT_FOUND, f"No such file: {raw[:80]}")
         return path
 
-    async def _do_collection_import(self, params: dict[str, Any]) -> ResourceResult:
-        path = self._workspace_file(params.get("file"), must_exist=True)
+    def _read_json(self, raw: Any) -> Any:
+        path = self._workspace_file(raw, must_exist=True)
         if path.stat().st_size > 5 * 1024 * 1024:
             raise HttpFailure(ErrorCode.VALIDATION_FAILED, "The file is larger than 5 MiB.")
         try:
-            document = json.loads(path.read_text(encoding="utf-8"))
+            return json.loads(path.read_text(encoding="utf-8-sig"))
         except (OSError, ValueError):
             raise HttpFailure(ErrorCode.VALIDATION_FAILED, "The file is not valid JSON.") from None
+
+    async def _do_collection_import(self, params: dict[str, Any]) -> ResourceResult:
+        document = self._read_json(params.get("file"))
+        env_file = params.get("environment_file")
         wanted = params.get("name")
         if wanted and not valid_name(wanted):
             raise HttpFailure(
@@ -1608,10 +1629,16 @@ class HttpConnector(ResourceConnector):
             )
         limit = self.config.max_collection_requests
         skipped: list[str] = []
+        needs: list[str] = []
         try:
-            if params.get("format") == "postman":
-                imported = from_postman(document, name=wanted, max_requests=limit)
-                collection, skipped = imported.collection, imported.skipped
+            if (params.get("format") or ("postman" if is_postman(document) else "")) == "postman":
+                imported = from_postman(
+                    document,
+                    name=wanted,
+                    max_requests=limit,
+                    environment=self._read_json(env_file) if env_file else None,
+                )
+                collection, skipped, needs = imported.collection, imported.skipped, imported.needs
             else:
                 if wanted and isinstance(document, dict):
                     document = {**document, "name": wanted}
@@ -1624,8 +1651,7 @@ class HttpConnector(ResourceConnector):
             "requests": len(collection.requests),
             "saved_to": str(saved.relative_to(self.workspace)) if self.workspace else str(saved),
         }
-        if skipped:
-            data["skipped"] = skipped[:20]
+        data.update(import_notes(skipped, needs))
         return ResourceResult.success("collection_import", data)
 
     async def _do_collection_export(self, params: dict[str, Any]) -> ResourceResult:
@@ -1757,6 +1783,18 @@ class HttpConnector(ResourceConnector):
 
 
 # ── helpers ─────────────────────────────────────────────────────────────────
+
+
+def import_notes(skipped: list[str], needs: list[str]) -> dict[str, Any]:
+    """What a Postman import left out, for its result."""
+    notes: dict[str, Any] = {}
+    if skipped:
+        notes["skipped"] = skipped[:20]
+        if len(skipped) > 20:
+            notes["skipped_more"] = len(skipped) - 20
+    if needs:
+        notes["variables_without_a_value"] = needs[:50]
+    return notes
 
 
 def _slug(text: str) -> str:

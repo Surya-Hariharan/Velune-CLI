@@ -55,6 +55,17 @@ def test_header_shows_model_provider_and_workspace():
     assert "main" in text
 
 
+def test_local_tools_are_listed_with_the_command_that_connects_the_rest():
+    state = _full_state()
+    state.tools_connected = (("docker", "Docker"), ("mysql", "MySQL"))
+    state.tools_found = (("postgres", "PostgreSQL"), ("postman", "Postman"))
+    text = _text(render_home(state, width=100))
+    assert "Docker, MySQL connected" in text
+    assert "PostgreSQL, Postman not connected  — /resource connect postgres" in text
+    for width in (30, 60):
+        assert all(len(row) <= width for row in _text(render_home(state, width)).splitlines())
+
+
 def test_narrow_terminal_falls_back_to_compact_lockup():
     # No room for the block wordmark → the literal VELUNE lockup is shown.
     text = _text(render_home(_full_state(), width=44))

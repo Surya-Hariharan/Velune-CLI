@@ -21,6 +21,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- **Velune finds Docker, PostgreSQL, MySQL and Postman on your computer and connects to what it can.** The welcome
+  screen lists them. Docker connects when it is running. A database on this computer connects with a password you
+  saved or, in a trusted project, the one in its `.env`. For the rest, `/resource connect <id>` asks once for the
+  password or key. Set `auto_connect = false` under `[resources.postgres]` or `[resources.mysql]` to turn this off.
+- **Postman.** With an API key, Velune lists your collections and environments and imports a collection to run it. It
+  also finds Postman files exported into the project. It changes nothing in your Postman account.
+- Requests can use `{{$guid}}`, `{{$timestamp}}`, `{{$isoTimestamp}}` and `{{$randomInt}}`.
 - `/skills create` adds a skill from pasted contents or a path, `/skills view` and `/skills delete` show or remove one,
   and `/skills use <name> <task>` runs one inside the REPL. `/skills show` still works.
 - A skill file needs no `team`: without one, a single read-only agent follows its instructions.
@@ -34,12 +41,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- The PostgreSQL and MySQL drivers are part of the normal install. The `postgres` and `mysql` extras still work but add
+  nothing. PostgreSQL is not available on Windows on ARM64.
+- Velune asks whether you trust a project when its `.env` names a database on this computer.
+- `/resource configure` connects after saving.
 - The status bar starts with Manual, Plan or Auto, and shows the speed mode only when it is fast or max.
 - Headings, lists, quotes and code in replies use the colours of the active theme.
 - A plain "yes" approves a waiting plan.
 
 ### Fixed
 
+- **Importing a Postman collection no longer drops parts without saying so.** Logins set on a folder, repeated query
+  parameters, path variables such as `:id`, variables built from others and JSON bodies with unquoted variables now
+  work, and everything left out is listed. Variables that look secret are no longer written to the imported file.
+- A request with an unknown `{{variable}}` is refused instead of sent with the braces in it.
 - **On Windows, the output of commands is no longer garbled or lost.** Characters such as `✓` came out wrong, and
   others, such as the corner of a drawn table, made the whole output disappear although the command had succeeded.
 - **Docker builds and Compose use the open project's folder.** After `velune -w` or a project switch, they used the

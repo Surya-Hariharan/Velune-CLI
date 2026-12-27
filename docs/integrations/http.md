@@ -90,11 +90,11 @@ A collection is a list of requests that run in order. It is a file in `.velune/a
 
 `extract` keeps a value for the next requests. You approve all requests of a collection together, before the first one is sent.
 
-Velune can import the requests of a Postman collection (v2.1), but not its scripts, tests or credentials. It lists what it left out.
+Velune can also import and run [Postman](postman.md) collections.
 
 ## OpenAPI
 
-Velune can load an OpenAPI 3.0 or 3.1 file, search it and check a request against it before sending. YAML files need the `velune-cli[api]` [extra](../getting-started/optional-extras.md). Swagger 2.0 is not supported.
+Velune can load an OpenAPI 3.0 or 3.1 file, search it and check a request against it before sending. Files can be JSON or YAML. Swagger 2.0 is not supported.
 
 ## What needs your approval
 

@@ -134,6 +134,7 @@ toward that goal; they reduce risk and do not eliminate it.
 | Integration permission scopes, resource ownership and compose-file inspection | Enabled | `velune/permissions/`, `velune/resources/` |
 | Dynamic integration discovery: tools offered to the model are exposure only, never permission | Enabled; `resources.expose_to_model` turns it off | `velune/resources/capabilities.py`, `velune/resources/tools.py` |
 | Docker Engine integration: SDK client, no unauthenticated network sockets, proven resource ownership, ownership-aware approvals | Enabled; `resources.docker.enabled` turns it off | `velune/resources/docker/` |
+| Automatic connection to local PostgreSQL and MySQL; a project's `.env` password is used only once the project is trusted | Enabled; `resources.<id>.auto_connect = false` turns it off | `velune/resources/connections.py` |
 | HTTP integration network policy, connection pinning (DNS-rebinding guard) and origin-bound credentials | Enabled; `resources.http.enabled` turns it off | `velune/resources/http/` |
 | Opt-in local crash reports | **Off by default** | `velune/cli/crash_reporter.py` |
 
@@ -172,7 +173,8 @@ toward that goal; they reduce risk and do not eliminate it.
 Velune CLI contains no analytics, usage reporting or remote crash reporting, and
 it sends no data to the maintainers. Token, cost and latency tracking is local.
 Network traffic is limited to what you direct it to: the model providers you
-configure, MCP servers, git hosts, web pages you ask it to fetch, and a request
+configure, MCP servers, git hosts, web pages you ask it to fetch, Postman once you
+save an API key and connect or ask for your collections, and a request
 to the PyPI index when you run `velune update` or, at most once a day in an
 interactive session, to check for a newer release (`[update] auto = "off"` or
 `VELUNE_NO_UPDATE_CHECK=1` turns that off). That request carries no identifier
@@ -557,7 +559,7 @@ Remaining limitations, stated plainly:
   passwords, `password=` / `api_key=` style pairs, and the exact value of every
   connector credential loaded during the session (below). This covers known
   formats and registered values and cannot recognize every secret.
-- **Connector credentials.** Database passwords and Supabase keys entered with
+- **Connector credentials.** Database passwords, Supabase keys and the Postman API key entered with
   `/resource configure` are stored in the same AES-GCM-encrypted store, under a
   `resource:<type>:<name>` id that cannot collide with a provider. When a
   connector loads one, the value is registered with the redaction layer, so it is
@@ -664,6 +666,13 @@ The `postgres`, `mysql` and `supabase` integrations (`velune/resources/sql_base.
   `velune.toml` cannot redirect a stored password. A non-local host is refused unless the *stored* connection allows
   it and requires TLS. Passwords are registered for redaction and never appear in results, errors, previews or logs;
   only the driver's primary error message is kept (detail lines can echo row values).
+- **Automatic connection.** At startup Velune checks the default local ports for a server and never tries a password
+  it was not given. It connects with the connection you saved, in any folder. In a trusted project without one, it
+  connects with the database address in the project's `.env`, **including the password written there**. That address is used only for a loopback host, is split
+  into host, port, user, password and database so that extra URL options cannot change the target, and is not copied
+  into the keystore. Its password is registered for redaction, and the trust question names such a database. An
+  untrusted project's `.env` password is never used. Remote databases are never connected at startup. Connecting
+  grants nothing: the rules below still decide every operation.
 - **One parameterized statement.** Values travel as bound driver parameters, never spliced into text. The SQL is
   tokenized (strings, comments, `$$` quoting, quoted identifiers) and counted; several statements, none, or text
   that cannot be parsed are refused before reaching the server. Where a dialect's quoting is ambiguous every reading
@@ -684,6 +693,13 @@ The `postgres`, `mysql` and `supabase` integrations (`velune/resources/sql_base.
   object the role cannot use is not listed, and a foreign key does not reveal a table the role cannot see.
 - **Supabase.** Reads use the anon key so Row Level Security applies; the service-role key is never shown to the model
   and *using* it asks in every mode, is denied in PLAN and is never covered by a session grant.
+
+### Postman integration
+
+The `postman` integration (`velune/resources/postman/`, see [Postman](docs/integrations/postman.md)) only reads. The API
+key is sent to `api.getpostman.com` and nowhere else: the address is fixed and redirects are not followed. Postman is not
+contacted at startup. The model sees the names of environment variables, never their values, and an import leaves
+secret-looking values out of the saved file and lists them. Imported requests run through the HTTP integration below.
 
 ### HTTP and API integration
 

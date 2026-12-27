@@ -4,20 +4,18 @@
 
 ## Set up
 
-1. Add the driver. Supabase needs none.
+Velune finds a PostgreSQL or MySQL server on your computer by itself. It needs the password once, in one of two ways:
 
-   | Database | Extra |
-   | --- | --- |
-   | PostgreSQL | `velune-cli[postgres]` |
-   | MySQL, MariaDB | `velune-cli[mysql]` |
+- **From the project.** If the project's `.env` holds an address such as `DATABASE_URL=postgresql://user:password@localhost:5432/shop`, Velune connects with it. It does so only in a [trusted project](../safety-and-data/permissions.md) and only to a database on this computer. Nothing is copied or saved.
+- **From you.** Velune asks for the address, user and password, encrypts them and connects:
 
-   [Optional extras](../getting-started/optional-extras.md) shows how to add one.
+  ```text
+  /resource connect postgres
+  ```
 
-2. Save the connection. Velune asks for the address, user and password and encrypts them:
+From then on it connects at every start, if the database is on this computer. A connection you saved comes before the one in `.env`. To turn this off, set `auto_connect = false` under `[resources.postgres]` or `[resources.mysql]`.
 
-   ```text
-   /resource configure postgres
-   ```
+PostgreSQL is not available on Windows on ARM64.
 
 You can keep several, each with a name:
 
@@ -69,6 +67,7 @@ For SQL on a Supabase database, set it up as a `postgres` connection.
 
 ```toml
 [resources.postgres]
+auto_connect = true                   # connect when Velune starts
 default_connection = "dev"
 statement_timeout = 30                # seconds
 max_rows = 200

@@ -1,6 +1,6 @@
 # /resource
 
-*Connect and inspect local resources — Docker, PostgreSQL, MySQL, Supabase.*
+*Connect and inspect Docker, PostgreSQL, MySQL, Postman, Supabase and HTTP APIs.*
 
 | | |
 | --- | --- |
@@ -10,7 +10,7 @@
 
 ## What it does
 
-Connects Velune to Docker, PostgreSQL, MySQL, Supabase and HTTP APIs, and shows what each connection can do.
+Connects Velune to your tools and shows what each connection can do. [What connects by itself](../integrations/overview.md#what-connects-by-itself) needs no command.
 
 ## Options
 
@@ -18,9 +18,9 @@ Connects Velune to Docker, PostgreSQL, MySQL, Supabase and HTTP APIs, and shows 
 | --- | --- |
 | `/resource list` | Show all resources and their state. `/resource status` does the same |
 | `/resource discover` | Look for them on this computer |
-| `/resource configure <id> [name]` | Save an address and password. Add a name to keep several connections |
+| `/resource configure <id> [name]` | Save an address and password, or a Postman API key, and connect. Add a name to keep several database connections |
 | `/resource configure http <reference>` | Save a credential for an HTTP API |
-| `/resource connect <id>` | Connect |
+| `/resource connect <id>` | Connect. Asks for the password or key if none is saved |
 | `/resource disconnect <id>` | Disconnect |
 | `/resource info <id>` | List every action and its permission |
 
@@ -28,7 +28,7 @@ Connects Velune to Docker, PostgreSQL, MySQL, Supabase and HTTP APIs, and shows 
 
 ```text
 /resource discover                                 # what is there?
-/resource connect docker                           # Docker needs no setup
+/resource connect mysql                            # asks for the password once
 /resource configure postgres staging --read-only   # a named, read-only connection
 ```
 
@@ -41,4 +41,4 @@ Connects Velune to Docker, PostgreSQL, MySQL, Supabase and HTTP APIs, and shows 
 
 ## Related
 
-[/mcp](mcp.md) · [/disconnect](disconnect.md) · [Docker](../integrations/docker.md) · [Databases](../integrations/databases.md) · [HTTP APIs](../integrations/http.md)
+[/mcp](mcp.md) · [/disconnect](disconnect.md) · [Docker](../integrations/docker.md) · [Databases](../integrations/databases.md) · [Postman](../integrations/postman.md) · [HTTP APIs](../integrations/http.md)
