@@ -154,8 +154,7 @@ class _AgentTools:
         return (
             "For live integration questions, call the relevant read tool first. "
             "Use the connected service directly. Workspace files and example queries "
-            "cannot establish live results. Report observed values or the exact blocker. "
-            + note
+            "cannot establish live results. Report observed values or the exact blocker. " + note
         )
 
     def _offers(self, tool: BaseTool) -> bool:

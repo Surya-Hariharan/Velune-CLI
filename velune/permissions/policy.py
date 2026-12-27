@@ -114,6 +114,8 @@ def _decide_integration(action: Action, state: PolicyState) -> tuple[Verdict, st
         )
     scope = action.scope
     if action.action_type is ActionType.INTEGRATION_READ:
+        if scope.startswith("mcp.") and state.mode is ExecutionMode.MANUAL:
+            return Verdict.ASK, f"{scope}: external documentation request"
         if action.secret:
             return Verdict.ASK, f"{scope}: reads credentials or secrets"
         if action.outside_workspace:

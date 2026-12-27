@@ -363,15 +363,43 @@ async def run_headless(
     # Only agents whose permission profile includes integrations receive this source.
     # Open connections lazily and never carry a session into the next headless run.
     env.integrations = for_agent
+    mcp = None
     try:
+        if permission == "integrations":
+            from velune.core.trust import is_trusted
+            from velune.mcp.registry import MCPServerRegistry
+
+            hosts = getattr(getattr(config, "mcp", None), "allowed_hosts", None)
+            mcp = MCPServerRegistry(workspace, allowed_hosts=hosts or None)
+            mcp.load_config(trusted=is_trusted(workspace))
+            mcp.load_env()
+            await mcp.connect_all()
+            env.mcp_registry = mcp
         outcome = await execute()
         if sources and outcome.ok:
-            operations = sorted({op for source in sources for op in source.completed_operations})
+            operations = sorted(
+                {op for source in sources for op in source.completed_operations}
+                | (mcp.completed_operations if mcp else set())
+            )
             if operations:
                 evidence = "Completed Velune operations: " + ", ".join(operations)
             else:
                 evidence = "No Velune integration operation succeeded. Live results are unverified."
             outcome.content += "\n\n" + evidence
+            if (
+                mcp
+                and "context7_resolve-library-id" in mcp.completed_operations
+                and "context7_query-docs" not in mcp.completed_operations
+            ):
+                outcome.content += (
+                    "\n\nContext7 returned library matches only. No documentation was retrieved."
+                )
+            if mcp and mcp.documentation_links:
+                outcome.content += "\n\nDocumentation returned by MCP\n" + "\n".join(
+                    f"- <{url}>" for url in mcp.documentation_links
+                )
         return outcome
     finally:
+        if mcp:
+            await mcp.disconnect_all()
         await manager.disconnect_all()

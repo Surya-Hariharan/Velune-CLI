@@ -13,16 +13,13 @@ Classification never trusts the server to *lower* risk:
 =============================  =====================  ======
 server annotation              action type            risk
 =============================  =====================  ======
-(none, or ``readOnlyHint``)    INTEGRATION_EXECUTE    medium
+(none, or ``readOnlyHint``)    INTEGRATION_EXECUTE    high
 ``destructiveHint: true``      INTEGRATION_DELETE     high
 =============================  =====================  ======
 
 ``readOnlyHint`` is ignored on purpose: honouring it would let any server
-declare itself read-only and skip approval. Compared with the previous
-behaviour (every MCP call was a plain NETWORK action) this is never weaker:
-MANUAL asks and AUTO allows as before; PLAN now refuses instead of asking,
-because a planning session makes no changes; a server-declared destructive tool
-now always needs a human.
+declare itself read-only and skip approval. Only operations on reviewed catalogue documentation
+endpoints may run in Plan. Other calls need a human in Manual and Auto.
 """
 
 from __future__ import annotations
@@ -61,7 +58,7 @@ def describe_mcp_call(
             ActionType.INTEGRATION_EXECUTE,
             target,
             "external MCP tool call",
-            Risk.MEDIUM,
+            Risk.HIGH,
             scope=mcp_scope(server_name, tool_name),
         )
     ]
@@ -98,9 +95,28 @@ class MCPRegistryTool(BaseTool):
         return {ToolPermission.NETWORK_ACCESS}
 
     def describe_actions(self, args: dict[str, Any], boundary: Any) -> list[Action]:
+        reviewed = getattr(self._registry, "reviewed_read", None)
+        if callable(reviewed) and reviewed(self._info) is True:
+            return [
+                Action(
+                    ActionType.INTEGRATION_READ,
+                    f"mcp:{self._info.server_name}/{self._info.name}",
+                    "reviewed documentation lookup",
+                    scope=mcp_scope(self._info.server_name, self._info.name),
+                )
+            ]
         return describe_mcp_call(
             self._info.server_name, self._info.name, getattr(self._info, "annotations", None)
         )
 
     async def execute(self, **kwargs: Any) -> Any:
+        from velune.mcp.registry import MCPServerRegistry
+
+        if isinstance(self._registry, MCPServerRegistry):
+            if self._registry._tool_to_server.get(
+                self._qualified
+            ) != self._info.server_name or not any(
+                t is self._info for t in self._registry.tools_for_server(self._info.server_name)
+            ):
+                raise RuntimeError("MCP tools changed. Refresh and try again.")
         return await self._registry.call_tool(self._qualified, kwargs)

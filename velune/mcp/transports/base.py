@@ -48,6 +48,7 @@ class ServerConfig:
     # velune.core.child_env (plus ``env``), not Velune's whole one. Servers from the user's
     # own config keep the full environment. Never read from a config file.
     scrub_env: bool = False
+    temporary_cwd: bool = False
 
     @classmethod
     def from_dict(cls, name: str, d: dict[str, Any]) -> ServerConfig:
@@ -186,6 +187,8 @@ class MCPConnection(ABC):
 
 def extract_text(result: Any) -> str:
     """Pull text from an MCP CallToolResult."""
+    if getattr(result, "isError", False) is True:
+        raise ValueError("The MCP server rejected this tool call. Check its arguments and access.")
     parts = []
     for content in getattr(result, "content", []):
         if hasattr(content, "text"):

@@ -1098,7 +1098,7 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
             name="mcp",
             aliases=[],
             description="Inspect MCP servers, tools, and resources — connect external capabilities",
-            usage="/mcp [servers|tools|resources|connect <name>|disconnect <name>|refresh <name>]",
+            usage="/mcp [catalog|search|add|login|list|tools|resources|test|doctor|enable|disable|restrict|remove|servers|connect|disconnect|refresh] [name]",
             handler=repl._cmd_mcp,
             examples=("/mcp", "/mcp servers", "/mcp tools", "/mcp connect myserver"),
             search_terms=(

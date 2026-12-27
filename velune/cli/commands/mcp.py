@@ -25,7 +25,7 @@ def mcp_connect(
     name: str = typer.Argument(..., help="Name of the MCP server"),
 ) -> None:
     """Connect to an external MCP server and list its tools."""
-    console.print(f"[cyan]Connecting to external MCP server '{name}' at {server_url}...[/cyan]")
+    console.print(f"[cyan]Connecting to external MCP server '{name}'...[/cyan]")
 
     cli_context = ctx.obj if isinstance(ctx.obj, CLIContext) else None
     allowed_hosts: list[str] = []
@@ -50,7 +50,9 @@ def mcp_connect(
                     desc = desc[:77] + "..."
                 console.print(f"  - [cyan]{name}_{tool['name']}[/cyan]: {desc}")
         except Exception as e:
-            console.print(f"[red]Error connecting to MCP server: {e}[/red]")
+            console.print(
+                f"[red]Error connecting to MCP server ({type(e).__name__}). Check the URL and permissions.[/red]"
+            )
             raise typer.Exit(1)
         finally:
             await client.disconnect()
@@ -116,3 +118,72 @@ async def _serve(server, container) -> None:
         for part in reversed(opened):
             if hasattr(part, "shutdown"):
                 await part.shutdown()
+
+
+def _management_command(action: str, help_text: str):
+    @mcp_cmd.command(action, help=help_text)
+    def command(
+        ctx: typer.Context,
+        name: str = typer.Argument("", help="Server name or search term"),
+        tools: str = typer.Argument("", help="For restrict, comma-separated names or all"),
+        yes: bool = typer.Option(False, "--yes", "-y", help="Confirm setup or removal."),
+    ):
+        from velune.core.trust import is_trusted
+        from velune.mcp.catalog import SetupError
+        from velune.mcp.manage import manage
+        from velune.mcp.registry import MCPServerRegistry
+
+        if tools and action != "restrict":
+            raise typer.BadParameter("Only restrict accepts a tool list.")
+        if tools:
+            name += " " + tools
+        cli = ctx.obj if isinstance(ctx.obj, CLIContext) else None
+        workspace = cli.workspace if cli else Path.cwd()
+        hosts = cli.config.mcp.allowed_hosts if cli else []
+        registry = MCPServerRegistry(workspace, allowed_hosts=hosts or None)
+        registry.load_config(trusted=is_trusted(workspace))
+        registry.load_env()
+
+        async def confirm(question):
+            return yes or typer.confirm(question, default=False)
+
+        async def prompt(label):
+            return typer.prompt(label, hide_input=True)
+
+        def show(message):
+            console.print(message, markup=False, highlight=False)
+
+        async def run():
+            try:
+                for line in await manage(
+                    registry, action, name, confirm=confirm, prompt=prompt, notify=show
+                ):
+                    show(line)
+            except SetupError as exc:
+                show(str(exc))
+                raise typer.Exit(1) from None
+            except Exception as exc:
+                show(
+                    f"MCP setup failed ({type(exc).__name__}). Check connectivity and credential storage."
+                )
+                raise typer.Exit(1) from None
+            finally:
+                await registry.disconnect_all()
+
+        submit(run())
+
+
+for _action, _help in {
+    "search": "Search available MCP presets.",
+    "list": "List servers configured for this workspace.",
+    "add": "Verify and enable a catalogue server.",
+    "login": "Sign in and verify a new credential.",
+    "test": "Connect and list discovered tools.",
+    "tools": "Show a server's tools.",
+    "doctor": "Check one or all enabled servers.",
+    "restrict": "Limit a preset to a comma-separated list of tools, or all.",
+    "disable": "Stop automatic connection in this workspace.",
+    "enable": "Verify and resume automatic connection.",
+    "remove": "Forget a catalogue server and its local login.",
+}.items():
+    _management_command(_action, _help)

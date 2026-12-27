@@ -134,6 +134,10 @@ def local_project_databases(workspace: Path) -> list[str]:
     return [names[rid] for rid, db in found.items() if SQLConnector.is_local_host(db.get("host"))]
 
 
+# Match existing IPv4 listeners reachable via loopback. Discovery never binds a socket.
+_LOCAL_LISTENERS = ("127.0.0.1", "0.0.0.0")  # nosec B104
+
+
 def docker_databases(rows: list[dict[str, Any]]) -> list[DiscoveryHint]:
     """Show published loopback routes without granting them credentials."""
     hints = []
@@ -148,7 +152,7 @@ def docker_databases(rows: list[dict[str, Any]]) -> list[DiscoveryHint]:
         for key, rid in (("5432/tcp", "postgres"), ("3306/tcp", "mysql")):
             for binding in ports.get(key) or []:
                 port = str(binding.get("HostPort", ""))
-                if binding.get("HostIp") in ("127.0.0.1", "0.0.0.0") and port.isdecimal():
+                if binding.get("HostIp") in _LOCAL_LISTENERS and port.isdecimal():
                     hints.append(
                         DiscoveryHint(
                             rid, _DB_NAMES[rid], f"Docker 127.0.0.1:{port} (unverified)", "docker"
@@ -171,7 +175,7 @@ def system_databases() -> list[DiscoveryHint]:
                     if (
                         not (rid == "mysql" and sock.laddr and sock.laddr.port == 33060)
                         and sock.status == psutil.CONN_LISTEN
-                        and sock.laddr.ip in ("127.0.0.1", "0.0.0.0")
+                        and sock.laddr.ip in _LOCAL_LISTENERS
                     ):
                         hints.append(
                             DiscoveryHint(

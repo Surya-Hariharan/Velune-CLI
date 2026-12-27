@@ -94,7 +94,7 @@ Use tools from MCP servers.
 
 | Command | Aliases | Usage | Description |
 | --- | --- | --- | --- |
-| [`mcp`](mcp.md) | None | `/mcp [servers\|tools\|resources\|connect <name>\|disconnect <name>\|refresh <name>]` | Inspect MCP servers, tools, and resources — connect external capabilities |
+| [`mcp`](mcp.md) | None | `/mcp [catalog\|search\|add\|login\|list\|tools\|resources\|test\|doctor\|enable\|disable\|restrict\|remove\|servers\|connect\|disconnect\|refresh] [name]` | Inspect MCP servers, tools, and resources — connect external capabilities |
 
 ## Resources
 

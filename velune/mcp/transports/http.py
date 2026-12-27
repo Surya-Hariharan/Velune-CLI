@@ -42,6 +42,7 @@ class HTTPConnection(MCPConnection):
         allowed_hosts: list[str] | None = None,
     ) -> None:
         super().__init__(config)
+        self.auth = None
         self._allowed_hosts = allowed_hosts
         self._transport_ctx = None
         self._session_ctx = None
@@ -61,7 +62,8 @@ class HTTPConnection(MCPConnection):
             await self._connect_via_sdk(url)
             return
         except (ImportError, AttributeError):
-            pass
+            if self.auth is not None:
+                raise MCPTransportError("OAuth requires the MCP Python SDK.") from None
 
         # Fall back to manual HTTP session
         await self._connect_via_http(url)
@@ -72,6 +74,8 @@ class HTTPConnection(MCPConnection):
         from mcp.client.streamable_http import streamablehttp_client  # type: ignore[import]
 
         kwargs: dict[str, Any] = {"url": url}
+        if self.auth is not None:
+            kwargs["auth"] = self.auth
         if self.config.headers:
             kwargs["headers"] = self.config.headers
 
@@ -178,9 +182,9 @@ class HTTPConnection(MCPConnection):
         if self._session is not None:
             try:
                 result = await self._session.call_tool(tool_name, arguments=arguments)
-                return extract_text(result)
             except Exception as exc:
                 raise MCPTransportError(f"call_tool '{tool_name}' failed: {exc}") from exc
+            return extract_text(result)
         # httpx fallback
         try:
             resp = await self._rpc("tools/call", {"name": tool_name, "arguments": arguments})

@@ -21,6 +21,67 @@ async def cmd_mcp(repl: VeluneREPL, args: str) -> None:
     sub = parts[0].lower() if parts else "servers"
     rest = parts[1].strip() if len(parts) > 1 else ""
 
+    if sub in {
+        "catalog",
+        "search",
+        "list",
+        "add",
+        "login",
+        "test",
+        "doctor",
+        "enable",
+        "disable",
+        "restrict",
+        "remove",
+    }:
+        from velune.cli.interactive import Option, ask, confirm, single_select
+        from velune.mcp.catalog import CATALOG, SetupError
+        from velune.mcp.manage import manage
+        from velune.permissions import ExecutionMode
+
+        if sub in ("catalog", "add") and not rest:
+            selected = await single_select(
+                "MCP catalogue",
+                [
+                    Option(id=name, label=f"{name}   {preset.description}")
+                    for name, preset in CATALOG.items()
+                ],
+                filterable=True,
+                palette=True,
+            )
+            if not isinstance(selected, str) or selected not in CATALOG:
+                return
+            rest = selected
+            sub = "test" if selected in repl._mcp_registry._entries else "add"
+
+        async def approve(question):
+            return await confirm(question, default=False) is True
+
+        async def password(label):
+            return await ask(label, password=True)
+
+        def show(message):
+            repl.console.print(message, markup=False)
+
+        if (
+            sub in ("add", "login", "restrict")
+            and getattr(repl, "_execution_mode", None) is ExecutionMode.PLAN
+        ):
+            show("Switch out of Plan mode to set up a server.")
+            return
+        try:
+            for message in await manage(
+                repl._mcp_registry, sub, rest, confirm=approve, prompt=password, notify=show
+            ):
+                show(message)
+        except SetupError as exc:
+            show(str(exc))
+        except Exception as exc:
+            show(
+                f"MCP setup failed ({type(exc).__name__}). Check connectivity and credential storage."
+            )
+        return
+
     if sub in {"connect", "disconnect", "refresh"} and rest:
         if not any(row["name"] == rest for row in repl._mcp_registry.status()):
             repl.console.print(
@@ -76,7 +137,7 @@ async def cmd_mcp(repl: VeluneREPL, args: str) -> None:
     else:
         repl.console.print(
             "[yellow]Unknown sub-command. "
-            "Try: /mcp servers | tools | resources | connect <name> | "
+            "Try: /mcp catalog | add | login | doctor | disable | remove | servers | tools | resources | connect <name> | "
             "disconnect <name> | refresh <name>[/yellow]"
         )
 
@@ -88,7 +149,7 @@ async def _mcp_show_servers(repl: VeluneREPL) -> None:
     if not rows:
         repl.console.print(
             ui.notification(
-                "No MCP servers configured. Create .mcp.json in the workspace to add servers.",
+                "No MCP servers configured. Browse /mcp catalog or add a custom server in .mcp.json.",
                 kind="info",
             )
         )
@@ -126,7 +187,7 @@ async def _mcp_show_servers(repl: VeluneREPL) -> None:
     repl.console.print(ui.rule())
     repl.console.print(table)
     repl.console.print(
-        "\n[dim]Sub-commands: /mcp tools | /mcp resources | /mcp connect <name> | "
+        "\n[dim]Sub-commands: /mcp catalog | /mcp doctor | /mcp tools | /mcp resources | /mcp connect <name> | "
         "/mcp disconnect <name> | /mcp refresh <name>[/dim]"
     )
 

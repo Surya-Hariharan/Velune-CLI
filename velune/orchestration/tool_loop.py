@@ -242,6 +242,7 @@ class ToolLoopRunner:
         # With *only*, a model gets just those local tools: no integrations and no MCP.
         self._only = only
         self._mcp = mcp_registry if only is None else None
+        self._mcp_task = ""
         self._approver = approver or approve_readonly_only
         self._base_ctx = ctx
         self._max_turns = max(1, max_turns)
@@ -334,7 +335,11 @@ class ToolLoopRunner:
             from velune.mcp.authorization import MCPRegistryTool
 
             try:
-                mcp_tools = self._mcp.all_tools()
+                mcp_tools = (
+                    self._mcp.tools_for_task(self._mcp_task)
+                    if hasattr(type(self._mcp), "tools_for_task")
+                    else self._mcp.all_tools()
+                )
             except Exception as exc:
                 logger.warning("Could not enumerate MCP tools: %s", exc)
                 mcp_tools = []
@@ -367,6 +372,10 @@ class ToolLoopRunner:
         registries; if none exist, this degrades to a single plain turn.
         """
         messages: list[dict[str, Any]] = list(request.messages)
+        task = next(
+            (m.get("content") for m in reversed(request.messages) if m.get("role") == "user"), ""
+        )
+        self._mcp_task = task if isinstance(task, str) else ""
         tools = request.tools if request.tools is not None else self.build_tool_definitions()
         if not self._route and tools:
             # Caller supplied raw definitions without routes — rebuild routes
@@ -390,11 +399,19 @@ class ToolLoopRunner:
         for turn in range(1, self._max_turns + 1):
             snapshot = list(messages)
             guidance = getattr(self._dynamic, "task_guidance", None)
-            if (
-                callable(guidance)
-                and request.tools is None
-                and (note := guidance(set(self._route)))
-            ):
+            note = ""
+            if request.tools is None:
+                if callable(guidance):
+                    note = guidance(set(self._route)) or ""
+                mcp_guide = getattr(self._mcp, "task_guidance", None)
+                if callable(mcp_guide):
+                    completed = {
+                        i.call.name for i in invocations if i.source == "mcp" and not i.error
+                    }
+                    extra = mcp_guide(self._mcp_task, set(self._route), completed)
+                    if isinstance(extra, str):
+                        note = (note + "\n" + extra).strip()
+            if note:
                 if (
                     snapshot
                     and snapshot[0].get("role") == "system"

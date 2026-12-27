@@ -110,7 +110,7 @@ async def _run(
 def test_unannotated_mcp_tool_is_an_integration_execute():
     [action] = describe_mcp_call("fs", "write_file")
     assert action.action_type is ActionType.INTEGRATION_EXECUTE
-    assert action.risk is Risk.MEDIUM
+    assert action.risk is Risk.HIGH
     assert action.scope == "mcp.fs.write_file" and valid_scope(action.scope)
 
 
@@ -168,11 +168,17 @@ async def test_plan_mode_refuses_mcp_calls_and_never_reaches_the_server(tmp_path
     assert records[-1]["actions"][0]["scope"] == "mcp.fs.read_file"
 
 
-async def test_auto_mode_runs_mcp_calls_and_audits_them(tmp_path):
-    result, registry, records = await _run(tmp_path, ExecutionMode.AUTO, _tool())
+async def test_auto_mode_asks_for_unreviewed_mcp_calls_and_audits_them(tmp_path):
+    _, denied, _ = await _run(tmp_path, ExecutionMode.AUTO, _tool(readOnlyHint=True))
+    assert not denied.calls
+
+    async def approve(tool, decision):
+        return Approval.ALLOW_ONCE
+
+    result, registry, records = await _run(tmp_path, ExecutionMode.AUTO, _tool(), ask=approve)
     assert registry.calls == [("fs_read_file", {"path": "a"})]
     assert not result.invocations[0].error
-    assert records[-1]["outcome"] == "allowed"
+    assert records[-1]["outcome"] == "approved by user (allow_once)"
     assert records[-1]["tool"] == "fs_read_file"
 
 

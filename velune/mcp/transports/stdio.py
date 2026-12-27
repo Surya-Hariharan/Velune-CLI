@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import logging
 import os
+import tempfile
 
 from velune.core.terminal_guard import screen_owned, subprocess_errlog
 from velune.mcp.transports.base import (
@@ -39,6 +40,7 @@ class StdioConnection(SessionConnection):
         self._transport_ctx = None
         self._session_ctx = None
         self._session = None
+        self._work = None
 
     async def connect(self) -> None:
         """Spawn the subprocess and initialise the MCP session."""
@@ -59,17 +61,18 @@ class StdioConnection(SessionConnection):
             proc_env = {**os.environ}
             proc_env.update(self.config.env)
 
+        if self.config.temporary_cwd:
+            self._work = tempfile.TemporaryDirectory(
+                prefix="velune-browser-", ignore_cleanup_errors=True
+            )
         params = StdioServerParameters(
             command=self.config.command,
             args=self.config.args,
             env=proc_env,
+            cwd=self._work.name if self._work else None,
         )
 
-        logger.debug(
-            "stdio connect: %s %s",
-            self.config.command,
-            " ".join(self.config.args),
-        )
+        logger.debug("stdio connect: %s", self.config.name)
 
         # A server's stderr goes straight to the terminal unless it is redirected, which
         # would draw over the full-screen UI.
@@ -118,4 +121,7 @@ class StdioConnection(SessionConnection):
         self._session = None
         self._session_ctx = None
         self._transport_ctx = None
+        if self._work:
+            self._work.cleanup()
+            self._work = None
         logger.debug("stdio MCP server '%s' disconnected.", self.config.name)
