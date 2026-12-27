@@ -44,3 +44,5 @@ b22ee387dc13b55618d4670fe9fad0e0666cbc36:engine/service/models/src/custom_models
 fbc0ebb37a0ef96cd6b145948ba999e2d16f9bb9:tests/test_local_tools.py:generic-api-key:20
 fbc0ebb37a0ef96cd6b145948ba999e2d16f9bb9:tests/test_postman_connector.py:generic-api-key:19
 fbc0ebb37a0ef96cd6b145948ba999e2d16f9bb9:tests/test_postman_connector.py:generic-api-key:20
+# Deliberately invalid replacement token in the mocked MCP login rotation test.
+4255471ed79a70037c81db9ad7acc0795fc87dec:tests/test_mcp_catalog.py:generic-api-key:136
