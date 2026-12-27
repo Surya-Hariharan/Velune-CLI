@@ -64,8 +64,10 @@ volumes:
 """
 
 
-# The same project written without flow syntax: what the line classifier can fully read.
-BENIGN_BLOCK_STYLE = BENIGN.replace("  data: {}\n", "  data:\n    driver: local\n")
+# The same project without flow syntax and ports: what the line classifier can fully read.
+BENIGN_BLOCK_STYLE = BENIGN.replace("  data: {}\n", "  data:\n    driver: local\n").replace(
+    '    ports:\n      - "127.0.0.1:8000:8000"\n', ""
+)
 
 
 @needs_pyyaml

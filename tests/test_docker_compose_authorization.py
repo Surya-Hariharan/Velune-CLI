@@ -92,6 +92,9 @@ async def test_auto_runs_compose_up_for_an_ordinary_project(tmp_path, monkeypatc
         ),
         ("    devices:\n      - /dev/sda:/dev/sda", "docker.device.access"),
         ("    cap_add:\n      - SYS_ADMIN", "docker.container.privileged"),
+        ("    use_api_socket: true", "docker.mount.host"),
+        ("    provider:\n      type: awesome-db", "docker.compose.provider"),
+        ("    ports:\n      - 8080:80", "docker.network.exposed"),
     ],
 )
 async def test_auto_never_starts_risky_compose_projects_unattended(

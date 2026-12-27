@@ -651,8 +651,9 @@ Docker daemon access is effectively host-level privilege, so the `docker` integr
 - **Containment of what the model can ask for.** No reflective or `exec` operation; validated references
   that cannot be read as CLI options; commands are never run through a shell; ports bind to loopback by
   default; reserved labels cannot be forged; environment variables are shown by name only; logs and output are
-  bounded and redacted; Compose files are scanned for privileged settings, host mounts, the Docker socket,
-  devices and external resources before `compose up`. The scan parses the file structurally (PyYAML `safe_load`, with
+  bounded and redacted; Compose files are scanned for privileged settings, host mounts, the Docker socket
+  (also through `use_api_socket`), devices, ports open beyond loopback, `provider` helper programs and external
+  resources before `compose up`. The scan parses the file structurally (PyYAML `safe_load`, with
   size, depth and document limits) in addition to a line scan, so flow-style YAML, quoted keys, anchors, JSON files and
   variable bind sources are seen; what cannot be parsed or inspected is reported as unverified and asks. Every file
   Docker would combine is scanned: the default file and its override, or the files in `COMPOSE_FILE` (environment or

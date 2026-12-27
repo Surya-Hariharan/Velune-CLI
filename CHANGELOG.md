@@ -15,6 +15,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   folder. In Auto mode, such a file could start a container with full access to your computer without asking. Velune now
   checks every file Docker would use and gives Docker exactly those. A Compose file outside the project is refused in
   Auto mode and asks in Manual mode, and Compose files from a web address are not started.
+- **Auto mode asks before it starts a Compose project that opens a port to your network**, uses `use_api_socket` (control
+  of Docker) or uses `provider` (runs a helper program on your computer). `8080:80` opens the port on every network
+  connection, so it asks. `127.0.0.1:8080:80` keeps it on this computer and does not.
 - **A project you have not trusted can no longer loosen Velune's safety settings.** Its `velune.toml` or `.env` could
   start Velune in Auto mode, add programs to the allowed list or change web, Docker and other settings, even after you
   answered No to the trust question. Until you trust the folder, such a file can only change harmless settings or make

@@ -40,9 +40,11 @@ Velune cannot run commands inside a container.
 
 Before it starts a Compose project, Velune checks every file Docker would use, including `compose.override.yaml` and the files named in `COMPOSE_FILE`. A Compose file outside the project is refused in Auto mode and asks in Manual mode.
 
+In a Compose file, a port such as `8080:80` can be reached from your whole network, so starting it asks even in Auto mode. Write `127.0.0.1:8080:80` to keep it on this computer.
+
 Velune keeps a record of what it created, and does not go by names or labels. Your own containers always ask.
 
-Names of environment variables are shown, never their values. Ports are open only to this computer unless you say otherwise.
+Names of environment variables are shown, never their values. The ports of a container Velune creates are open only to this computer unless you say otherwise.
 
 ## Settings
 

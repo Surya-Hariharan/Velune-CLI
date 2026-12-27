@@ -59,6 +59,8 @@ SCOPE_PRIVILEGED = "docker.container.privileged"
 SCOPE_HOST_NETWORK = "docker.network.host"
 SCOPE_HOST_MOUNT = "docker.mount.host"
 SCOPE_DEVICE = "docker.device.access"
+SCOPE_EXPOSED = "docker.network.exposed"
+SCOPE_PROVIDER = "docker.compose.provider"
 SCOPE_UNVERIFIED = "docker.compose.unverified"
 SCOPE_EXTERNAL = "docker.compose.external"
 
@@ -133,6 +135,7 @@ _OPAQUE_SYNTAX = (
     re.compile(r"<<\s*:"),  # a merge key
     re.compile(r"(?:^|[\s:\[,-])!{1,2}[A-Za-z]"),  # a tag
     re.compile(r"^\s*---\s*\S", re.MULTILINE),  # content on the document marker line
+    re.compile(r"^\s*(?:ports|provider|use_api_socket)\s*:", re.MULTILINE),  # needs its value
 )
 
 
@@ -168,6 +171,17 @@ def _bind_source(entry: object) -> str | None:
     return None
 
 
+#: Without one of these in front, Docker opens the port on every network interface.
+_LOOPBACK = re.compile(r"^(?:127\.\d+\.\d+\.\d+|\[::1\]):")
+
+
+def _exposed_port(entry: object) -> bool:
+    if isinstance(entry, dict):
+        address = str(entry.get("host_ip") or "").strip("[]")
+        return not _LOOPBACK.match(f"[{address}]:" if ":" in address else f"{address}:")
+    return not _LOOPBACK.match(str(entry).strip())
+
+
 def _scan_service(name: str, svc: dict, add) -> None:
     if _truthy(svc.get("privileged")):
         add(SCOPE_PRIVILEGED, "runs a privileged container")
@@ -188,6 +202,17 @@ def _scan_service(name: str, svc: dict, add) -> None:
             add(scope, reason)
     if svc.get("gpus") not in (None, "", [], {}):
         add(SCOPE_DEVICE, "hands host GPUs to a container")
+    if _truthy(svc.get("use_api_socket")):
+        add(SCOPE_HOST_MOUNT, "gives a container control of Docker ('use_api_socket')")
+    if "provider" in svc:
+        add(SCOPE_PROVIDER, "runs a helper program on this computer ('provider')")
+    ports = svc.get("ports") or []
+    if any(map(_exposed_port, ports if isinstance(ports, list) else [ports])):
+        add(
+            SCOPE_EXPOSED,
+            "opens a port to other computers on the network "
+            "(an address such as 127.0.0.1:8080:80 keeps it on this one)",
+        )
     volumes = svc.get("volumes")
     for entry in volumes if isinstance(volumes, list) else []:
         text = entry if isinstance(entry, str) else str(entry)

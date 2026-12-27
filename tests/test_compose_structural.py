@@ -45,6 +45,15 @@ def svc(body: str) -> str:
         (svc("security_opt: ['seccomp=unconfined']"), cs.SCOPE_PRIVILEGED),
         (svc("devices: ['/dev/sda:/dev/sda']"), cs.SCOPE_DEVICE),
         (svc("gpus: all"), cs.SCOPE_DEVICE),
+        (svc("use_api_socket: true"), cs.SCOPE_HOST_MOUNT),
+        (svc("use_api_socket: ${SOCKET}"), cs.SCOPE_HOST_MOUNT),
+        ("services: {db: {provider: {type: awesome-db}}}\n", cs.SCOPE_PROVIDER),
+        (svc("ports: ['8080:80']"), cs.SCOPE_EXPOSED),
+        (svc("ports:\n  - 80"), cs.SCOPE_EXPOSED),
+        (svc("ports: ['127.0.0.1:81:81', '0.0.0.0:80:80']"), cs.SCOPE_EXPOSED),
+        (svc("ports: ['${ADDRESS}:80:80']"), cs.SCOPE_EXPOSED),
+        (svc("ports:\n  - target: 80\n    published: 8080"), cs.SCOPE_EXPOSED),
+        (svc("ports:\n  - {target: 80, host_ip: 192.168.1.5}"), cs.SCOPE_EXPOSED),
         (svc("pid: host"), cs.SCOPE_PRIVILEGED),
         (svc("ipc: 'host'"), cs.SCOPE_PRIVILEGED),
         (svc("userns_mode: host"), cs.SCOPE_PRIVILEGED),
@@ -98,7 +107,7 @@ def test_a_typical_project_is_clean():
         "services:\n"
         "  web:\n"
         "    build: .\n"
-        "    ports: ['8080:80']\n"
+        "    ports: ['127.0.0.1:8080:80']\n"
         "    environment:\n      DEBUG: '1'\n      MODE: production\n"
         "    volumes:\n      - ./src:/app\n      - data:/var/lib/data\n"
         "    network_mode: service:db\n"
@@ -108,6 +117,20 @@ def test_a_typical_project_is_clean():
         "networks:\n  default:\n    driver: bridge\n"
     )
     assert scan_compose_text(text) == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "ports: ['127.0.0.1:8080:80', '127.0.0.1:${PORT:-9000}:90/udp', '[::1]:81:81']",
+        "ports:\n  - {target: 80, published: 8080, host_ip: 127.0.0.1}\n  - {target: 1, host_ip: '::1'}",
+        "ports: []",
+        "expose: ['80']",
+        "use_api_socket: false",
+    ],
+)
+def test_ports_only_this_computer_can_reach_are_clean(body):
+    assert scopes(svc(body)) == set()
 
 
 def test_the_line_scan_is_kept_as_a_second_opinion_and_errs_toward_asking():
@@ -184,6 +207,9 @@ def no_yaml(monkeypatch):
         svc('"privileged": true'),
         "x-c: &c\n  privileged: true\nservices:\n  web:\n    <<: *c\n    image: x\n",
         "services:\n  web:\n    image: !!str x\n",
+        svc("ports:\n  - 8080:80"),
+        svc("provider:\n  type: awesome-db"),
+        svc("use_api_socket: true"),
     ],
 )
 def test_without_pyyaml_unreadable_syntax_is_reported_unverified(no_yaml, text):
@@ -196,6 +222,6 @@ def test_without_pyyaml_flow_lists_are_still_checked_by_the_line_scan(no_yaml):
 
 
 def test_without_pyyaml_an_ordinary_file_is_still_clean(no_yaml):
-    text = "services:\n  web:\n    image: x\n    ports: ['8080:80']\n    volumes:\n      - ./a:/b\n"
+    text = "services:\n  web:\n    image: x\n    volumes:\n      - ./a:/b\n"
     assert scan_compose_text(text) == []
     assert cs.SCOPE_PRIVILEGED in scopes(svc("privileged: true"))
