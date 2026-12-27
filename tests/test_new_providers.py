@@ -149,8 +149,11 @@ def test_model_descriptors_are_tagged_with_the_routable_provider_id():
     """Regression: per-model ids were "nvidia_nim"/"nvidia_nim_local", which no
     adapter, catalog entry or keystore record used — the models were listed
     but could not be selected or routed."""
-    from velune.providers.discovery.nvidia_nim import NVIDIANIMDiscovery
+    from velune.providers.adapters.nvidia import nim_chat_entries, nim_descriptor
 
-    model = NVIDIANIMDiscovery()._build_descriptor({"id": "meta/llama-3.3-70b-instruct"})
-    assert model is not None and model.provider_id == "nvidia"
-    assert NVIDIANIMDiscovery()._build_descriptor({"id": "nvidia/nv-embedqa-e5-v5"}) is None
+    entries = nim_chat_entries(
+        {"data": [{"id": "meta/llama-3.3-70b-instruct"}, {"id": "nvidia/nv-embedqa-e5-v5"}]}
+    )
+    assert len(entries) == 1
+    model = nim_descriptor(entries[0])
+    assert model.provider_id == "nvidia" and model.model_id == "meta/llama-3.3-70b-instruct"

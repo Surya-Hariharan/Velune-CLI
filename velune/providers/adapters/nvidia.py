@@ -38,6 +38,14 @@ _NON_CHAT_MARKERS = (
     "rerank",
     "retriever",
     "nv-clip",
+    "nvclip",
+    "nemoguard",
+    "safety-guard",
+    "riva-translate",
+    "video-detector",
+    "gliner2-pii",
+    "ising-calibration",
+    "pplx-decider",
     "-parse",
     "sdxl",
     "stable-diffusion",
@@ -56,6 +64,8 @@ _NON_CHAT_MARKERS = (
 _PROBE_MODELS = (
     "meta/llama-3.1-8b-instruct",
     "meta/llama-3.2-3b-instruct",
+    "google/gemma-3-4b-it",
+    "google/gemma-3-12b-it",
     "meta/llama-3.3-70b-instruct",
     "meta/llama-3.1-70b-instruct",
 )
@@ -63,8 +73,18 @@ _PROBE_MODELS = (
 
 def is_nim_chat_model(model_id: str) -> bool:
     """False for NIM catalog entries that cannot serve chat completions."""
+    if not isinstance(model_id, str) or not model_id.strip():
+        return False
     mid = model_id.lower()
     return not any(marker in mid for marker in _NON_CHAT_MARKERS)
+
+
+def nim_chat_entries(body: object) -> list[dict]:
+    """Use the same hosted chat inventory for setup, discovery and inference."""
+    rows = body.get("data") if isinstance(body, dict) else body
+    if not isinstance(rows, list):
+        raise ValueError("Expected an NVIDIA Build model list")
+    return [row for row in rows if isinstance(row, dict) and is_nim_chat_model(row.get("id", ""))]
 
 
 def pick_probe_model(model_ids: list[str]) -> str | None:
@@ -73,10 +93,13 @@ def pick_probe_model(model_ids: list[str]) -> str | None:
     for candidate in _PROBE_MODELS:
         if candidate in listed:
             return candidate
-    for mid in model_ids:
-        if is_nim_chat_model(mid) and "instruct" in mid.lower():
+    # Build also serves chat models without an "instruct" suffix, including
+    # Nemotron reasoning models. Never probe a specialized non-chat endpoint.
+    chat = [mid for mid in model_ids if is_nim_chat_model(mid)]
+    for mid in chat:
+        if set(re.split(r"[/_.:-]", mid.lower())) & {"instruct", "it", "chat"}:
             return mid
-    return None
+    return next((mid for mid in chat if "nemotron" in mid.lower()), None)
 
 
 def nim_capabilities(model_id: str) -> ModelCapabilityProfile:
@@ -106,6 +129,29 @@ def nim_capabilities(model_id: str) -> ModelCapabilityProfile:
     if tokens & {"instruct", "chat", "it"} or "nemotron" in lower:
         profile.instruction_following = CapabilityLevel.ADVANCED
     return profile
+
+
+def nim_descriptor(item: dict) -> ModelDescriptor:
+    """Describe a filtered Build chat entry consistently in both catalog paths."""
+    model_id = item["id"]
+    capabilities = nim_capabilities(model_id)
+    tags = ["nvidia-nim", "cloud"]
+    if capabilities.vision:
+        tags.append("vision")
+    context = item.get("context_window")
+    # The public catalog usually omits context limits and account pricing.
+    # Never infer a price from the number of parameters in the model name.
+    return ModelDescriptor(
+        model_id=model_id,
+        provider_id="nvidia",
+        display_name=model_id.split("/")[-1],
+        context_length=context if type(context) is int and context > 0 else 128000,
+        capabilities=capabilities,
+        is_local=False,
+        tags=tags,
+        location="cloud",
+        metadata={"owned_by": item.get("owned_by"), "source": "live"},
+    )
 
 
 class NVIDIAProvider(ModelProvider):
@@ -175,28 +221,13 @@ class NVIDIAProvider(ModelProvider):
         try:
             resp = await self.client.get("/models")
             resp.raise_for_status()
-            data = resp.json()
+            entries = nim_chat_entries(resp.json())
         except httpx.HTTPError as e:
             raise_typed_http_error("NVIDIA NIM", e, "model listing")
+        except ValueError as exc:
+            raise InferenceError("NVIDIA Build returned an unreadable model list.") from exc
 
-        models = []
-        for item in data.get("data", []):
-            model_id = item.get("id") if isinstance(item, dict) else None
-            if not model_id or not is_nim_chat_model(model_id):
-                continue
-            models.append(
-                ModelDescriptor(
-                    model_id=model_id,
-                    display_name=model_id.split("/")[-1],
-                    provider_id="nvidia",
-                    context_length=128000,
-                    capabilities=nim_capabilities(model_id),
-                    is_local=False,
-                    location="cloud",
-                    tags=["cloud", "nvidia"],
-                )
-            )
-        return models
+        return [nim_descriptor(item) for item in entries]
 
     def _payload(self, request: InferenceRequest, *, stream: bool) -> dict:
         payload: dict = {

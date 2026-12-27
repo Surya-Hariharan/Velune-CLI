@@ -152,10 +152,10 @@ _PROVIDERS: tuple[ProviderMeta, ...] = (
     ProviderMeta(
         id="nvidia",
         display_name="NVIDIA NIM",
-        description="Optimized inference on NVIDIA hardware — enterprise AI at scale.",
+        description="Hosted chat on NVIDIA Build. Select models have free, rate-limited endpoints.",
         requires_key=True,
-        free_tier=False,
-        key_label="NVIDIA API key (starts with nvapi-)",
+        free_tier=True,
+        key_label="NVIDIA Build API key (starts with nvapi-)",
         get_key_url="https://build.nvidia.com/settings/api-keys",
         env_var=PROVIDER_ENV_VARS.get("nvidia"),
     ),

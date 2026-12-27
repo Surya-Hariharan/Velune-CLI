@@ -20,7 +20,7 @@ import httpx
 
 from velune.core.tls import ssl_context
 from velune.core.types.model import ModelDescriptor
-from velune.providers.adapters.nvidia import is_nim_chat_model, nim_capabilities
+from velune.providers.adapters.nvidia import nim_chat_entries, nim_descriptor
 
 logger = logging.getLogger("velune.providers.discovery.nvidia_nim")
 
@@ -49,7 +49,7 @@ class NVIDIANIMDiscovery:
             if r.status_code != 200:
                 self.last_error = f"HTTP {r.status_code}"
                 return []
-            data = r.json()
+            entries = nim_chat_entries(r.json())
         except httpx.TimeoutException:
             self.last_error = "connection timed out"
             return []
@@ -58,41 +58,4 @@ class NVIDIANIMDiscovery:
             logger.debug("NVIDIA NIM discovery failed: %s", e)
             return []
 
-        models: list[ModelDescriptor] = []
-        for item in data.get("data", []) if isinstance(data, dict) else []:
-            d = self._build_descriptor(item)
-            if d is not None:
-                models.append(d)
-        return models
-
-    def _build_descriptor(self, item: dict) -> ModelDescriptor | None:
-        model_id = item.get("id") if isinstance(item, dict) else None
-        if not model_id or not is_nim_chat_model(model_id):
-            return None
-        capabilities = nim_capabilities(model_id)
-        tags = ["nvidia-nim", "cloud"]
-        if capabilities.vision:
-            tags.append("vision")
-        return ModelDescriptor(
-            model_id=model_id,
-            provider_id="nvidia",
-            display_name=model_id.split("/")[-1],
-            context_length=int(item.get("context_window") or 131072),
-            capabilities=capabilities,
-            is_local=False,
-            speed_tier="fast",
-            cost_per_1k_tokens=self._estimate_cost(model_id),
-            tags=tags,
-            location="cloud",
-            metadata={"owned_by": item.get("owned_by"), "source": "live"},
-        )
-
-    def _estimate_cost(self, model_id: str) -> float | None:
-        lower = model_id.lower()
-        if "llama-3.1-405b" in lower or "nemotron-340b" in lower:
-            return 0.005
-        if any(kw in lower for kw in ["70b", "72b", "8x7b"]):
-            return 0.001
-        if any(kw in lower for kw in ["8b", "7b", "13b"]):
-            return 0.0002
-        return None
+        return [nim_descriptor(item) for item in entries]

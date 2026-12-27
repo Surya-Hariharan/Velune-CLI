@@ -37,13 +37,22 @@ For local inference, choose a model that fits [your hardware](local-models.md). 
 | Hugging Face | `/connect huggingface` | The token needs permission to call Inference Providers |
 | Meta | `/connect meta` | Llama models |
 | Mistral | `/connect mistral` | Mistral and Codestral models |
-| NVIDIA NIM | `/connect nvidia` | The key starts with `nvapi-` |
+| NVIDIA NIM | `/connect nvidia` | [NVIDIA Build hosted chat](#nvidia-build-hosted-chat) |
 | OpenAI | `/connect openai` | The chat models your key can use |
 | OpenRouter | `/connect openrouter` | Many models with one key |
 | Together AI | `/connect together` | Open models |
 | xAI | `/connect xai` | Grok models |
 
 Prices and free tiers are set by each provider.
+
+### NVIDIA Build hosted chat
+
+1. Sign in to [NVIDIA Build](https://build.nvidia.com/explore/discover). Choose a hosted chat model. Look for **Free Endpoint** if you want to try a free option. Check your account’s rate limit and the model’s terms.
+2. Select **Get API Key** or open [API Keys](https://build.nvidia.com/settings/api-keys). Copy the key into Velune’s hidden prompt after running `/connect nvidia`. For automated use, supply `NVIDIA_API_KEY` through your environment. Keep the key out of chat, project files and shell history.
+3. Velune lists models and requests a one-token completion to check the key. This can use quota. Open `/model`, search for the model name and select the NVIDIA result. For example, search for `nemotron-3-nano-omni` if listed.
+4. Send a short text request. NVIDIA receives the prompt and any context included in the request. Hosted inference requires internet access and runs without a local NVIDIA GPU.
+
+Velune uses NVIDIA’s hosted chat completions API. Availability and tool support vary by model. Download-only models and specialized image, speech and embedding APIs use different interfaces. If a model is missing, check **View Code** for its API identifier and endpoint. A rate-limit response (HTTP 429) means you should wait before retrying. For a self-hosted NIM server, use `/connect openai-compat`.
 
 ## Add, check and remove
 

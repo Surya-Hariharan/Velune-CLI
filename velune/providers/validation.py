@@ -493,7 +493,7 @@ async def _validate_nvidia(api_key: str) -> ValidationResult:
     """
     import httpx
 
-    from velune.providers.adapters.nvidia import pick_probe_model
+    from velune.providers.adapters.nvidia import nim_chat_entries, pick_probe_model
     from velune.providers.endpoints import provider_base_url
 
     label = "NVIDIA NIM"
@@ -504,7 +504,7 @@ async def _validate_nvidia(api_key: str) -> ValidationResult:
             listing = await client.get(f"{base}/models", headers=headers)
         if listing.status_code != 200:
             return _classify_status("nvidia", label, listing)
-        models = _ids()(listing.json())
+        models = [item["id"] for item in nim_chat_entries(listing.json())]
     except Exception as e:
         return _classify_exception("nvidia", label, e, api_key)
 
@@ -534,6 +534,19 @@ async def _validate_nvidia(api_key: str) -> ValidationResult:
         return result
 
     if resp.status_code == 200:
+        try:
+            response = resp.json()
+        except ValueError:
+            response = None
+        choices = response.get("choices") if isinstance(response, dict) else None
+        if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+            return ValidationResult(
+                "nvidia",
+                ValidationStatus.UNCONFIRMED,
+                "NVIDIA Build returned no chat completion to verify the key.",
+                models=models,
+                http_status=200,
+            )
         return ValidationResult(
             provider_id="nvidia",
             status=ValidationStatus.OK,
@@ -542,7 +555,7 @@ async def _validate_nvidia(api_key: str) -> ValidationResult:
             account_info={"model_count": len(models), "verified_with": probe},
             http_status=200,
         )
-    if resp.status_code in (404, 422):
+    if resp.status_code in (400, 404, 422):
         return ValidationResult(
             "nvidia",
             ValidationStatus.UNCONFIRMED,

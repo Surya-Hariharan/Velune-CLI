@@ -75,12 +75,15 @@ async def test_listing_alone_does_not_verify_the_key(monkeypatch):
     assert payload["model"] == "meta/llama-3.1-8b-instruct"
 
 
-async def test_valid_key_is_verified_and_lists_every_model(monkeypatch):
+async def test_valid_key_is_verified_and_lists_chat_models(monkeypatch):
     install_mock_transport(monkeypatch, _nim())
     result = await validate_provider("nvidia", KEY)
     assert result.ok
-    # The full listing, not the first 20.
-    assert len(result.models) == len(LISTING["data"])
+    assert result.models == [
+        "meta/llama-3.1-8b-instruct",
+        "meta/llama-3.3-70b-instruct",
+        "deepseek-ai/deepseek-r1",
+    ]
 
 
 async def test_unavailable_probe_model_is_unconfirmed_not_invalid(monkeypatch):
@@ -235,3 +238,87 @@ async def test_infer_handles_null_content(monkeypatch):
     install_mock_transport(monkeypatch, _nim(chat_body=body))
     response = await NVIDIAProvider(api_key=KEY).infer(_req())
     assert response.content == ""
+
+
+async def test_build_catalog_to_streamed_nemotron_reply(monkeypatch):
+    from velune.providers.catalog import get
+    from velune.providers.discovery.nvidia_nim import NVIDIANIMDiscovery
+    from velune.providers.registry import ProviderRegistry
+
+    meta = get("nvidia")
+    assert meta and meta.free_tier and meta.env_var == "NVIDIA_API_KEY"
+    assert meta.get_key_url == "https://build.nvidia.com/settings/api-keys"
+    monkeypatch.setenv("NVIDIA_API_KEY", KEY)
+    selected = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
+    probe = "google/gemma-3-4b-it"
+    ids = [
+        "nvidia/riva-translate-4b-instruct-v2",
+        "nvidia/llama-3.1-nemoguard-8b-topic-control",
+        "nvidia/llama-3.1-nemotron-safety-guard-8b-v3",
+        "nvidia/ai-synthetic-video-detector",
+        "nvidia/nvclip",
+        "nvidia/nemotron-3.5-embed-8b",
+        selected,
+        probe,
+    ]
+
+    def api(request):
+        assert request.headers["authorization"] == f"Bearer {KEY}"
+        assert request.url.host == "integrate.api.nvidia.com"
+        if request.method == "GET":
+            assert request.url.path == "/v1/models"
+            return httpx.Response(200, json={"data": [{"id": mid} for mid in ids]})
+        assert request.url.path == "/v1/chat/completions"
+        payload = json.loads(request.content)
+        if not payload.get("stream"):
+            assert payload["model"] == probe and payload["max_tokens"] == 1
+            return httpx.Response(200, json={"choices": [{"message": {"content": "p"}}]})
+        assert payload["model"] == selected
+        return httpx.Response(
+            200,
+            text='data: {"choices":[{"delta":{"content":"Hello"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+            headers={"content-type": "text/event-stream"},
+        )
+
+    install_mock_transport(monkeypatch, api)
+    check = await validate_provider("nvidia", KEY)
+    assert check.ok and check.models == [selected, probe]
+    discovered = await NVIDIANIMDiscovery().discover()
+    assert [m.model_id for m in discovered] == check.models
+    provider = ProviderRegistry().get(discovered[0].provider_id)
+    try:
+        assert await provider.list_models() == discovered
+        request = InferenceRequest(model_id=discovered[0].model_id, messages=_req().messages)
+        assert "".join([chunk.content async for chunk in provider.stream(request)]) == "Hello"
+    finally:
+        await provider.shutdown()
+
+
+async def test_build_verifies_nemotron_without_legacy_instruct_models(monkeypatch):
+    mid = "nvidia/nemotron-3.5-lightning-30b-a3b"
+    monkeypatch.setitem(LISTING, "data", [{"id": mid}])
+    seen = install_mock_transport(monkeypatch, _nim())
+    result = await validate_provider("nvidia", KEY)
+    assert result.ok and json.loads(seen[-1].content)["model"] == mid
+
+
+async def test_build_specialized_only_listing_does_not_spend_quota(monkeypatch):
+    monkeypatch.setitem(LISTING, "data", [{"id": "nvidia/riva-translate-4b-instruct-v2"}])
+    seen = install_mock_transport(monkeypatch, _nim())
+    result = await validate_provider("nvidia", KEY)
+    assert result.status == ValidationStatus.UNCONFIRMED
+    assert result.models == [] and [request.method for request in seen] == ["GET"]
+
+
+async def test_build_empty_completion_does_not_verify_key(monkeypatch):
+    install_mock_transport(monkeypatch, _nim(chat_body={"choices": []}))
+    result = await validate_provider("nvidia", KEY)
+    assert result.status == ValidationStatus.UNCONFIRMED and not result.rejects_key
+
+
+def test_build_does_not_guess_endpoint_prices_from_model_size():
+    from velune.providers.adapters.nvidia import nim_descriptor
+
+    model = nim_descriptor({"id": "nvidia/nemotron-3.5-decision-8b", "context_window": 8192})
+    assert model.cost_per_1k_tokens is None and not model.is_local
+    assert model.context_length == 8192

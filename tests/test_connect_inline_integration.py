@@ -59,8 +59,16 @@ def _steps(flow: InlineFlow) -> list[str]:
     return seen
 
 
-@pytest.mark.usefixtures("flow")
-def test_connect_runs_pick_then_key_then_verify_in_one_panel(flow, monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    ("provider", "label", "key"),
+    [
+        ("anthropic", "Anthropic", "sk-ant-secret"),
+        ("nvidia", "NVIDIA NIM", "nvapi-test-0000000000000000000000"),
+    ],
+)
+def test_connect_runs_pick_then_key_then_verify_in_one_panel(
+    flow, monkeypatch, tmp_path, provider, label, key
+):
     """The user's whole ask, as one assertion: pick → key → verify, one surface."""
     from velune.cli import provider_ui
     from velune.providers import credential_manager
@@ -102,21 +110,21 @@ def test_connect_runs_pick_then_key_then_verify_in_one_panel(flow, monkeypatch, 
         await asyncio.sleep(0)
         assert flow.is_active(), "provider picker did not open in the REPL panel"
         assert flow.takes_text() is False, "a picker must not mask the prompt box"
-        flow._resolve("anthropic")
+        flow._resolve(provider)
 
         # 2. The very same panel asks for the key, and the prompt box masks.
         await asyncio.sleep(0)
         assert flow.is_active(), "the panel closed between picking and key entry"
         assert flow.takes_text() is True
         assert flow.is_masked() is True, "the API key step must mask the prompt box"
-        flow._resolve("sk-ant-secret")
+        flow._resolve(key)
 
         # 3. Verification settles, then the panel closes for good.
         await task
 
     asyncio.run(_drive())
 
-    assert saved == {"pid": "anthropic", "key": "sk-ant-secret"}
+    assert saved == {"pid": provider, "key": key}
     assert flow.is_active() is False
     assert flow.is_masked() is False
 
@@ -124,7 +132,7 @@ def test_connect_runs_pick_then_key_then_verify_in_one_panel(flow, monkeypatch, 
     # standalone Application (which would not have gone through _open at all).
     assert len(seen) == 3
     assert "Connect provider" in seen[0]
-    assert "Anthropic" in seen[1]
+    assert label in seen[1]
 
 
 class _Console:
