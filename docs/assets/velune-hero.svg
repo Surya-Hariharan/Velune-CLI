@@ -1,127 +1,61 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 424" role="img" aria-labelledby="title desc">
-  <title id="title">Velune CLI</title>
-  <desc id="desc">The orange Velune aperture between drifting violet and amber waves. A local-first coding agent for your terminal. 19 model providers, 35 slash commands, runs on Windows, macOS and Linux, 0 analytics.</desc>
-  <defs>
-    <clipPath id="edge"><rect width="1200" height="424" rx="28"/></clipPath>
-    <radialGradient id="violet"><stop stop-color="#7642ff" stop-opacity="0.6"/><stop offset="1" stop-color="#7642ff" stop-opacity="0"/></radialGradient>
-    <radialGradient id="rose"><stop stop-color="#ed4457" stop-opacity="0.48"/><stop offset="1" stop-color="#ed4457" stop-opacity="0"/></radialGradient>
-    <radialGradient id="glow"><stop stop-color="#ff894e" stop-opacity="0.3"/><stop offset="1" stop-color="#ff894e" stop-opacity="0"/></radialGradient>
-    <radialGradient id="teal"><stop stop-color="#19b8d8" stop-opacity="0.34"/><stop offset="1" stop-color="#19b8d8" stop-opacity="0"/></radialGradient>
-    <radialGradient id="gold"><stop stop-color="#ffb14e" stop-opacity="0.3"/><stop offset="1" stop-color="#ffb14e" stop-opacity="0"/></radialGradient>
-    <linearGradient id="west"><stop stop-color="#52ddff"/><stop offset=".5" stop-color="#ab78ff"/><stop offset="1" stop-color="#c86aff" stop-opacity="0"/></linearGradient>
-    <linearGradient id="east"><stop stop-color="#ffcc72"/><stop offset=".5" stop-color="#ff765e"/><stop offset="1" stop-color="#ee42a2" stop-opacity="0"/></linearGradient>
-    <linearGradient id="shine"><stop stop-color="#fff"/><stop offset=".55" stop-color="#fff"/><stop offset=".92" stop-color="#fff" stop-opacity="0"/></linearGradient>
-    <linearGradient id="type"><stop stop-color="#fff"/><stop offset=".69" stop-color="#fff7f0"/><stop offset="1" stop-color="#ffb37f"/></linearGradient>
-  </defs>
-  <g clip-path="url(#edge)">
-    <rect width="1200" height="424" fill="#0b0b16"/>
-    <ellipse cx="95" cy="190" rx="405" ry="340" fill="url(#violet)"><animateTransform attributeName="transform" type="translate" values="0 0;60 -30;0 0" dur="11s" calcMode="spline" keyTimes="0;.5;1" keySplines=".45 0 .55 1;.45 0 .55 1" repeatCount="indefinite"/></ellipse>
-    <ellipse cx="1100" cy="250" rx="402" ry="335" fill="url(#rose)"><animateTransform attributeName="transform" type="translate" values="0 0;-60 28;0 0" dur="13s" calcMode="spline" keyTimes="0;.5;1" keySplines=".45 0 .55 1;.45 0 .55 1" repeatCount="indefinite"/></ellipse>
-    <ellipse cx="210" cy="400" rx="300" ry="170" fill="url(#teal)"><animateTransform attributeName="transform" type="translate" values="0 0;90 -26;0 0" dur="9s" calcMode="spline" keyTimes="0;.5;1" keySplines=".45 0 .55 1;.45 0 .55 1" repeatCount="indefinite"/></ellipse>
-    <ellipse cx="960" cy="20" rx="300" ry="160" fill="url(#gold)"><animateTransform attributeName="transform" type="translate" values="0 0;-90 24;0 0" dur="10s" calcMode="spline" keyTimes="0;.5;1" keySplines=".45 0 .55 1;.45 0 .55 1" repeatCount="indefinite"/></ellipse>
-    <ellipse cx="600" cy="84" rx="215" ry="165" fill="url(#glow)"><animateTransform attributeName="transform" type="translate" values="0 0;0 10;0 0" dur="7s" calcMode="spline" keyTimes="0;.5;1" keySplines=".45 0 .55 1;.45 0 .55 1" repeatCount="indefinite"/></ellipse>
-    <g><animateTransform attributeName="transform" type="translate" values="0 0;0 9;0 0" dur="8s" repeatCount="indefinite"/>
-    <g fill="none" stroke-width="1.5" stroke="url(#west)">
-      <path d="M-35 92 C125 -80 171 425 410 142" opacity="0.11"/>
-      <path d="M-35 105 C125 -58 171 413 410 148" opacity="0.22"/>
-      <path d="M-35 118 C125 -36 171 401 410 154" opacity="0.32"/>
-      <path d="M-35 131 C125 -14 171 389 410 160" opacity="0.42"/>
-      <path d="M-35 144 C125 8 171 377 410 166" opacity="0.51"/>
-      <path d="M-35 157 C125 30 171 365 410 172" opacity="0.58"/>
-      <path d="M-35 170 C125 52 171 353 410 178" opacity="0.63"/>
-      <path d="M-35 183 C125 74 171 341 410 184" opacity="0.66"/>
-      <path d="M-35 196 C125 96 171 329 410 190" opacity="0.67"/>
-      <path d="M-35 209 C125 118 171 317 410 196" opacity="0.66"/>
-      <path d="M-35 222 C125 140 171 305 410 202" opacity="0.63"/>
-      <path d="M-35 235 C125 162 171 293 410 208" opacity="0.58"/>
-      <path d="M-35 248 C125 184 171 281 410 214" opacity="0.51"/>
-      <path d="M-35 261 C125 206 171 269 410 220" opacity="0.42"/>
-      <path d="M-35 274 C125 228 171 257 410 226" opacity="0.32"/>
-      <path d="M-35 287 C125 250 171 245 410 232" opacity="0.22"/>
-      <path d="M-35 300 C125 272 171 233 410 238" opacity="0.11"/>
-      <path d="M-35 131 C125 -14 171 389 410 160" stroke="url(#shine)" stroke-dasharray="34 566" stroke-linecap="round" opacity=".85"><animate attributeName="stroke-dashoffset" from="0" to="-600" dur="7s" repeatCount="indefinite"/></path>
-      <path d="M-35 196 C125 96 171 329 410 190" stroke="url(#shine)" stroke-dasharray="34 566" stroke-linecap="round" opacity=".85"><animate attributeName="stroke-dashoffset" from="0" to="-600" dur="5s" repeatCount="indefinite"/></path>
-      <path d="M-35 261 C125 206 171 269 410 220" stroke="url(#shine)" stroke-dasharray="34 566" stroke-linecap="round" opacity=".85"><animate attributeName="stroke-dashoffset" from="0" to="-600" dur="9s" repeatCount="indefinite"/></path>
-    </g>
-    </g>
-    <g><animateTransform attributeName="transform" type="translate" values="0 0;0 -9;0 0" dur="9s" repeatCount="indefinite"/>
-    <g fill="none" stroke-width="1.5" stroke="url(#east)" transform="translate(1200 398) rotate(180)">
-      <path d="M-35 92 C125 -80 171 425 410 142" opacity="0.11"/>
-      <path d="M-35 105 C125 -58 171 413 410 148" opacity="0.22"/>
-      <path d="M-35 118 C125 -36 171 401 410 154" opacity="0.32"/>
-      <path d="M-35 131 C125 -14 171 389 410 160" opacity="0.42"/>
-      <path d="M-35 144 C125 8 171 377 410 166" opacity="0.51"/>
-      <path d="M-35 157 C125 30 171 365 410 172" opacity="0.58"/>
-      <path d="M-35 170 C125 52 171 353 410 178" opacity="0.63"/>
-      <path d="M-35 183 C125 74 171 341 410 184" opacity="0.66"/>
-      <path d="M-35 196 C125 96 171 329 410 190" opacity="0.67"/>
-      <path d="M-35 209 C125 118 171 317 410 196" opacity="0.66"/>
-      <path d="M-35 222 C125 140 171 305 410 202" opacity="0.63"/>
-      <path d="M-35 235 C125 162 171 293 410 208" opacity="0.58"/>
-      <path d="M-35 248 C125 184 171 281 410 214" opacity="0.51"/>
-      <path d="M-35 261 C125 206 171 269 410 220" opacity="0.42"/>
-      <path d="M-35 274 C125 228 171 257 410 226" opacity="0.32"/>
-      <path d="M-35 287 C125 250 171 245 410 232" opacity="0.22"/>
-      <path d="M-35 300 C125 272 171 233 410 238" opacity="0.11"/>
-      <path d="M-35 144 C125 8 171 377 410 166" stroke="url(#shine)" stroke-dasharray="34 566" stroke-linecap="round" opacity=".85"><animate attributeName="stroke-dashoffset" from="0" to="-600" dur="8s" repeatCount="indefinite"/></path>
-      <path d="M-35 196 C125 96 171 329 410 190" stroke="url(#shine)" stroke-dasharray="34 566" stroke-linecap="round" opacity=".85"><animate attributeName="stroke-dashoffset" from="0" to="-600" dur="6s" repeatCount="indefinite"/></path>
-      <path d="M-35 248 C125 184 171 281 410 214" stroke="url(#shine)" stroke-dasharray="34 566" stroke-linecap="round" opacity=".85"><animate attributeName="stroke-dashoffset" from="0" to="-600" dur="10s" repeatCount="indefinite"/></path>
-    </g>
-    </g>
-    <g fill="#fff">
-      <circle cx="78" cy="70" r="1" opacity=".3"><animate attributeName="opacity" values=".15;.9;.15" dur="3s" begin="0.0s" repeatCount="indefinite"/></circle>
-      <circle cx="1122" cy="302" r="1" opacity=".3"/>
-      <circle cx="132" cy="246" r="1.55" opacity=".4"/>
-      <circle cx="1068" cy="126" r="1.55" opacity=".4"/>
-      <circle cx="307" cy="80" r="2.1" opacity=".5"><animate attributeName="opacity" values=".15;.9;.15" dur="7s" begin="1.6s" repeatCount="indefinite"/></circle>
-      <circle cx="893" cy="292" r="2.1" opacity=".5"/>
-      <circle cx="353" cy="292" r="1" opacity=".6"/>
-      <circle cx="847" cy="80" r="1" opacity=".6"/>
-      <circle cx="220" cy="162" r="1.55" opacity=".7"><animate attributeName="opacity" values=".15;.9;.15" dur="6s" begin="0.4s" repeatCount="indefinite"/></circle>
-      <circle cx="980" cy="210" r="1.55" opacity=".7"/>
-      <circle cx="57" cy="184" r="2.1" opacity=".8"/>
-      <circle cx="1143" cy="188" r="2.1" opacity=".8"/>
-      <circle cx="275" cy="310" r="1" opacity=".3"><animate attributeName="opacity" values=".15;.9;.15" dur="5s" begin="2.0s" repeatCount="indefinite"/></circle>
-      <circle cx="925" cy="62" r="1" opacity=".3"/>
-      <circle cx="158" cy="98" r="1.55" opacity=".4"/>
-      <circle cx="1042" cy="274" r="1.55" opacity=".4"/>
-      <circle cx="377" cy="49" r="2.1" opacity=".5"><animate attributeName="opacity" values=".15;.9;.15" dur="4s" begin="0.8s" repeatCount="indefinite"/></circle>
-      <circle cx="823" cy="323" r="2.1" opacity=".5"/>
-      <circle cx="469" cy="74" r="1" opacity=".6"/>
-      <circle cx="731" cy="298" r="1" opacity=".6"/>
-      <circle cx="220" cy="49" r="1.55" opacity=".7"><animate attributeName="opacity" values=".15;.9;.15" dur="3s" begin="2.4s" repeatCount="indefinite"/></circle>
-      <circle cx="980" cy="323" r="1.55" opacity=".7"/>
-      <circle cx="459" cy="302" r="2.1" opacity=".8"/>
-      <circle cx="741" cy="70" r="2.1" opacity=".8"/>
-      <circle cx="55" cy="295" r="1" opacity=".3"><animate attributeName="opacity" values=".15;.9;.15" dur="7s" begin="1.2s" repeatCount="indefinite"/></circle>
-      <circle cx="1145" cy="77" r="1" opacity=".3"/>
-      <circle cx="343" cy="132" r="1.55" opacity=".4"/>
-      <circle cx="857" cy="240" r="1.55" opacity=".4"/>
-      <circle cx="160" cy="310" r="2.1" opacity=".5"><animate attributeName="opacity" values=".15;.9;.15" dur="6s" begin="0.0s" repeatCount="indefinite"/></circle>
-      <circle cx="1040" cy="62" r="2.1" opacity=".5"/>
-      <circle cx="255" cy="210" r="1" opacity=".6"/>
-      <circle cx="945" cy="162" r="1" opacity=".6"/>
-      <path d="M267 104l3 11 11 3-11 3-3 11-3-11-11-3 11-3zM974 296l3 11 11 3-11 3-3 11-3-11-11-3 11-3z"/>
-    </g>
-    <circle cx="600" cy="82" r="54" fill="none" stroke="#E89458" stroke-width="1.5" opacity="0"><animate attributeName="r" values="54;98" dur="4.5s" begin="0s" repeatCount="indefinite"/><animate attributeName="opacity" values=".7;0" dur="4.5s" begin="0s" repeatCount="indefinite"/></circle>
-    <circle cx="600" cy="82" r="54" fill="none" stroke="#E89458" stroke-width="1.5" opacity="0"><animate attributeName="r" values="54;98" dur="4.5s" begin="1.5s" repeatCount="indefinite"/><animate attributeName="opacity" values=".7;0" dur="4.5s" begin="1.5s" repeatCount="indefinite"/></circle>
-    <circle cx="600" cy="82" r="54" fill="none" stroke="#E89458" stroke-width="1.5" opacity="0"><animate attributeName="r" values="54;98" dur="4.5s" begin="3s" repeatCount="indefinite"/><animate attributeName="opacity" values=".7;0" dur="4.5s" begin="3s" repeatCount="indefinite"/></circle>
-    <g transform="translate(535 17) scale(.26)" fill="#E89458">
-      <path d="M53.643 288 A200 200 0 0 1 431.505 166 H292 L187 288 Z"/>
-      <path d="M446.357 212 A200 200 0 0 1 68.495 334 H208 L313 212 Z"/>
-    </g>
-    <g text-anchor="middle" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif">
-      <text x="600" y="224" fill="url(#type)" font-size="86" font-weight="750" letter-spacing="-4">Velune CLI</text>
-      <text x="600" y="270" font-size="31" fill="#e0deee">A local-first coding agent for your terminal</text>
-      <g font-size="23" font-weight="600">
-        <rect x="314" y="292" width="180" height="46" rx="23" fill="#181932" stroke="#54489f"/>
-        <text x="404" y="323" fill="#c6b6ff">Local models</text>
-        <rect x="508" y="292" width="184" height="46" rx="23" fill="#11202c" stroke="#275667"/>
-        <text x="600" y="323" fill="#8ee9ee">Cloud models</text>
-        <rect x="706" y="292" width="180" height="46" rx="23" fill="#2c1c1d" stroke="#804237"/>
-        <text x="796" y="323" fill="#ffbd8e">Your rules</text>
-      </g>
-      <text x="600" y="389" font-size="26"><tspan fill="#c6b6ff" data-fact="providers" data-value="19">19 model providers</tspan><tspan fill="#66638a" dx="14">|</tspan><tspan fill="#8ee9ee" dx="14" data-fact="slash_commands" data-value="35">35 slash commands</tspan><tspan fill="#66638a" dx="14">|</tspan><tspan fill="#ffbd8e" dx="14">Windows, macOS, Linux</tspan><tspan fill="#66638a" dx="14">|</tspan><tspan fill="#8df0c4" dx="14" data-fact="analytics" data-value="0">0 analytics</tspan></text>
-    </g>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 750 420" role="img" aria-labelledby="t d" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif">
+<title id="t">Velune</title>
+<desc id="d">The Velune logo drawn in white ASCII characters on orange. A coding agent for your terminal that asks before it changes your code.</desc>
+<rect x="0" y="0" width="750" height="420" rx="22" fill="#E89458"/>
+<g transform="translate(344.0 10.0) scale(0.8)" fill="#fff" fill-opacity=".13"><path d="M53.643 288A200 200 0 0 1 431.505 166H292L187 288Z"/><path d="M446.357 212A200 200 0 0 1 68.495 334H208L313 212Z"/></g>
+<g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono','Liberation Mono',monospace" font-size="8.32" fill="#ffffff" font-weight="700">
+<text x="499.0" y="56.2" textLength="92.0" lengthAdjust="spacingAndGlyphs">-:*++#%%%%%%%%*++-:.</text>
+<text x="476.0" y="63.9" textLength="133.4" lengthAdjust="spacingAndGlyphs">.-*#@@@@@@@@@@%@%%%%%%#%##+=:</text>
+<text x="462.2" y="71.6" textLength="161.0" lengthAdjust="spacingAndGlyphs">.+%@@@@@@@@@@@@@@%@@@%%%%%%#%####+-</text>
+<text x="448.4" y="79.3" textLength="188.6" lengthAdjust="spacingAndGlyphs">.=%@@@@@@@@@@@@@@@@@@@@%%%%@%%%#%%%###*+:</text>
+<text x="439.2" y="87.0" textLength="207.0" lengthAdjust="spacingAndGlyphs">.+%%@@@@@@%@%@@@@@@@@@@@@@@@@%@%%%%%%######*:</text>
+<text x="430.0" y="94.7" textLength="225.4" lengthAdjust="spacingAndGlyphs">.=##%%@@@@%%%%%%%@@@@@@@@@@@@@@@@@@@%%@%%#%##**+:</text>
+<text x="425.4" y="102.4" textLength="239.2" lengthAdjust="spacingAndGlyphs">-#%%%%@@@@@@%%%%%@@@@@@@@@@@@@@%%%#%%@@#****#%#***+.</text>
+<text x="416.2" y="110.1" textLength="253.0" lengthAdjust="spacingAndGlyphs">.#%%%%%%@@@@@%@%%@@@@@@@@@@@@@@@@%####%@@++++#*%##****:</text>
+<text x="411.6" y="117.8" textLength="262.2" lengthAdjust="spacingAndGlyphs">-@@%@@%@%@@@@@@@@%%@@@@@@@@@@@@@@%%####%%%#*+*%#%#****++=</text>
+<text x="407.0" y="125.5" textLength="271.4" lengthAdjust="spacingAndGlyphs">:%@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@%###@@%%%%%%%##**#*+++=</text>
+<text x="402.4" y="133.2" textLength="280.6" lengthAdjust="spacingAndGlyphs">:%@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@%%%%%#####*#*****+=</text>
+<text x="397.8" y="140.9" textLength="289.8" lengthAdjust="spacingAndGlyphs">:%@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@%@@%%%%%%%%%#######****+++=</text>
+<text x="397.8" y="148.6" textLength="179.4" lengthAdjust="spacingAndGlyphs">@@@@@@%%@%@@@@@@@@@@@@@@@@@@@@@@@@@@@%=</text>
+<text x="393.2" y="156.3" textLength="179.4" lengthAdjust="spacingAndGlyphs">*%@@@@%%%%%%%@@@@@@@@@@@@@@@@@@@@@@@@%.</text>
+<text x="388.6" y="164.0" textLength="174.8" lengthAdjust="spacingAndGlyphs">:%@@@%%%%%%%%%%@@@@@@@@@@@@@@@@@@@@@%+</text>
+<text x="388.6" y="171.7" textLength="170.2" lengthAdjust="spacingAndGlyphs">#%@@%@%%%%%#%%%%@@@@@@@@@@@@@@@%@@@%.</text>
+<text x="384.0" y="179.4" textLength="165.6" lengthAdjust="spacingAndGlyphs">:%%@@@%%%%%%%%%@@@@@@@@@@@@@@%%%%%%+</text>
+<text x="384.0" y="187.1" textLength="161.0" lengthAdjust="spacingAndGlyphs">=%%@@@@%%@%%%%%@@@@@@@@@@@@@@%%%%#:</text>
+<text x="586.4" y="187.1" textLength="115.0" lengthAdjust="spacingAndGlyphs">-#%%########****===++=+=+</text>
+<text x="384.0" y="194.8" textLength="156.4" lengthAdjust="spacingAndGlyphs">+%%%@@@@@@@@@@@@@@@@@@@@@@@@@@@%*.</text>
+<text x="581.8" y="194.8" textLength="124.2" lengthAdjust="spacingAndGlyphs">-*##%#####*#*#***++*++=+++.</text>
+<text x="384.0" y="202.5" textLength="147.2" lengthAdjust="spacingAndGlyphs">#%%%%@@@@@@@@@@@%%%%@@@@@@@@@#*-</text>
+<text x="572.6" y="202.5" textLength="133.4" lengthAdjust="spacingAndGlyphs">.+***#%####*##******+++=++=+:</text>
+<text x="384.0" y="210.2" textLength="138.0" lengthAdjust="spacingAndGlyphs">#%%@%%@%@@@@@@@%##%@%@@@@@@@#+</text>
+<text x="568.0" y="210.2" textLength="138.0" lengthAdjust="spacingAndGlyphs">=%**######*#*#***++++++==+++=-</text>
+<text x="384.0" y="217.9" textLength="133.4" lengthAdjust="spacingAndGlyphs">%#%%%@###%@@@%#****#@@@@@@%@-</text>
+<text x="558.8" y="217.9" textLength="147.2" lengthAdjust="spacingAndGlyphs">.###%##%#####*#*****+++++++=+++-</text>
+<text x="384.0" y="225.6" textLength="128.8" lengthAdjust="spacingAndGlyphs">##%%%%@%%@@@@%**+**#%@@%@@#.</text>
+<text x="554.2" y="225.6" textLength="151.8" lengthAdjust="spacingAndGlyphs">=@%%#%######*#*******++++===+==+.</text>
+<text x="384.0" y="233.3" textLength="119.6" lengthAdjust="spacingAndGlyphs">=##%%%%%%%%%@@#***#%@@@@@+</text>
+<text x="549.6" y="233.3" textLength="156.4" lengthAdjust="spacingAndGlyphs">+#%@%%#**%#*#*******++++++++++++=.</text>
+<text x="384.0" y="241.0" textLength="115.0" lengthAdjust="spacingAndGlyphs">:+++++++++++**+**+**#***.</text>
+<text x="540.4" y="241.0" textLength="161.0" lengthAdjust="spacingAndGlyphs">.++*#%@#*++*##*******++++=+=+==+=+=</text>
+<text x="535.8" y="248.7" textLength="165.6" lengthAdjust="spacingAndGlyphs">-+**###%#***###******+++++=+=+++=++-</text>
+<text x="526.6" y="256.4" textLength="170.2" lengthAdjust="spacingAndGlyphs">:**##***#%####*****++++++++=++==++=++</text>
+<text x="522.0" y="264.1" textLength="174.8" lengthAdjust="spacingAndGlyphs">=%@%#**##%###*#*****++*++++==++===++=-</text>
+<text x="512.8" y="271.8" textLength="179.4" lengthAdjust="spacingAndGlyphs">.*####%%####****#**+*+**+++++++=+=+++=+</text>
+<text x="402.4" y="279.5" textLength="289.8" lengthAdjust="spacingAndGlyphs">:::::...:.:::--::::::::=##%#####**#*+=++*#**++++=++=+=+++====+.</text>
+<text x="402.4" y="287.2" textLength="285.2" lengthAdjust="spacingAndGlyphs">+##*+*++++**#%%#######%#***##*#***#*+==++*+++++=+=+=+=+==++==-</text>
+<text x="407.0" y="294.9" textLength="276.0" lengthAdjust="spacingAndGlyphs">+#*+++++++**%%#######**+++**##******+++**+++++====+++++=+++-</text>
+<text x="411.6" y="302.6" textLength="266.8" lengthAdjust="spacingAndGlyphs">*#*******###***##*##*+++++*#**+**++**++++++++++++=+=+--=+:</text>
+<text x="416.2" y="310.3" textLength="257.6" lengthAdjust="spacingAndGlyphs">-*+++**%**+++++*###*+++++#****+++++++++=+=+====+=++**++:</text>
+<text x="420.8" y="318.0" textLength="243.8" lengthAdjust="spacingAndGlyphs">:=++*##*+===+++#***#*****++*++++++=+===++++==+==+*+=-</text>
+<text x="430.0" y="325.7" textLength="230.0" lengthAdjust="spacingAndGlyphs">:===++++==++**++*++*++*+++++==============+=+++=-.</text>
+<text x="439.2" y="333.4" textLength="211.6" lengthAdjust="spacingAndGlyphs">:==**++++**++++++++++++++=====+++=====+=+==*+:</text>
+<text x="448.4" y="341.1" textLength="193.2" lengthAdjust="spacingAndGlyphs">-=**+++=+++++=+==++=++==+=++++=++=+++=++=:</text>
+<text x="457.6" y="348.8" textLength="174.8" lengthAdjust="spacingAndGlyphs">:=++++=+===+++++==+==++==++++++==+++:.</text>
+<text x="471.4" y="356.5" textLength="147.2" lengthAdjust="spacingAndGlyphs">:-=++=+==+==+===++=+++====++==-.</text>
+<text x="485.2" y="364.2" textLength="115.0" lengthAdjust="spacingAndGlyphs">.:--==++++=+=+=+=+=++=--.</text>
+<text x="512.8" y="371.9" textLength="59.8" lengthAdjust="spacingAndGlyphs">....--:--::..</text></g>
+<text x="44" y="196" font-size="78" fill="#ffffff" font-weight="700" text-anchor="start" letter-spacing="-2.5">Velune</text>
+<text x="48" y="240" font-size="19" fill="#24150b" font-weight="500" text-anchor="start">A coding agent for your</text>
+<text x="48" y="267" font-size="19" fill="#24150b" font-weight="500" text-anchor="start">terminal that asks before it</text>
+<text x="48" y="294" font-size="19" fill="#24150b" font-weight="500" text-anchor="start">changes your code.</text>
 </svg>

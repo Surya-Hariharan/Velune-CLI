@@ -4,9 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "velune-cli"
-dynamic = ["version"]
+dynamic = ["version", "readme"]
 description = "Local-first, multi-model AI developer CLI with council-based agents, persistent memory, and repository cognition"
-readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.10"
@@ -227,6 +226,10 @@ Security = "https://github.com/Surya-Hariharan/Velune-CLI/blob/main/SECURITY.md"
 [tool.hatch.version]
 path = "velune/__init__.py"
 
+# Rewrites the README's local image paths to full addresses, which PyPI needs.
+[tool.hatch.metadata.hooks.custom]
+path = "scripts/pypi_readme.py"
+
 [tool.hatch.build]
 # Deterministic artifacts: Hatchling zeroes mtimes and sorts archive members.
 # When SOURCE_DATE_EPOCH is exported in CI the timestamps are pinned to the
@@ -246,6 +249,7 @@ path = "scripts/engine_wheel.py"
 include = [
   "/velune/",
   "/scripts/engine_wheel.py",
+  "/scripts/pypi_readme.py",
   "/README.md",
   "/LICENSE",
   "/NOTICE",

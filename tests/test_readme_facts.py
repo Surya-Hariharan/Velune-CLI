@@ -24,17 +24,15 @@ ROOT = Path(__file__).resolve().parent.parent
 ASSETS = ROOT / "docs" / "assets"
 GRAPHICS = [
     "velune-hero.svg",
-    "velune-website.svg",
-    "velune-plan.svg",
-    "velune-diff.svg",
-    "velune-rewind.svg",
-    "velune-approve.svg",
-    "velune-feature-models.svg",
-    "velune-feature-approval.svg",
-    "velune-feature-context.svg",
-    "velune-feature-teams.svg",
-    "velune-feature-tools.svg",
-    "velune-feature-privacy.svg",
+    "velune-link-website.svg",
+    "velune-link-docs.svg",
+    "velune-link-commands.svg",
+    "velune-link-changelog.svg",
+    "velune-why.svg",
+    "velune-lock.svg",
+    "velune-install.svg",
+    "velune-stack.svg",
+    "velune-safety.svg",
     "velune-contribute.svg",
     "velune-questions.svg",
     "velune-swarm.svg",
@@ -130,6 +128,9 @@ def test_every_graphic_in_the_readme_is_checked_here():
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     used = set(re.findall(r"docs/assets/([\w-]+\.svg)", readme))
     assert used and used <= set(GRAPHICS)
+    # Local paths show in editors and on every branch; the build makes them absolute for PyPI.
+    images = re.findall(r'<img src="([^"]+)"', readme)
+    assert images and all((ROOT / image).is_file() for image in images)
 
 
 # ── Counts ──────────────────────────────────────────────────────────────────────────────────
@@ -162,19 +163,12 @@ def test_slash_command_counts_match_the_registry():
     assert f"{len(visible)} commands across {len(categories)} categories" in docs
 
 
-def test_hero_figures_match_the_checked_ones():
-    """The hero repeats figures that the other tests recount from the code."""
-    facts = _facts()
-    drawn = _with(_tree("velune-hero.svg"), "data-fact")
-    assert {el.attrib["data-fact"] for el in drawn} == {"providers", "slash_commands", "analytics"}
-    hero = _read("velune-hero.svg")
+def test_stack_graphic_shows_every_provider():
+    root = _tree("velune-stack.svg")
+    drawn = [el.attrib["data-provider"] for el in _with(root, "data-provider")]
+    assert sorted(drawn) == sorted([*LOCAL.values(), *CLOUD.values()])
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    for el in drawn:
-        value = facts[el.attrib["data-fact"]]
-        assert el.attrib["data-value"] == value
-        assert (el.text or "").split()[0] == value
-        assert el.text in hero.split("</desc>", 1)[0], "the description must say the same"
-        assert el.text in readme, "the alt text must say the same"
+    assert f"{len(LOCAL)} kinds of local model server and {len(CLOUD)} cloud providers" in readme
 
 
 def test_memory_kinds_match_the_store():
