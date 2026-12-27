@@ -8,7 +8,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.9.14] - 2026-12-27
+
 ### Security
+
+- Postman verification uses a per-connector authentication tag. Saved connection names stay out of debug logs,
+  and terminal streams retained after the full-screen UI exits continue to redact credentials.
 
 - **`docker compose up` can no longer skip the safety check through a second file.** Velune checked only the main
   Compose file, but Docker also reads `compose.override.yaml`, the files named in `COMPOSE_FILE` and files in a parent
@@ -30,6 +35,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Added
 
+- Connect to a named MariaDB profile with `/resource connect mariadb reports`. Hosted connections support
+  certificate verification and read-only access through the shared MySQL connector.
+- Supabase accepts publishable and secret keys alongside legacy keys. Velune checks the project's Data API
+  before replacing a saved connection and keeps privileged keys out of ordinary reads.
+- NVIDIA Build users can discover hosted models and verify API keys through the NVIDIA NIM integration.
+- MCP tool discovery follows the active workspace. Approved integrations also work in `ask` and `run`.
+
 - **Velune finds Docker, PostgreSQL, MySQL and Postman on your computer and connects to what it can.** The welcome
   screen lists them. Docker connects when it is running. A database on this computer connects with a password you
   saved or, in a trusted project, the one in its `.env`. For the rest, `/resource connect <id>` asks once for the
@@ -49,6 +61,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - `g++` and `clang++` are on the default list of programs Velune may run.
 
 ### Changed
+
+- Sessions and command history follow the active project. The setup guide appears on first use.
+- Platform wheels bundle the native engine for Windows, Linux and macOS.
 
 - The PostgreSQL and MySQL drivers are part of the normal install. The `postgres` and `mysql` extras still work but add
   nothing. PostgreSQL is not available on Windows on ARM64.
@@ -2304,7 +2319,8 @@ changes — `pip install --upgrade velune-cli` is a safe, drop-in update.
 - Security sandbox: workspace write guards, network hygiene, secret scrubbing
 - Full pytest suite: unit, integration, async, and benchmark tests
 
-[Unreleased]: https://github.com/Surya-Hariharan/Velune-CLI/compare/v0.9.13...HEAD
+[Unreleased]: https://github.com/Surya-Hariharan/Velune-CLI/compare/v0.9.14...HEAD
+[0.9.14]: https://github.com/Surya-Hariharan/Velune-CLI/compare/v0.9.13...v0.9.14
 [0.9.13]: https://github.com/Surya-Hariharan/Velune-CLI/compare/v0.9.12...v0.9.13
 [0.9.12]: https://github.com/Surya-Hariharan/Velune-CLI/compare/v0.9.11...v0.9.12
 [0.9.11]: https://github.com/Surya-Hariharan/Velune-CLI/compare/v0.9.10...v0.9.11

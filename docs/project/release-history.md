@@ -42,8 +42,9 @@ A dash means there is none. Some early versions were written in the changelog bu
 | 0.9.11 | 2026-11-30 | 2026-11-30 | Task-based `/council` teams with skills and permission profiles, REPL rendering fixes, a `PATH` hint after pip installs |
 | 0.9.12 | 2026-12-17 | 2026-12-17 | `VELUNE.md` project instructions, `/compact`, live task checklist, `/review` and `/security-review`, `!command`, read-only `delegate` subagents, piped input, opt-in web search, `/connect` for local models |
 | 0.9.13 | 2026-12-22 | 2026-12-22 | Local-model reliability (tool calls, context windows, load times), file tools on more cloud providers, automatic local Docker connection, `/memory` and `/stats` redesign, `/rig`, faster indexing, experimental local MoE engine; `/council`, `/security-review` and `velune daemon` removed |
+| 0.9.14 | 2026-12-27 | 2026-12-27 | Bundled native engine, project sessions, workspace MCP tools, NVIDIA Build model discovery, Supabase and MariaDB connections |
 
-`v0.9.13` is the latest version. Every change is in [CHANGELOG.md](../../CHANGELOG.md).
+`v0.9.14` is the latest version. Every change is in [CHANGELOG.md](../../CHANGELOG.md).
 
 ## Security milestones
 

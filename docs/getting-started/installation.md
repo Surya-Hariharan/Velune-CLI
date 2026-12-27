@@ -36,7 +36,7 @@ Set these environment variables before you run the installer.
 
 | Variable | Effect |
 | --- | --- |
-| `VELUNE_PACKAGE` | What to install, such as `velune-cli==0.9.13` or the path of a wheel file |
+| `VELUNE_PACKAGE` | What to install, such as `velune-cli==0.9.14` or the path of a wheel file |
 | `VELUNE_PYTHON` | The Python version to use (default: 3.12) |
 | `VELUNE_NO_MODIFY_PATH=1` | Leave your `PATH` alone |
 | `VELUNE_STOP_RUNNING=1` | Stop running Velune windows instead of refusing. Unsaved work in them is lost |
