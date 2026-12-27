@@ -4,6 +4,7 @@ import logging
 
 import httpx
 
+from velune.core.tls import ssl_context
 from velune.core.types.model import CapabilityLevel, ModelCapabilityProfile, ModelDescriptor
 
 logger = logging.getLogger("velune.providers.discovery.lmstudio")
@@ -26,7 +27,7 @@ class LMStudioDiscovery:
     async def is_running(cls) -> bool:
         """Return True if the LM Studio server is reachable."""
         try:
-            async with httpx.AsyncClient(timeout=2.0) as client:
+            async with httpx.AsyncClient(verify=ssl_context(), timeout=2.0) as client:
                 r = await client.get(f"{cls().base_url}/models")
                 return r.status_code == 200
         except Exception:
@@ -37,7 +38,7 @@ class LMStudioDiscovery:
         models = []
 
         try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
+            async with httpx.AsyncClient(verify=ssl_context(), timeout=10.0) as client:
                 response = await client.get(f"{self.base_url}/models")
                 response.raise_for_status()
                 data = response.json()

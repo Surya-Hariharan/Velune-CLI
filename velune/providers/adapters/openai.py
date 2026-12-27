@@ -15,6 +15,7 @@ from velune.core.errors.provider import (
     ProviderAuthenticationError,
     StreamInterruptedError,
 )
+from velune.core.tls import ssl_context
 from velune.core.types.inference import InferenceRequest, InferenceResponse, StreamChunk, ToolCall
 from velune.core.types.model import CapabilityLevel, ModelDescriptor
 from velune.core.types.provider import ProviderCapabilities, ProviderHealth
@@ -211,7 +212,9 @@ class OpenAIProvider(ModelProvider):
             )
         if not self.client:
             headers = {"Authorization": f"Bearer {self._api_key}"}
-            self.client = httpx.AsyncClient(base_url=self._base_url, headers=headers, timeout=300.0)
+            self.client = httpx.AsyncClient(
+                verify=ssl_context(), base_url=self._base_url, headers=headers, timeout=300.0
+            )
 
     async def authenticate(self) -> None:
         """Require a key; a rejected one surfaces on the first request."""

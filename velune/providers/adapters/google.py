@@ -11,6 +11,7 @@ from typing import Any
 import httpx
 
 from velune.core.errors.provider import ProviderAuthenticationError, StreamInterruptedError
+from velune.core.tls import ssl_context
 from velune.core.types.inference import InferenceRequest, InferenceResponse, StreamChunk, ToolCall
 from velune.core.types.model import CapabilityLevel, ModelDescriptor
 from velune.core.types.provider import ProviderCapabilities, ProviderHealth
@@ -308,6 +309,7 @@ class GoogleProvider(ModelProvider):
             # into InferenceError messages that get logged and surfaced — a key in
             # the URL leaks everywhere an error does.
             self.client = httpx.AsyncClient(
+                verify=ssl_context(),
                 base_url=_BASE_URL,
                 timeout=300.0,
                 headers={"x-goog-api-key": self._api_key or ""},

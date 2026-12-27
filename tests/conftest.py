@@ -8,6 +8,7 @@ test's custom base URL cannot redirect another test's requests.
 
 from __future__ import annotations
 
+import importlib
 import importlib.util
 import os
 import sys
@@ -117,6 +118,14 @@ def pytest_unconfigure(config):
     _cleanup_sandbox()
     for path, error in _SANDBOX_LEFTOVERS:
         print(f"test sandbox cleanup FAILED: {path}: {error}", file=sys.stderr)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _load_home_constants():
+    """Fix the home-derived paths now: a test that replaces ``Path.home`` and is the first to
+    load one of these modules would leave its own temporary folder in it for later tests."""
+    for module, _name in _sandbox.HOME_CONSTANTS:
+        importlib.import_module(module)
 
 
 @pytest.fixture(scope="session")

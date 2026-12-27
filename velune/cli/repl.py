@@ -980,11 +980,13 @@ class VeluneREPL:
             ui_task = self._start_fullscreen(ui)
 
         from velune.cli.handlers.model import sync_local_models
+        from velune.core.tls import preload
 
         restore_active_model(self)
         # Asked before anything slow, so the question is in the first frame. Later, it would
         # open over the input line and take what the user had started to type.
         trusted = await self._apply_workspace_trust()
+        await preload()
         if await sync_local_models(self):
             restore_active_model(self)
         self._warn_if_credentials_unreadable()

@@ -15,6 +15,7 @@ from collections.abc import AsyncIterator
 import httpx
 
 from velune.core.errors.provider import InferenceError, ProviderConnectionError
+from velune.core.tls import ssl_context
 from velune.core.types.inference import InferenceRequest, InferenceResponse, StreamChunk
 from velune.core.types.model import CapabilityLevel, ModelDescriptor
 from velune.core.types.provider import ProviderCapabilities, ProviderHealth
@@ -52,7 +53,9 @@ class OpenAICompatProvider(ModelProvider):
 
     async def initialize(self) -> None:
         if not self.client:
-            self.client = httpx.AsyncClient(base_url=self._base_url, timeout=300.0)
+            self.client = httpx.AsyncClient(
+                verify=ssl_context(), base_url=self._base_url, timeout=300.0
+            )
 
     async def list_models(self) -> list[ModelDescriptor]:
         await self.initialize()

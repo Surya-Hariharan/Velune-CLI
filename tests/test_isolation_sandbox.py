@@ -13,23 +13,11 @@ from pathlib import Path
 
 import pytest
 
+from tests._sandbox import HOME_CONSTANTS
+
 pytestmark = pytest.mark.skipif(
     bool(os.environ.get("VELUNE_TEST_NO_SANDBOX")), reason="sandbox disabled"
 )
-
-# Module-level path constants computed from Path.home() at import time.
-HOME_CONSTANTS = [
-    ("velune.providers.discovery.gpu", "_DISK_CACHE_PATH"),
-    ("velune.cli.workspaces", "DEFAULT_REGISTRY_PATH"),
-    ("velune.cli.sessions", "DEFAULT_SESSIONS_DIR"),
-    ("velune.cli.onboarding.logic", "_PROGRESS_FILE"),
-    ("velune.cli.model_prefs", "DEFAULT_PREFS_PATH"),
-    ("velune.cli.crash_reporter", "CRASH_REPORT_DIR"),
-    ("velune.models.registry_cache", "DEFAULT_CACHE_PATH"),
-    ("velune.models.local_models", "DEFAULT_PATH"),
-    ("velune.providers.ollama_locations", "DEFAULT_LOCATIONS_PATH"),
-    ("velune.cli.commands.file_commands", "_USER_COMMANDS_DIR"),
-]
 
 
 def _inside(path: Path, root: Path) -> bool:

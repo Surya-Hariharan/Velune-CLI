@@ -12,6 +12,7 @@ import httpx
 from pydantic import SecretStr
 
 from velune.core.errors.provider import ProviderAuthenticationError, StreamInterruptedError
+from velune.core.tls import ssl_context
 from velune.core.types.inference import InferenceRequest, InferenceResponse, StreamChunk, ToolCall
 from velune.core.types.model import CapabilityLevel, ModelCapabilityProfile, ModelDescriptor
 from velune.core.types.provider import ProviderCapabilities, ProviderHealth
@@ -259,7 +260,9 @@ class AnthropicProvider(ModelProvider):
                 "anthropic-beta": "prompt-caching-2024-07-31",
                 "content-type": "application/json",
             }
-            self.client = httpx.AsyncClient(base_url=self._base_url, headers=headers, timeout=300.0)
+            self.client = httpx.AsyncClient(
+                verify=ssl_context(), base_url=self._base_url, headers=headers, timeout=300.0
+            )
 
     async def list_models(self) -> list[ModelDescriptor]:
         """List Claude models, reconciled with what the account can actually call."""

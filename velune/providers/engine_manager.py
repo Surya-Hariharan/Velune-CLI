@@ -26,6 +26,7 @@ from urllib.parse import urlsplit
 from platformdirs import user_data_dir
 
 from velune.core.errors.provider import ProviderConnectionError
+from velune.core.tls import ssl_context
 from velune.providers import engine_resources as resources
 
 _log = logging.getLogger("velune.providers.engine_manager")
@@ -494,7 +495,9 @@ def _start(policy: resources.ResourcePolicy | None = None) -> _Running:
 def _verify_resources(connection: EngineConnection, guard: resources.PressureGuard) -> None:
     import httpx
 
-    with httpx.Client(base_url=connection.origin, trust_env=False, timeout=10) as client:
+    with httpx.Client(
+        verify=ssl_context(), base_url=connection.origin, trust_env=False, timeout=10
+    ) as client:
         response = client.get("/api/v1/hardware", headers=connection.headers)
         response.raise_for_status()
         resources.verify(guard.limits, response.json(), require_busy=guard.monitor_activity)

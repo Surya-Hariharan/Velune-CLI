@@ -25,6 +25,7 @@ from typing import Any
 
 import httpx
 
+from velune.core.tls import ssl_context
 from velune.core.types.model import CapabilityLevel, ModelCapabilityProfile, ModelDescriptor
 
 logger = logging.getLogger(__name__)
@@ -70,7 +71,7 @@ async def get_json(
     """GET *url* and return decoded JSON, or None on any failure (see :func:`last_listing_failure`)."""
     _last_failure.set(None)
     try:
-        async with httpx.AsyncClient(timeout=timeout) as client:
+        async with httpx.AsyncClient(verify=ssl_context(), timeout=timeout) as client:
             resp = await client.get(url, headers=headers, params=params)
             resp.raise_for_status()
             return resp.json()

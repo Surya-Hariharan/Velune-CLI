@@ -8,6 +8,7 @@ from pathlib import Path
 
 import httpx
 
+from velune.core.tls import ssl_context
 from velune.core.types.model import CapabilityLevel, ModelCapabilityProfile, ModelDescriptor
 from velune.providers.keystore import get_key
 
@@ -80,7 +81,7 @@ class OpenRouterDiscovery:
                 "HTTP-Referer": "Velune CLI",
                 "X-Title": "Velune CLI",
             }
-            async with httpx.AsyncClient(timeout=30.0) as client:
+            async with httpx.AsyncClient(verify=ssl_context(), timeout=30.0) as client:
                 resp = await client.get(
                     "https://openrouter.ai/api/v1/models",
                     headers=headers,

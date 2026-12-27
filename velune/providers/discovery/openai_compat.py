@@ -30,6 +30,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from velune.core.tls import ssl_context
 from velune.core.types.model import CapabilityLevel, ModelCapabilityProfile, ModelDescriptor
 from velune.providers.endpoints import (
     is_loopback_url,
@@ -73,7 +74,9 @@ class _Answer:
 
 def _client(base_url: str, timeout: float) -> httpx.AsyncClient:
     # A proxy from the environment must never see (or answer for) loopback traffic.
-    return httpx.AsyncClient(timeout=timeout, trust_env=not is_loopback_url(base_url))
+    return httpx.AsyncClient(
+        verify=ssl_context(), timeout=timeout, trust_env=not is_loopback_url(base_url)
+    )
 
 
 async def _get(client: httpx.AsyncClient, url: str) -> tuple[httpx.Response, Any]:

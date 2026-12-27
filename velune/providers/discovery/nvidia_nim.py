@@ -18,6 +18,7 @@ import logging
 
 import httpx
 
+from velune.core.tls import ssl_context
 from velune.core.types.model import ModelDescriptor
 from velune.providers.adapters.nvidia import is_nim_chat_model, nim_capabilities
 
@@ -43,7 +44,7 @@ class NVIDIANIMDiscovery:
             return []
         base = provider_base_url("nvidia")
         try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
+            async with httpx.AsyncClient(verify=ssl_context(), timeout=10.0) as client:
                 r = await client.get(f"{base}/models", headers={"Authorization": f"Bearer {key}"})
             if r.status_code != 200:
                 self.last_error = f"HTTP {r.status_code}"

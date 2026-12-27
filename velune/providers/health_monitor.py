@@ -6,6 +6,7 @@ import asyncio
 import logging
 from collections import defaultdict, deque
 
+from velune.core.tls import preload
 from velune.core.types.provider import CapabilityManifest, ProviderHealth
 from velune.providers.base import ModelProvider
 from velune.providers.registry import ProviderRegistry
@@ -139,6 +140,7 @@ class ProviderHealthMonitor:
             "meta",
         ]
 
+        await preload()  # the first checks run at startup, on the thread that draws the screen
         while self._running:
             try:
                 # Get all registered provider IDs. A key-requiring provider

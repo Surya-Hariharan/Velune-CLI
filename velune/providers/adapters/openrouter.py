@@ -5,6 +5,7 @@ from __future__ import annotations
 import httpx
 
 from velune.core.errors.provider import InvalidRequestError, ProviderAuthenticationError
+from velune.core.tls import ssl_context
 from velune.core.types.model import CapabilityLevel, ModelCapabilityProfile, ModelDescriptor
 from velune.providers.adapters.openai import OpenAIProvider
 
@@ -57,6 +58,7 @@ class OpenRouterProvider(OpenAIProvider):
                 **_REFERER_HEADERS,
             }
             self.client = httpx.AsyncClient(
+                verify=ssl_context(),
                 base_url=self._base_url,
                 headers=headers,
                 timeout=300.0,

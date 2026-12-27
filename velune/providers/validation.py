@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from velune._compat import StrEnum
+from velune.core.tls import ssl_context
 
 
 class ValidationStatus(StrEnum):
@@ -315,7 +316,7 @@ async def _list_check(provider_id: str, spec: _ListSpec, api_key: str) -> Valida
 
     url = spec.url() if callable(spec.url) else spec.url
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with httpx.AsyncClient(verify=ssl_context(), timeout=10.0) as client:
             resp = await client.get(url, headers=spec.auth(api_key), params=spec.params)
         if resp.status_code == 200:
             models = spec.parse(resp.json())
@@ -457,7 +458,7 @@ async def _validate_huggingface(api_key: str) -> ValidationResult:
     import httpx
 
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with httpx.AsyncClient(verify=ssl_context(), timeout=10.0) as client:
             resp = await client.get(
                 "https://huggingface.co/api/whoami-v2",
                 headers={"Authorization": f"Bearer {api_key}"},
@@ -499,7 +500,7 @@ async def _validate_nvidia(api_key: str) -> ValidationResult:
     base = provider_base_url("nvidia")
     headers = {"Authorization": f"Bearer {api_key}"}
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with httpx.AsyncClient(verify=ssl_context(), timeout=10.0) as client:
             listing = await client.get(f"{base}/models", headers=headers)
         if listing.status_code != 200:
             return _classify_status("nvidia", label, listing)
@@ -517,7 +518,7 @@ async def _validate_nvidia(api_key: str) -> ValidationResult:
         )
     try:
         # Cold-starting NIM functions can take a while to answer.
-        async with httpx.AsyncClient(timeout=25.0) as client:
+        async with httpx.AsyncClient(verify=ssl_context(), timeout=25.0) as client:
             resp = await client.post(
                 f"{base}/chat/completions",
                 headers=headers,
@@ -563,7 +564,7 @@ async def _validate_ollama(_api_key: str = "") -> ValidationResult:
 
     base = ollama_base_url()
     try:
-        async with httpx.AsyncClient(timeout=3.0) as client:
+        async with httpx.AsyncClient(verify=ssl_context(), timeout=3.0) as client:
             resp = await client.get(f"{base}/api/tags")
         if resp.status_code == 200:
             data = resp.json()
@@ -600,7 +601,7 @@ async def _validate_lmstudio(_api_key: str = "") -> ValidationResult:
 
     base = provider_base_url("lmstudio")
     try:
-        async with httpx.AsyncClient(timeout=3.0) as client:
+        async with httpx.AsyncClient(verify=ssl_context(), timeout=3.0) as client:
             resp = await client.get(f"{base}/models")
         if resp.status_code == 200:
             data = resp.json()

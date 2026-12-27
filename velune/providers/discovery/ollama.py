@@ -27,6 +27,7 @@ from pathlib import Path
 
 import httpx
 
+from velune.core.tls import ssl_context
 from velune.core.types.model import CapabilityLevel, ModelCapabilityProfile, ModelDescriptor
 from velune.providers.discovery.gpu import GPUDetector
 from velune.providers.ollama_context import context_window
@@ -56,7 +57,7 @@ class OllamaDiscovery:
         """Return True if the Ollama daemon is reachable."""
         url = (base_url or _base_url()).rstrip("/")
         try:
-            async with httpx.AsyncClient(timeout=timeout) as client:
+            async with httpx.AsyncClient(verify=ssl_context(), timeout=timeout) as client:
                 r = await client.head(url)
                 return r.status_code < 500
         except Exception:
@@ -120,7 +121,7 @@ class OllamaDiscovery:
     async def _discover_api(self, gpu_info: dict) -> list[ModelDescriptor]:
         models: list[ModelDescriptor] = []
         try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
+            async with httpx.AsyncClient(verify=ssl_context(), timeout=10.0) as client:
                 response = await client.get(f"{self.base_url}/api/tags")
                 response.raise_for_status()
                 data = response.json()

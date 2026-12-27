@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from velune.core.errors.provider import InferenceError, ProviderConnectionError
+from velune.core.tls import ssl_context
 from velune.providers import engine_manager
 
 if TYPE_CHECKING:
@@ -49,6 +50,7 @@ class EngineModels:
 
     def __init__(self, connection: engine_manager.EngineConnection) -> None:
         self._client = httpx.AsyncClient(
+            verify=ssl_context(),
             base_url=f"{connection.origin}/api/v1",
             headers=connection.headers,
             timeout=60.0,

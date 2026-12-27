@@ -37,22 +37,12 @@ from typing import Any
 import httpcore
 import httpx
 
+from velune.core.tls import ssl_context
 from velune.resources.http.netpolicy import NetworkPolicy, PolicyViolation, Resolver
 
 #: Called with ``(host, address, port)`` for every connection opened (tests and
 #: tracing use it to prove which address a name was pinned to).
 ConnectObserver = Callable[[str, str, int], None]
-
-
-_CONTEXTS: dict[bool, ssl.SSLContext] = {}
-
-
-def _shared_context(verify: bool) -> ssl.SSLContext:
-    """One TLS context per verification mode: building it (loading the CA bundle) is slow."""
-    context = _CONTEXTS.get(verify)
-    if context is None:
-        context = _CONTEXTS[verify] = httpx.create_ssl_context(verify)
-    return context
 
 
 class PinnedBackend(httpcore.AsyncNetworkBackend):
@@ -131,7 +121,7 @@ class PinnedTransport(httpx.AsyncHTTPTransport):
         limits = limits or httpx.Limits(
             max_connections=10, max_keepalive_connections=5, keepalive_expiry=5.0
         )
-        context = verify if isinstance(verify, ssl.SSLContext) else _shared_context(bool(verify))
+        context = verify if isinstance(verify, ssl.SSLContext) else ssl_context(bool(verify))
         super().__init__(verify=context, trust_env=False, http1=True, http2=False, limits=limits)
         pool = httpcore.AsyncConnectionPool(
             ssl_context=context,

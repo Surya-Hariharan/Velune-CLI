@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import Any
 
 from velune._compat import StrEnum
+from velune.core.tls import ssl_context
 
 GGUF_MAGIC = b"GGUF"
 _MAX_DIR_ENTRIES = 2000
@@ -625,7 +626,9 @@ async def import_into_ollama(
         raise ModelImportError(f"{inspection.path} is not an importable model ({inspection.kind}).")
     base = ollama_base_url()
 
-    async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, read=None, write=None)) as client:
+    async with httpx.AsyncClient(
+        verify=ssl_context(), timeout=httpx.Timeout(30.0, read=None, write=None)
+    ) as client:
         try:
             (await client.get(f"{base}/api/version")).raise_for_status()
         except httpx.HTTPError as exc:

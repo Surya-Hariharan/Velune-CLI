@@ -5,6 +5,7 @@ from __future__ import annotations
 import httpx
 
 from velune.core.errors.provider import InferenceError, ProviderConnectionError
+from velune.core.tls import ssl_context
 from velune.core.types.model import CapabilityLevel, ModelCapabilityProfile, ModelDescriptor
 from velune.core.types.provider import ProviderCapabilities, ProviderHealth
 from velune.providers import engine_manager
@@ -50,6 +51,7 @@ class VeluneEngineProvider(LMStudioProvider):
         await self.shutdown()  # the engine restarted: new port and token
         self._connection = connection
         self.client = httpx.AsyncClient(
+            verify=ssl_context(),
             base_url=f"{connection.origin}/v1",
             headers=connection.headers,
             timeout=httpx.Timeout(30.0, read=self.FIRST_CHUNK_TIMEOUT_S),

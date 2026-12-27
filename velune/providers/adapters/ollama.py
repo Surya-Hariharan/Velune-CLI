@@ -15,6 +15,7 @@ from velune.core.errors.provider import (
     ProviderConnectionError,
     StreamInterruptedError,
 )
+from velune.core.tls import ssl_context
 from velune.core.types.inference import InferenceRequest, InferenceResponse, StreamChunk
 from velune.core.types.model import CapabilityLevel, ModelDescriptor
 from velune.core.types.provider import ProviderCapabilities, ProviderHealth
@@ -142,7 +143,9 @@ class OllamaProvider(ModelProvider):
     async def initialize(self) -> None:
         """Initialize the async client."""
         if not self.client:
-            self.client = httpx.AsyncClient(base_url=self._base_url, timeout=300.0)
+            self.client = httpx.AsyncClient(
+                verify=ssl_context(), base_url=self._base_url, timeout=300.0
+            )
 
     async def authenticate(self) -> None:
         """Ollama is local and unauthenticated."""

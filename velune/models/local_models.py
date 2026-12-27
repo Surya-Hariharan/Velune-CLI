@@ -32,6 +32,7 @@ from typing import Any
 
 from velune._compat import StrEnum
 from velune.core.filelock import locked
+from velune.core.tls import ssl_context
 
 logger = logging.getLogger("velune.models.local_models")
 
@@ -404,7 +405,7 @@ async def _ollama_tags(base: str, timeout: float) -> tuple[set[str] | None, Fail
     import httpx
 
     try:
-        async with httpx.AsyncClient(timeout=timeout) as client:
+        async with httpx.AsyncClient(verify=ssl_context(), timeout=timeout) as client:
             resp = await client.get(f"{base}/api/tags")
         resp.raise_for_status()
         data = resp.json()
@@ -456,7 +457,7 @@ async def _check_openai_server(
 
     try:
         async with httpx.AsyncClient(
-            timeout=timeout, trust_env=not is_loopback_url(endpoint)
+            verify=ssl_context(), timeout=timeout, trust_env=not is_loopback_url(endpoint)
         ) as client:
             response = await client.get(f"{endpoint}/models")
         response.raise_for_status()

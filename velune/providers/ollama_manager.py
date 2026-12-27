@@ -19,6 +19,8 @@ from rich.console import Console
 from rich.live import Live
 from rich.text import Text
 
+from velune.core.tls import ssl_context
+
 _log = logging.getLogger("velune.providers.ollama_manager")
 
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
@@ -174,7 +176,9 @@ class OllamaManager:
     def __init__(self) -> None:
         # Sane default so non-streaming calls (e.g. delete) cannot hang forever.
         # Long-running calls (model pull) override per-request below.
-        self._client = httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=5.0))
+        self._client = httpx.AsyncClient(
+            verify=ssl_context(), timeout=httpx.Timeout(60.0, connect=5.0)
+        )
 
     async def is_running(self) -> bool:
         try:

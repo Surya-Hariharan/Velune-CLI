@@ -6,6 +6,7 @@ import logging
 
 import httpx
 
+from velune.core.tls import ssl_context
 from velune.core.types.model import CapabilityLevel, ModelCapabilityProfile, ModelDescriptor
 from velune.core.types.provider import ProviderHealth
 from velune.providers.adapters.openai import OpenAIProvider
@@ -109,7 +110,7 @@ async def fetch_live_models(
     if not api_key:
         return None
     try:
-        async with httpx.AsyncClient(timeout=timeout) as client:
+        async with httpx.AsyncClient(verify=ssl_context(), timeout=timeout) as client:
             resp = await client.get(
                 f"{base_url}/models", headers={"Authorization": f"Bearer {api_key}"}
             )

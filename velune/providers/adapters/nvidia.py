@@ -11,6 +11,7 @@ import httpx
 from pydantic import SecretStr
 
 from velune.core.errors.provider import InferenceError, ProviderAuthenticationError
+from velune.core.tls import ssl_context
 from velune.core.types.inference import InferenceRequest, InferenceResponse, StreamChunk
 from velune.core.types.model import CapabilityLevel, ModelCapabilityProfile, ModelDescriptor
 from velune.core.types.provider import ProviderCapabilities, ProviderHealth
@@ -142,6 +143,7 @@ class NVIDIAProvider(ModelProvider):
             )
         if not self.client:
             self.client = httpx.AsyncClient(
+                verify=ssl_context(),
                 base_url=self._base_url,
                 headers={"Authorization": f"Bearer {self._api_key}"},
                 timeout=300.0,
