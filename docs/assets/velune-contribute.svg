@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 375 172" role="img" aria-labelledby="t d" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif">
 <title id="t">Help build it.</title>
 <desc id="d">Velune is free under Apache 2.0. Read the contributing guide, pick an issue and send your first change.</desc>
-<rect x="8" y="0" width="367" height="172" rx="18" fill="#2d3d53"/>
-<text x="38" y="56" font-size="25" fill="#f1f5f9" font-weight="700" text-anchor="start" letter-spacing="-.4">Help build it.</text><path d="M332 52l12-12M334 40h10v10" fill="none" stroke="#ffb37c" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="38" y="90" font-size="15" fill="#f1f5f9" font-weight="400" text-anchor="start">Velune is free under Apache 2.0. Read the</text>
-<text x="38" y="112" font-size="15" fill="#f1f5f9" font-weight="400" text-anchor="start">contributing guide, pick an issue and</text>
-<text x="38" y="134" font-size="15" fill="#f1f5f9" font-weight="400" text-anchor="start">send your first change.</text>
+<rect x="8.5" y="0.5" width="366" height="171" rx="17.5" fill="#ffffff" stroke="#dbe1e8"/>
+<text x="38" y="56" font-size="25" fill="#1e293b" font-weight="700" text-anchor="start" letter-spacing="-.4">Help build it.</text><path d="M332 52l12-12M334 40h10v10" fill="none" stroke="#de631c" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="38" y="90" font-size="15" fill="#1e293b" font-weight="400" text-anchor="start">Velune is free under Apache 2.0. Read the</text>
+<text x="38" y="112" font-size="15" fill="#1e293b" font-weight="400" text-anchor="start">contributing guide, pick an issue and</text>
+<text x="38" y="134" font-size="15" fill="#1e293b" font-weight="400" text-anchor="start">send your first change.</text>
 </svg>

@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 750 420" role="img" aria-labelledby="t d" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif">
 <title id="t">Velune</title>
-<desc id="d">The Velune logo drawn in white ASCII characters on slate. A coding agent for your terminal that asks before it changes your code.</desc>
-<rect x="0" y="0" width="750" height="420" rx="22" fill="#2d3d53"/>
-<g transform="translate(344.0 10.0) scale(0.8)" fill="#394c64"><path d="M53.643 288A200 200 0 0 1 431.505 166H292L187 288Z"/><path d="M446.357 212A200 200 0 0 1 68.495 334H208L313 212Z"/></g>
-<g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono','Liberation Mono',monospace" font-size="8.32" fill="#ffffff" font-weight="700">
+<desc id="d">The Velune logo drawn in orange ASCII characters on white. A coding agent for your terminal that asks before it changes your code.</desc>
+<rect x="0.5" y="0.5" width="749" height="419" rx="21.5" fill="#ffffff" stroke="#dbe1e8"/>
+<g transform="translate(344.0 10.0) scale(0.8)" fill="#fff1e5"><path d="M53.643 288A200 200 0 0 1 431.505 166H292L187 288Z"/><path d="M446.357 212A200 200 0 0 1 68.495 334H208L313 212Z"/></g>
+<g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono','Liberation Mono',monospace" font-size="8.32" fill="#e8792f" font-weight="700">
 <text x="499.0" y="56.2" textLength="92.0" lengthAdjust="spacingAndGlyphs">-:*++#%%%%%%%%*++-:.</text>
 <text x="476.0" y="63.9" textLength="133.4" lengthAdjust="spacingAndGlyphs">.-*#@@@@@@@@@@%@%%%%%%#%##+=:</text>
 <text x="462.2" y="71.6" textLength="161.0" lengthAdjust="spacingAndGlyphs">.+%@@@@@@@@@@@@@@%@@@%%%%%%#%####+-</text>
@@ -54,8 +54,8 @@
 <text x="471.4" y="356.5" textLength="147.2" lengthAdjust="spacingAndGlyphs">:-=++=+==+==+===++=+++====++==-.</text>
 <text x="485.2" y="364.2" textLength="115.0" lengthAdjust="spacingAndGlyphs">.:--==++++=+=+=+=+=++=--.</text>
 <text x="512.8" y="371.9" textLength="59.8" lengthAdjust="spacingAndGlyphs">....--:--::..</text></g>
-<text x="44" y="196" font-size="78" fill="#ffb37c" font-weight="700" text-anchor="start" letter-spacing="-2.5">Velune</text>
-<text x="48" y="240" font-size="19" fill="#f1f5f9" font-weight="500" text-anchor="start">A coding agent for your</text>
-<text x="48" y="267" font-size="19" fill="#f1f5f9" font-weight="500" text-anchor="start">terminal that asks before it</text>
-<text x="48" y="294" font-size="19" fill="#f1f5f9" font-weight="500" text-anchor="start">changes your code.</text>
+<text x="44" y="196" font-size="78" fill="#df681e" font-weight="700" text-anchor="start" letter-spacing="-2.5">Velune</text>
+<text x="48" y="240" font-size="19" fill="#1e293b" font-weight="500" text-anchor="start">A coding agent for your</text>
+<text x="48" y="267" font-size="19" fill="#1e293b" font-weight="500" text-anchor="start">terminal that asks before it</text>
+<text x="48" y="294" font-size="19" fill="#1e293b" font-weight="500" text-anchor="start">changes your code.</text>
 </svg>

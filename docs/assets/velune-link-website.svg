@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 183 48" role="img" aria-labelledby="t d" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif">
 <title id="t">Website</title>
 <desc id="d">Open: Website</desc>
-<rect x="0" y="0" width="175" height="48" rx="14" fill="#1e293b"/>
-<g transform="translate(55 24)" fill="none" stroke="#ffb37c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle r="7"/><path d="M-7 0h14M0-7c4.600 4 4.600 10 0 14M0-7c-4.600 4-4.600 10 0 14"/></g><text x="73" y="29" font-size="15" fill="#f1f5f9" font-weight="600" text-anchor="start">Website</text>
+<rect x="0.5" y="0.5" width="174" height="47" rx="13.5" fill="#ffffff" stroke="#dbe1e8"/>
+<g transform="translate(55 24)" fill="none" stroke="#de631c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle r="7"/><path d="M-7 0h14M0-7c4.600 4 4.600 10 0 14M0-7c-4.600 4-4.600 10 0 14"/></g><text x="73" y="29" font-size="15" fill="#1e293b" font-weight="600" text-anchor="start">Website</text>
 </svg>
