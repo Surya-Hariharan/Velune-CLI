@@ -8,7 +8,7 @@ import sys
 import pytest
 
 from velune.resources.docker import compose_scan as cs
-from velune.resources.docker.compose_scan import compose_risks, scan_compose_text
+from velune.resources.docker.compose_scan import compose_files, compose_risks, scan_compose_text
 
 
 def _scopes(text: str) -> set[str]:
@@ -185,6 +185,33 @@ def test_compose_yaml_takes_precedence_like_docker(tmp_path):
     (tmp_path / "compose.yaml").write_text("services:\n  a:\n    image: nginx\n")
     (tmp_path / "docker-compose.yml").write_text("services:\n  a:\n    privileged: true\n")
     assert compose_risks(None, tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    ("present", "used"),
+    [  # what `docker compose config` of Compose v5.6 reads for the same folders
+        (["compose.yaml", "compose.override.yaml"], ["compose.yaml", "compose.override.yaml"]),
+        (["docker-compose.yaml", "docker-compose.yml"], ["docker-compose.yml"]),
+        (
+            ["compose.yml", "docker-compose.override.yml", "compose.override.yml"],
+            ["compose.yml", "compose.override.yml"],
+        ),
+        (["compose.override.yaml"], []),
+    ],
+)
+def test_the_files_are_the_ones_docker_picks(tmp_path, present, used):
+    for name in present:
+        (tmp_path / name).write_text("services: {}\n")
+    assert [f.name for f in compose_files(None, tmp_path)] == used
+
+
+def test_compose_file_setting_replaces_the_default_files(tmp_path, monkeypatch):
+    (tmp_path / "compose.yaml").write_text("services: {}\n")
+    (tmp_path / ".env").write_text("COMPOSE_PATH_SEPARATOR=,\nCOMPOSE_FILE=a.yml,x/b.yml\n")
+    assert compose_files(None, tmp_path) == [tmp_path / "a.yml", tmp_path / "x" / "b.yml"]
+    monkeypatch.setenv("COMPOSE_FILE", "c.yml")  # the environment wins over .env
+    assert compose_files(None, tmp_path) == [tmp_path / "c.yml"]
+    assert compose_files("d.yml", tmp_path) == [tmp_path / "d.yml"]
 
 
 def test_no_compose_file_is_not_a_risk(tmp_path):

@@ -61,6 +61,8 @@ _DEFAULT_TIMEOUT = 20.0
 _BUILTIN_NETWORKS = frozenset({"bridge", "host", "none"})
 _LIST_LIMIT = 500
 _ASSESS_TTL = 1.5
+#: Compose operations that hand the project's files to Docker.
+_COMPOSE_USES_FILES = ("compose_config", "compose_up", "compose_stop", "compose_down")
 #: Parameters that become positional docker (CLI) arguments; none may look like an option.
 _ARGV_PARAMS = ("container", "image", "target", "path", "file", "tag", "tail", "project")
 _LIFECYCLE = frozenset({"start", "stop", "restart", "pause", "unpause"})
@@ -1203,6 +1205,9 @@ class DockerConnector(ResourceConnector):
                         scope=risk.scope,
                     )
                 )
+        if action in _COMPOSE_USES_FILES and self._compose_outside(params):
+            # Same rule as for a file named in the call (see ``bridge._mark_outside_paths``).
+            actions = [replace(x, outside_workspace=True) for x in actions]
         if action == "compose_down" and params.get("volumes"):
             actions.append(
                 Action(
@@ -1878,12 +1883,10 @@ class DockerConnector(ResourceConnector):
     def _project_name(self, p: dict[str, Any]) -> str:
         if p.get("project"):
             return v.resource_name(str(p["project"]).lower(), "project")
-        from velune.resources.docker.compose_scan import resolve_compose_file
-
-        path = resolve_compose_file(str(p["file"]) if p.get("file") else None, self.workspace)
+        files = self._compose_files(p)
         base = (
-            path.resolve().parent.name
-            if path is not None
+            files[0].resolve().parent.name
+            if files
             else (self.workspace.name if self.workspace else "default")
         )
         cleaned = re.sub(r"[^a-z0-9_-]", "", base.lower()).lstrip("_-")
@@ -1906,48 +1909,70 @@ class DockerConnector(ResourceConnector):
         except EngineError:
             return None
 
-    def _compose_args(self, p: dict[str, Any], *tail: str) -> list[str]:
-        args = ["compose", "-p", self._project_name(p)]
-        if p.get("file"):
-            args += ["-f", str(p["file"])]
-        return [*args, *tail]
+    def _compose_files(self, p: dict[str, Any]) -> list[Path]:
+        from velune.resources.docker.compose_scan import compose_files
 
-    async def _need_compose(self, action: str) -> ResourceResult | None:
+        return compose_files(str(p["file"]) if p.get("file") else None, self.workspace)
+
+    def _compose_outside(self, p: dict[str, Any]) -> bool:
+        root = (self.workspace or Path.cwd()).resolve()
+        return any(not f.resolve().is_relative_to(root) for f in self._compose_files(p))
+
+    def _compose_args(self, p: dict[str, Any], *tail: str) -> list[str]:
+        """Names every file: Docker must not look for others that were not inspected."""
+        files = [arg for f in self._compose_files(p) for arg in ("-f", str(f))]
+        return ["compose", "-p", self._project_name(p), *files, *tail]
+
+    async def _need_compose(self, action: str, p: dict[str, Any]) -> ResourceResult | None:
         if not self._has_compose:
             return ResourceResult.failure("docker compose is not available.", action=action)
+        files = self._compose_files(p)
+        missing = [f.name for f in files if not f.is_file()]
+        if missing or (action == "compose_up" and not files):
+            # Also what a remote address (``https://…``, ``oci://…``) ends up as.
+            return ResourceResult.failure(
+                f"No compose file found{': ' + ', '.join(missing) if missing else ''}.",
+                action=action,
+                code=ErrorCode.NOT_FOUND,
+            )
         return None
 
     async def _do_compose_config(self, p: dict[str, Any]) -> ResourceResult:
-        from velune.resources.docker.compose_scan import compose_risks, resolve_compose_file
+        from velune.resources.docker.compose_scan import compose_risks
 
-        path = resolve_compose_file(str(p["file"]) if p.get("file") else None, self.workspace)
-        if path is None or not path.is_file():
+        files = self._compose_files(p)
+        if not files or not all(f.is_file() for f in files):
             return ResourceResult.failure(
                 "No compose file found.", action="compose_config", code=ErrorCode.NOT_FOUND
             )
         try:
-            text = path.read_text(encoding="utf-8", errors="replace")[:262144]
+            text = "\n".join(
+                f.read_text(encoding="utf-8", errors="replace")[:262144] for f in files
+            )
         except OSError:
             return ResourceResult.failure(
                 "The compose file could not be read.", action="compose_config"
             )
-        in_services, services = False, []
+        in_services, services = False, {}
         for line in text.splitlines():
             if re.match(r"^services\s*:", line):
                 in_services = True
             elif in_services and re.match(r"^\S", line) and line.strip():
                 in_services = False
             elif in_services and (m := re.match(r"^  ([A-Za-z0-9][\w.-]*)\s*:", line)):
-                services.append(m.group(1))
-        risks = [{"scope": r.scope, "reason": r.reason} for r in compose_risks(str(path))]
+                services[m.group(1)] = None
+        file = str(p["file"]) if p.get("file") else None
+        risks = [
+            {"scope": r.scope, "reason": r.reason} for r in compose_risks(file, self.workspace)
+        ]
         validated: bool | None = None
         if self._has_compose:
-            check = await self._run(["compose", "-f", str(path), "config", "--quiet"], timeout=30.0)
+            check = await self._run(self._compose_args(p, "config", "--quiet"), timeout=30.0)
             validated = check.ok
         data = {
-            "file": path.name,
-            "project": self._project_name({"file": str(path)}),
-            "services": services[:100],
+            "files": [f.name for f in files],
+            "project": self._project_name(p),
+            "services": list(services)[:100],
             "risks": risks,
             "needs_approval": bool(risks),
             "valid": validated,
@@ -1996,7 +2021,7 @@ class DockerConnector(ResourceConnector):
         return ResourceResult.success("compose_logs", {"project": project, "services": data})
 
     async def _do_compose_up(self, p: dict[str, Any]) -> ResourceResult:
-        if (missing := await self._need_compose("compose_up")) is not None:
+        if (missing := await self._need_compose("compose_up", p)) is not None:
             return missing
         project = self._project_name(p)
         before = self._snapshot_project(project)
@@ -2057,14 +2082,14 @@ class DockerConnector(ResourceConnector):
             logger.debug("could not record compose ownership", exc_info=True)
 
     async def _do_compose_stop(self, p: dict[str, Any]) -> ResourceResult:
-        if (missing := await self._need_compose("compose_stop")) is not None:
+        if (missing := await self._need_compose("compose_stop", p)) is not None:
             return missing
         return await self._run(
             self._compose_args(p, "stop"), timeout=float(self.config.compose_timeout)
         )
 
     async def _do_compose_down(self, p: dict[str, Any]) -> ResourceResult:
-        if (missing := await self._need_compose("compose_down")) is not None:
+        if (missing := await self._need_compose("compose_down", p)) is not None:
             return missing
         project = self._project_name(p)
         members = await asyncio.to_thread(self._project_members, project)

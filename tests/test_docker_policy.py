@@ -413,6 +413,7 @@ async def test_compose_down_refuses_a_project_with_containers_velune_did_not_cre
 async def test_compose_down_takes_down_an_owned_project_and_releases_it(
     tmp_path, daemon, monkeypatch
 ):
+    compose(tmp_path, "services:\n  web:\n    image: nginx\n")
     conn = connector(tmp_path, daemon)
     stub_docker_cli(monkeypatch, compose=True)
     from velune.resources.base import ResourceResult

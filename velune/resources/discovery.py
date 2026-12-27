@@ -56,7 +56,7 @@ _DB_NAMES = {"postgres": "PostgreSQL", "mysql": "MySQL"}
 _REDIRECTING_OPTIONS = {"host", "hostaddr", "port", "service", "socket", "unix_socket"}
 
 
-def _parse_dotenv(path: Path) -> dict[str, str]:
+def parse_dotenv(path: Path) -> dict[str, str]:
     """Parse a ``.env`` file into a flat dict. Tolerant of comments/blank lines."""
     values: dict[str, str] = {}
     try:
@@ -105,7 +105,7 @@ def _parse_database_url(url: str) -> tuple[str, dict[str, Any]] | None:
 
 def _project_databases(root: Path) -> dict[str, dict[str, Any]]:
     """The first database of each kind named by ``.env``. Contains passwords."""
-    env = _parse_dotenv(root / ".env") if (root / ".env").is_file() else {}
+    env = parse_dotenv(root / ".env") if (root / ".env").is_file() else {}
     found: dict[str, dict[str, Any]] = {}
     for key in _ENV_DB_KEYS:
         parsed = _parse_database_url(env.get(key, ""))
@@ -217,7 +217,7 @@ def scan_workspace(workspace: Path | None) -> list[DiscoveryHint]:
     # ── .env parsing ──────────────────────────────────────────────────────
     env_path = root / ".env"
     if env_path.is_file():
-        env = _parse_dotenv(env_path)
+        env = parse_dotenv(env_path)
         seen_ids: set[str] = {h.resource_id for h in hints}
 
         for rid, settings in _project_databases(root).items():

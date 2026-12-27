@@ -22,11 +22,16 @@ container start unprompted. Anything it cannot inspect (an unreadable or oversiz
 file, a file that does not parse, or ``include:`` / ``extends:`` pulling in files it
 did not read) is reported as unverified, which the caller treats as risky too.
 
-Pure and side-effect free apart from reading the one file.
+:func:`compose_files` works out the files Docker would combine: ``COMPOSE_FILE``, or the
+default file and its override, also in a parent folder. Every one is scanned, and the
+connector passes exactly that list to Docker, so nothing can run that was not looked at.
+
+Side-effect free apart from reading those files.
 """
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -34,12 +39,19 @@ from pathlib import Path
 #: Files larger than this are not scanned (reported as unverified).
 MAX_COMPOSE_BYTES = 256 * 1024
 
-#: What ``docker compose`` looks for when no ``-f`` is given.
+#: What ``docker compose`` looks for when no ``-f`` is given, in its own order of preference.
 COMPOSE_FILE_NAMES = (
     "compose.yaml",
     "compose.yml",
-    "docker-compose.yaml",
     "docker-compose.yml",
+    "docker-compose.yaml",
+)
+#: Merged over the default file without being asked for; the first that exists is used.
+COMPOSE_OVERRIDE_NAMES = (
+    "compose.override.yml",
+    "compose.override.yaml",
+    "docker-compose.override.yml",
+    "docker-compose.override.yaml",
 )
 
 # Scopes (see velune.permissions.actions): precise, so an audit log shows *why*.
@@ -334,31 +346,51 @@ def scan_compose_text(text: str) -> list[ComposeRisk]:
     return list(found.values())
 
 
-def resolve_compose_file(file: str | None, base: Path | None = None) -> Path | None:
-    """The compose file ``docker compose`` would use, or None when there is none."""
-    root = Path(base) if base is not None else Path.cwd()
+def compose_files(file: str | None, base: Path | None = None) -> list[Path]:
+    """The files ``docker compose`` would combine, main file first. Empty when there is none.
+
+    An explicit *file* is used alone, as Docker does with ``-f``.
+    """
+    root = Path(base).absolute() if base is not None else Path.cwd()
     if file:
-        path = Path(file)
-        return path if path.is_absolute() else root / path
-    for name in COMPOSE_FILE_NAMES:
-        candidate = root / name
-        if candidate.is_file():
-            return candidate
-    return None
+        return [root / file]
+    if listed := _compose_file_setting(root):
+        return [root / name for name in listed]
+    for folder in (root, *root.parents):
+        main = _first_file(folder, COMPOSE_FILE_NAMES)
+        if main is not None:
+            override = _first_file(folder, COMPOSE_OVERRIDE_NAMES)
+            return [main] if override is None else [main, override]
+    return []
+
+
+def _first_file(folder: Path, names: tuple[str, ...]) -> Path | None:
+    return next((folder / name for name in names if (folder / name).is_file()), None)
+
+
+def _compose_file_setting(root: Path) -> list[str]:
+    """``COMPOSE_FILE`` from the environment, else from the folder's ``.env``."""
+    from velune.resources.discovery import parse_dotenv
+
+    env = {**(parse_dotenv(root / ".env") if (root / ".env").is_file() else {}), **os.environ}
+    separator = env.get("COMPOSE_PATH_SEPARATOR") or os.pathsep
+    return [name for name in env.get("COMPOSE_FILE", "").split(separator) if name]
 
 
 def compose_risks(file: str | None, base: Path | None = None) -> list[ComposeRisk]:
-    """Risks of running ``docker compose -f <file> up`` (default file when None).
+    """Risks of running ``docker compose up`` with *file* (what Docker would find when None).
 
-    No compose file at all is not a risk (Docker will simply fail). A file that
-    exists but cannot be inspected is reported as unverified.
+    No compose file at all is not a risk (nothing is started). A file that exists but cannot
+    be inspected is reported as unverified.
     """
-    path = resolve_compose_file(file, base)
-    if path is None:
-        return []
+    found = [risk for path in compose_files(file, base) for risk in _file_risks(path)]
+    return list(dict.fromkeys(found))
+
+
+def _file_risks(path: Path) -> list[ComposeRisk]:
     try:
         if not path.exists():
-            return []  # docker reports the missing file itself
+            return []  # the connector refuses to start a missing file
         if not path.is_file():
             return [ComposeRisk(SCOPE_UNVERIFIED, "the compose path is not a regular file")]
         with path.open("rb") as handle:

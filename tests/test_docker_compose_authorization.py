@@ -71,6 +71,9 @@ services:
 """
 
 
+RISKY = "services:\n  app:\n    image: x\n    privileged: true\n"
+
+
 async def test_auto_runs_compose_up_for_an_ordinary_project(tmp_path, monkeypatch):
     m, _, ran = _with_compose(tmp_path, monkeypatch, ExecutionMode.AUTO, ORDINARY)
     assert (await m.execute("docker", "compose_up")).ok
@@ -139,6 +142,46 @@ async def test_compose_include_is_treated_as_unverified(tmp_path, monkeypatch):
     assert "docker.compose.unverified" in {a["scope"] for a in records[-1]["actions"]}
 
 
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"compose.override.yaml": "PRIVILEGED"},
+        {"other/dev.yml": "PRIVILEGED", ".env": "COMPOSE_FILE=other/dev.yml"},
+    ],
+)
+async def test_every_file_docker_would_add_is_judged(tmp_path, monkeypatch, extra):
+    for name, text in extra.items():
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).write_text(RISKY if text == "PRIVILEGED" else text, encoding="utf-8")
+    m, records, ran = _with_compose(tmp_path, monkeypatch, ExecutionMode.AUTO, ORDINARY)
+    assert (await m.execute("docker", "compose_up")).denied and ran == []
+    assert "docker.container.privileged" in {a["scope"] for a in records[-1]["actions"]}
+
+
+async def test_docker_is_given_exactly_the_files_that_were_judged(tmp_path, monkeypatch):
+    (tmp_path / "compose.override.yaml").write_text(ORDINARY, encoding="utf-8")
+    m, _, ran = _with_compose(tmp_path, monkeypatch, ExecutionMode.AUTO, ORDINARY)
+    assert (await m.execute("docker", "compose_up")).ok
+    given = [ran[-1][i + 1] for i, arg in enumerate(ran[-1]) if arg == "-f"]
+    assert given == [str(tmp_path / n) for n in ("compose.yaml", "compose.override.yaml")]
+
+
+async def test_a_file_found_in_a_parent_folder_counts_as_outside_the_project(tmp_path):
+    (tmp_path / "compose.yaml").write_text(ORDINARY, encoding="utf-8")
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    m, records, ran = _manager(workspace, ExecutionMode.AUTO)
+    assert (await m.execute("docker", "compose_up")).denied and ran == []
+    assert all(a["outside_workspace"] for a in records[-1]["actions"])
+
+
+@pytest.mark.parametrize("file", ["https://example.com/x.git", "oci://example.com/x", "no.yml"])
+async def test_only_a_local_file_that_was_judged_is_started(tmp_path, monkeypatch, file):
+    m, _, ran = _with_compose(tmp_path, monkeypatch, ExecutionMode.AUTO, ORDINARY)
+    result = await m.execute("docker", "compose_up", {"file": file})
+    assert not result.ok and not any("up" in args for args in ran)
+
+
 async def test_plan_mode_refuses_compose_up_even_for_an_ordinary_project(tmp_path, monkeypatch):
     m, _, ran = _with_compose(tmp_path, monkeypatch, ExecutionMode.PLAN, ORDINARY)
     assert (await m.execute("docker", "compose_up")).denied and ran == []
@@ -198,9 +241,6 @@ async def test_ordinary_names_still_work(tmp_path):
 
 
 # ── Started in another folder (velune -w, /project) ─────────────────────────
-
-
-RISKY = "services:\n  app:\n    image: x\n    privileged: true\n"
 
 
 def _started_elsewhere(tmp_path, monkeypatch, *, project, launch):

@@ -10,6 +10,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Security
 
+- **`docker compose up` can no longer skip the safety check through a second file.** Velune checked only the main
+  Compose file, but Docker also reads `compose.override.yaml`, the files named in `COMPOSE_FILE` and files in a parent
+  folder. In Auto mode, such a file could start a container with full access to your computer without asking. Velune now
+  checks every file Docker would use and gives Docker exactly those. A Compose file outside the project is refused in
+  Auto mode and asks in Manual mode, and Compose files from a web address are not started.
 - **A project you have not trusted can no longer loosen Velune's safety settings.** Its `velune.toml` or `.env` could
   start Velune in Auto mode, add programs to the allowed list or change web, Docker and other settings, even after you
   answered No to the trust question. Until you trust the folder, such a file can only change harmless settings or make

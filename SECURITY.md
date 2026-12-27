@@ -654,7 +654,11 @@ Docker daemon access is effectively host-level privilege, so the `docker` integr
   bounded and redacted; Compose files are scanned for privileged settings, host mounts, the Docker socket,
   devices and external resources before `compose up`. The scan parses the file structurally (PyYAML `safe_load`, with
   size, depth and document limits) in addition to a line scan, so flow-style YAML, quoted keys, anchors, JSON files and
-  variable bind sources are seen; what cannot be parsed or inspected is reported as unverified and asks.
+  variable bind sources are seen; what cannot be parsed or inspected is reported as unverified and asks. Every file
+  Docker would combine is scanned: the default file and its override, or the files in `COMPOSE_FILE` (environment or
+  `.env`). Docker is then given exactly those files, so it cannot add one that was not scanned. A file found outside
+  the project, for example in a parent folder, follows the rules for actions outside the project, and only local files
+  are started, never a remote address.
 
 ### Database integration
 
