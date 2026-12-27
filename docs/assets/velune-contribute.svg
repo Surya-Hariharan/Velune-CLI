@@ -1,17 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 375 172" role="img" aria-labelledby="t d" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif">
 <title id="t">Help build it.</title>
 <desc id="d">Velune is free under Apache 2.0. Read the contributing guide, pick an issue and send your first change.</desc>
-<defs><clipPath id="k0"><rect x="8" y="0" width="367" height="172" rx="18"/></clipPath>
-<linearGradient id="b0" gradientUnits="userSpaceOnUse" x1="8" y1="0" x2="375" y2="172"><stop offset="0" stop-color="#f3ab75"/><stop offset="0.42" stop-color="#E89458"/><stop offset="1" stop-color="#da7836"/></linearGradient>
-<radialGradient id="p0"><stop offset="0" stop-color="#ffe0c4" stop-opacity="0.48"/><stop offset="1" stop-color="#ffe0c4" stop-opacity="0"/></radialGradient>
-<radialGradient id="q0"><stop offset="0" stop-color="#fff" stop-opacity="0.22"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
-<linearGradient id="h0" gradientUnits="userSpaceOnUse" x1="8" y1="0" x2="8" y2="86"><stop offset="0" stop-color="#fff" stop-opacity="0.46"/><stop offset="1" stop-color="#fff" stop-opacity="0.06"/></linearGradient>
-<linearGradient id="r0" gradientUnits="userSpaceOnUse" x1="8" y1="0" x2="375" y2="172"><stop offset="0" stop-color="#fff" stop-opacity="0.95"/><stop offset="0.35" stop-color="#fff" stop-opacity="0.25"/><stop offset="0.7" stop-color="#fff" stop-opacity="0.18"/><stop offset="1" stop-color="#fff" stop-opacity="0.8"/></linearGradient>
-<linearGradient id="s0"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".42"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
-</defs>
-<g clip-path="url(#k0)"><rect x="8" y="0" width="367" height="172" fill="url(#b0)"/><ellipse cx="349" cy="179" rx="146" ry="107" fill="url(#p0)"/><ellipse cx="23" cy="169" rx="103" ry="69" fill="url(#q0)"/><path d="M286 0h48l-72 172h-48z" fill="#fff" fill-opacity="0.085"/><path d="M344 0h13l-72 172h-13z" fill="#fff" fill-opacity="0.085"/><path d="M8 0h367v43Q199 91 8 69z" fill="url(#h0)"/><g transform="translate(-222 0)"><rect x="80" y="0" width="130" height="172" transform="skewX(-22.8)" fill="url(#s0)"/><animateTransform attributeName="transform" type="translate" values="-222 0;-222 0;387 0;387 0" keyTimes="0;.12;.42;1" calcMode="spline" keySplines="0 0 1 1;.4 0 .3 1;0 0 1 1" dur="8s" begin="2.1s" repeatCount="indefinite"/></g></g><rect x="8.9" y="0.9" width="365.2" height="170.2" rx="17.1" fill="none" stroke="url(#r0)" stroke-width="1.8"/>
-<text x="38" y="56" font-size="25" fill="#24150b" font-weight="700" text-anchor="start" letter-spacing="-.4">Help build it.</text><path d="M332 52l12-12M334 40h10v10" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="38" y="90" font-size="15" fill="#24150b" font-weight="400" text-anchor="start">Velune is free under Apache 2.0. Read the</text>
-<text x="38" y="112" font-size="15" fill="#24150b" font-weight="400" text-anchor="start">contributing guide, pick an issue and</text>
-<text x="38" y="134" font-size="15" fill="#24150b" font-weight="400" text-anchor="start">send your first change.</text>
+<rect x="8" y="0" width="367" height="172" rx="18" fill="#2d3d53"/>
+<text x="38" y="56" font-size="25" fill="#f1f5f9" font-weight="700" text-anchor="start" letter-spacing="-.4">Help build it.</text><path d="M332 52l12-12M334 40h10v10" fill="none" stroke="#ffb37c" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="38" y="90" font-size="15" fill="#f1f5f9" font-weight="400" text-anchor="start">Velune is free under Apache 2.0. Read the</text>
+<text x="38" y="112" font-size="15" fill="#f1f5f9" font-weight="400" text-anchor="start">contributing guide, pick an issue and</text>
+<text x="38" y="134" font-size="15" fill="#f1f5f9" font-weight="400" text-anchor="start">send your first change.</text>
 </svg>
