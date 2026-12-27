@@ -23,6 +23,7 @@ def _make_repl(*, cognition=None, job_registry=MagicMock(), config=None):
     }.get(key)
     repl._job_registry = job_registry
     repl.console = MagicMock()
+    repl._fullscreen_ui = None
     return repl
 
 
@@ -73,6 +74,29 @@ async def test_stays_quiet_in_a_directory_with_no_recognizable_project():
     await auto_detect_on_entry(repl)
 
     repl.console.print.assert_not_called()
+
+
+async def test_an_unknown_project_type_is_not_a_project():
+    # What the detectors really return for an empty folder.
+    cog = _cognition(summary={"project_type": "Unknown", "tech_stack": {"language": "unknown"}})
+    repl = _make_repl(cognition=cog)
+
+    await auto_detect_on_entry(repl)
+
+    repl.console.print.assert_not_called()
+
+
+async def test_the_welcome_screen_is_not_replaced(monkeypatch):
+    cog = _cognition(summary={"project_type": "Python"})
+    repl = _make_repl(cognition=cog)
+    repl._fullscreen_ui = MagicMock(showing_home=True)
+    submitted = AsyncMock()
+    monkeypatch.setattr("velune.cli.handlers.cognition._submit_cognition_job", submitted)
+
+    await auto_detect_on_entry(repl)
+
+    repl.console.print.assert_not_called()
+    submitted.assert_awaited_once()  # the project is still indexed
 
 
 async def test_renders_banner_and_submits_a_background_index_job(monkeypatch):

@@ -339,7 +339,11 @@ def _workspace_cognition_settings(repl: VeluneREPL) -> tuple[bool, bool]:
 
 
 def _render_repo_detected_banner(repl: VeluneREPL, summary: dict) -> list[str]:
-    """Print a compact 'Repository Detected' banner; return the badge labels shown."""
+    """Print a compact 'Repository Detected' banner; return the labels of what was found.
+
+    The welcome screen already shows the project and its index, and a line would replace it, so
+    nothing is printed while it is up.
+    """
     from velune.cli import design
 
     badges: list[str] = []
@@ -357,8 +361,9 @@ def _render_repo_detected_banner(repl: VeluneREPL, summary: dict) -> list[str]:
             else:
                 badges.append(str(val))
     seen: set[str] = set()
-    unique_badges = [b for b in badges if not (b in seen or seen.add(b))]
-    if not unique_badges:
+    unique_badges = [b for b in badges if b.lower() != "unknown" and not (b in seen or seen.add(b))]
+    ui = repl._fullscreen_ui
+    if not unique_badges or (ui is not None and ui.showing_home):
         return unique_badges
 
     checks = "  ".join(f"[{design.OK}]✓[/{design.OK}] {b}" for b in unique_badges[:8])

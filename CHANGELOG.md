@@ -67,6 +67,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
   for every connected provider while the screen waited. It now loads them once, in the background.
 - **`/connect` opens at once.** The screen froze for about a second while Velune checked whether Ollama and LM Studio
   were running. The list now shows `checking…` until they answer.
+- **The welcome screen no longer disappears by itself.** Now and then a "Repository detected" line replaced it at
+  startup, even in an empty folder.
 - **Importing a Postman collection no longer drops parts without saying so.** Logins set on a folder, repeated query
   parameters, path variables such as `:id`, variables built from others and JSON bodies with unquoted variables now
   work, and everything left out is listed. Variables that look secret are no longer written to the imported file.
