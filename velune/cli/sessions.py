@@ -202,6 +202,8 @@ class SessionStore:
             previous = self.load(session_id)
             if previous:
                 existing, messages = previous
+                if not self._same_workspace(existing.workspace, workspace):
+                    raise ValueError("Cannot overwrite a session from another workspace.")
                 if title is None and existing.title != auto_title(messages):
                     title = existing.title
                 created = existing.created_at

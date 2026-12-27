@@ -163,8 +163,12 @@ def _onboard(runtime: Any, workspace: Path) -> None:
         onboarding_state,
         run_onboarding,
     )
+    from velune.cli.onboarding.logic import claim_first_launch
 
+    if not claim_first_launch():
+        return
     state = onboarding_state()
+    runtime.show_home = state == "fresh"
 
     if state == "returning":
         # Advisory repo detection for returning users — hint only (Rule 12).

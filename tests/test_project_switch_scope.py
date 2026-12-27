@@ -56,11 +56,17 @@ def test_a_config_file_chosen_at_launch_stays(tmp_path):
     assert container.get("runtime.config") == "previous"
 
 
-async def test_grants_and_rewind_do_not_follow_into_the_next_project():
+async def test_grants_and_rewind_do_not_follow_into_the_next_project(tmp_path):
+    from prompt_toolkit.buffer import Buffer
+    from prompt_toolkit.history import FileHistory
+
     from velune.cli.repl import VeluneREPL
 
     repl = SimpleNamespace(
         _tool_session_grants={"run_command"},
+        _history_file=tmp_path / "new_history",
+        _fullscreen_ui=MagicMock(buffer=Buffer(history=FileHistory(str(tmp_path / "old_history")))),
+        _plain_session=None,
         _permission_gate=object(),  # its boundary is the old project
         _last_turn_journal=object(),
         _sent_summary=object(),
@@ -72,7 +78,14 @@ async def test_grants_and_rewind_do_not_follow_into_the_next_project():
         _completer=None,
         _command_palette=None,
     )
+    buffer = repl._fullscreen_ui.buffer
+    buffer.text = "old draft"
+    buffer.history.append_string("old prompt")
     await VeluneREPL._rescope_to_workspace(repl)
+    assert not buffer.text and not buffer.history.get_strings()
+    buffer.history.append_string("new prompt")
+    assert list(FileHistory(str(repl._history_file)).load_history_strings()) == ["new prompt"]
+    repl._fullscreen_ui.clear.assert_called_once()
     assert repl._tool_session_grants == set()
     assert repl._permission_gate is None
     assert repl._last_turn_journal is None

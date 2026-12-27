@@ -40,6 +40,7 @@ async def setup(registry, name, confirm, prompt, notify):
     token = ""
     login = None
     if preset.auth == "local":
+        notify("Installing the local browser server…")
         await install_browser()
     elif preset.auth == "token":
         token = (
@@ -54,11 +55,13 @@ async def setup(registry, name, confirm, prompt, notify):
         notify("Complete sign-in in your browser. Velune will wait up to three minutes.")
 
     # Discover tools in a separate session before overwriting a working login.
+    notify(f"Connecting to {name} and checking available tools…")
     trial = MCPServerRegistry(registry.workspace, registry._allowed_hosts)
     entry = trial._entries[name] = ServerEntry(config_for(name), managed=True)
     try:
         if not await trial.connect(name, login=login, token=token) or not entry.tools:
             raise SetupError(entry.error or "No tools returned. Check service access.")
+        notify(f"Found {len(entry.tools)} tools. Saving {name} for this workspace…")
         folder = directory(registry.workspace)
         folder.mkdir(parents=True, exist_ok=True)
         if token:
@@ -162,7 +165,7 @@ async def manage(registry, action, name, *, confirm, prompt, notify):
         if registry._opt_out_path(name).is_file() and action != "enable":
             raise SetupError(f"Disabled. Use mcp enable {name} first.")
         if entry.is_connected and action in ("test", "doctor"):
-            if not await asyncio.wait_for(registry.refresh_tools(name), 15):
+            if not await registry.refresh_tools(name):
                 await registry.disconnect(name)
         if not entry.is_connected and not await registry.connect(name):
             raise SetupError(entry.error or "Connection failed.")

@@ -6,6 +6,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from rich.table import Table
+from rich.text import Text
 
 from velune.cli import design
 
@@ -110,8 +111,10 @@ async def cmd_mcp(repl: VeluneREPL, args: str) -> None:
         else:
             status = next((s for s in repl._mcp_registry.status() if s["name"] == rest), {})
             repl.console.print(
-                f"[red]Failed to connect to [bold]{rest}[/bold]: "
-                f"{status.get('error', 'unknown error')}[/red]"
+                Text(
+                    f"Failed to connect to {rest}: {status.get('error') or 'unknown error'}",
+                    style="red",
+                )
             )
     elif sub == "disconnect":
         if not rest:
@@ -175,10 +178,10 @@ async def _mcp_show_servers(repl: VeluneREPL) -> None:
         style = _state_style.get(state, "dim")
         error = f" ({row['error'][:40]})" if row.get("error") else ""
         table.add_row(
-            row["name"],
-            f"[{style}]{state}{error}[/{style}]",
-            row["transport"],
-            row["endpoint"][:38],
+            Text(row["name"]),
+            Text(f"{state}{error}", style=style),
+            Text(row["transport"]),
+            Text(row["endpoint"][:38]),
             str(row["tools"]),
             str(row["resources"]),
         )
@@ -216,7 +219,7 @@ def _mcp_show_tools(repl: VeluneREPL, server_filter: str | None = None) -> None:
         desc = tool.description
         if len(desc) > 80:
             desc = desc[:77] + "..."
-        table.add_row(tool.server_name, tool.name, desc)
+        table.add_row(Text(tool.server_name), Text(tool.name), Text(desc))
 
     repl.console.print(ui.header("MCP Tools"))
     repl.console.print(ui.rule())
@@ -246,10 +249,10 @@ def _mcp_show_resources(repl: VeluneREPL, server_filter: str | None = None) -> N
 
     for res in all_resources:
         table.add_row(
-            res.server_name,
-            res.uri[:36],
-            res.name[:22],
-            res.mime_type or "—",
+            Text(res.server_name),
+            Text(res.uri[:36]),
+            Text(res.name[:22]),
+            Text(res.mime_type or "—"),
         )
 
     repl.console.print(ui.header("MCP Resources"))

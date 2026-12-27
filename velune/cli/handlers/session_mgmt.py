@@ -32,6 +32,12 @@ async def cmd_session(repl: VeluneREPL, args: str) -> None:
     sub = parts[0].lower() if parts else ""
     sub_args = parts[1] if len(parts) > 1 else ""
 
+    if sub in {"rename", "export", "resume", "summary"} and sub_args:
+        target = sub_args.split(None, 1)[0] if sub == "rename" else sub_args.strip()
+        meta = repl._session_store.load_meta(target)
+        if meta is not None and not _in_workspace(repl, meta):
+            return
+
     if not sub:
         await _session_picker(repl, workspace)
 
@@ -62,7 +68,7 @@ async def cmd_session(repl: VeluneREPL, args: str) -> None:
         if md is None:
             repl.console.print(f"[red]Session '{target}' not found.[/red]")
             return
-        out_path = _Path.cwd() / f"velune-session-{target}.md"
+        out_path = _Path(workspace) / f"velune-session-{target}.md"
         out_path.write_text(md, encoding="utf-8")
         repl.console.print(f"[green]Exported to:[/green] {out_path}")
 
@@ -99,6 +105,8 @@ async def _cmd_session_import(repl: VeluneREPL, raw_path: str, workspace: str) -
     from pathlib import Path as _Path
 
     path = _Path(raw_path).expanduser()
+    if not path.is_absolute():
+        path = _Path(workspace) / path
     if not path.is_file():
         repl.console.print(f"[red]File not found: {path}[/red]")
         return
@@ -154,11 +162,9 @@ async def _cmd_session_search(repl: VeluneREPL, query: str, workspace: str) -> N
 
 async def _session_picker(repl: VeluneREPL, workspace: str) -> None:
     """Interactive session picker: archived snapshots, resumable on Enter."""
-    from pathlib import Path
-
     from velune.cli.interactive import BACK, CANCEL, Option, single_select
 
-    metas = repl._session_store.list(limit=50)
+    metas = repl._session_store.list(workspace=workspace, limit=50)
     if not metas:
         repl.console.print(
             "[dim]No saved sessions yet. /new archives the current "
@@ -166,13 +172,6 @@ async def _session_picker(repl: VeluneREPL, workspace: str) -> None:
         )
         return
 
-    def _is_current_ws(m) -> bool:
-        try:
-            return Path(m.workspace).resolve() == Path(workspace).resolve()
-        except Exception:
-            return m.workspace == workspace
-
-    metas.sort(key=lambda m: (not _is_current_ws(m), m.project_name))
     options = [
         Option(
             id=m.id,
@@ -188,12 +187,24 @@ async def _session_picker(repl: VeluneREPL, workspace: str) -> None:
     await _resume_snapshot(repl, chosen)
 
 
+def _in_workspace(repl: VeluneREPL, meta) -> bool:
+    from velune.cli.sessions import SessionStore
+
+    workspace = str(repl.container.get("runtime.workspace") or "")
+    if workspace and meta.workspace and SessionStore._same_workspace(meta.workspace, workspace):
+        return True
+    repl.console.print("[yellow]Open the session's original workspace to use it.[/yellow]")
+    return False
+
+
 async def _resume_snapshot(repl: VeluneREPL, session_id: str) -> bool:
     """Load an archived snapshot into the live conversation context."""
     loaded = repl._session_store.load(session_id)
     if loaded is None:
         return False
     meta, conversation = loaded
+    if not _in_workspace(repl, meta):
+        return False
     # Archive the live conversation before replacing it so in-progress turns
     # are never silently discarded, then adopt the resumed session's id so
     # exit writes back to that slot instead of the REPL's original random id.
@@ -207,6 +218,8 @@ async def _resume_snapshot(repl: VeluneREPL, session_id: str) -> bool:
     await repl._end_episodic_session()
     repl._conversation = conversation
     repl._session_id = session_id
+    repl._last_turn_journal = None
+    repl._context_tracker.update(conversation)
     repl.session_tokens = meta.total_tokens
     repl.session_cost = 0.0
     repl._stats = SessionStats(resumed_tokens=meta.total_tokens or 0)

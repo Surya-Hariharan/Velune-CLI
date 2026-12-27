@@ -30,6 +30,7 @@ class RuntimeContext:
     # None for non-interactive command invocations that bootstrap everything
     # synchronously.
     env: object | None = None
+    show_home: bool = False
 
 
 def build_runtime(

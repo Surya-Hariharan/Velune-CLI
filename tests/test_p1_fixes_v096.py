@@ -184,7 +184,10 @@ async def test_resume_snapshot_archives_and_adopts_session_id():
     repl._end_episodic_session = AsyncMock()
     repl._start_episodic_session = AsyncMock()
 
-    meta = SimpleNamespace(total_tokens=42, title="Prior", turn_count=2, model_id="m")
+    repl.container.get.return_value = "project"
+    meta = SimpleNamespace(
+        workspace="project", total_tokens=42, title="Prior", turn_count=2, model_id="m"
+    )
     resumed = [{"role": "user", "content": "old conversation"}]
     repl._session_store.load.return_value = (meta, resumed)
 

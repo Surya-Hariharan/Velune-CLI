@@ -54,3 +54,21 @@ async def test_stdio_call_tool():
         await conn.disconnect()
 
     assert result.strip() == "5", f"Expected '5', got: {result!r}"
+
+
+@pytest.mark.integration
+async def test_registry_refresh_call_and_disconnect(tmp_path):
+    from velune.mcp.registry import MCPServerRegistry
+    from velune.mcp.transports.base import MCPTransportError
+
+    registry = MCPServerRegistry(tmp_path)
+    registry.register(_make_config())
+    try:
+        assert await registry.connect("simple")
+        assert await registry.refresh_tools("simple")
+        assert (await registry.call_tool("simple_add", {"a": 2, "b": 3})).strip() == "5"
+    finally:
+        await registry.disconnect_all()
+    assert not registry.all_tools()
+    with pytest.raises(MCPTransportError):
+        await registry.call_tool("simple_add", {"a": 2, "b": 3})

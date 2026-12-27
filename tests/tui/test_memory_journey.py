@@ -34,7 +34,7 @@ def test_a_memory_is_saved_browsed_pinned_and_forgotten(launch, cols):
     s.close()
 
     again = launch(cols=cols)
-    flows.skip_onboarding(again)
+    assert "Skip Setup" not in flows.idle(again, flows.STARTUP_TIMEOUT)
     # Not before the restart: it writes velune.toml, and the relaunch would ask about trust.
     flows.run_command(again, "/theme ember")
     flows.run_command(again, "/memory")

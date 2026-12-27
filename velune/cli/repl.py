@@ -67,8 +67,7 @@ class VeluneREPL:
         self._command_palette = None
         self.session_tokens: int = 0
         self.session_cost: float = 0.0
-        self._history_file = Path.home() / ".velune" / "repl_history"
-        self._history_file.parent.mkdir(parents=True, exist_ok=True)
+
         self._conversation: list[dict] = []
         # A newer release found by the background update check, asked about between prompts.
         self._update_offer: Any = None
@@ -159,9 +158,14 @@ class VeluneREPL:
 
     def _build_workspace_extensions(self) -> None:
         """Construct the hook, MCP, plugin and resource managers for the open workspace."""
+        from velune.core.paths import workspace_storage_dir
         from velune.hooks import HookDispatcher
 
         workspace_path = self.container.get("runtime.workspace")
+
+        self._history_file = (
+            workspace_storage_dir(Path(workspace_path or Path.cwd())) / "repl_history"
+        )
         self._hook_dispatcher = HookDispatcher(
             workspace=Path(workspace_path) if workspace_path else None,
             session_id=None,
@@ -292,7 +296,7 @@ class VeluneREPL:
         await self._within(10.0, "MCP disconnect", self._mcp_registry.disconnect_all())
         await self._disconnect_resources()
 
-    async def _rescope_to_workspace(self) -> None:
+    async def _rescope_to_workspace(self) -> bool:
         """Rebuild what belongs to one project, for the workspace now open.
 
         Grants, the /rewind journal and the repository summary are dropped so nothing
@@ -304,12 +308,24 @@ class VeluneREPL:
         self._sent_summary = None
         self._cached_branch = None
         self._build_workspace_extensions()
+        from prompt_toolkit.history import FileHistory
+
+        for buffer in (
+            self._fullscreen_ui.buffer if self._fullscreen_ui else None,
+            self._plain_session.default_buffer if self._plain_session else None,
+        ):
+            if buffer is not None:
+                buffer.history = FileHistory(str(self._history_file))
+                buffer.reset()
+        if self._fullscreen_ui:
+            self._fullscreen_ui.clear()
         self._registry = self._build_registry()
         trusted = await self._apply_workspace_trust()
         await self._load_workspace_extensions(trusted)
         from velune.cli.handlers.plugins import _refresh_command_ui
 
         _refresh_command_ui(self)
+        return trusted
 
     async def _ensure_workspace_trust(self) -> bool:
         from velune.core import trust
@@ -528,6 +544,7 @@ class VeluneREPL:
             model_switcher=model_switcher,
             inline_flow=flow,
             home_provider=self._home_state,
+            show_home=self.runtime.show_home,
             max_content_width=getattr(display, "content_max_width", None),
             composer_min_lines=getattr(display, "composer_min_lines", None),
             composer_max_lines=getattr(display, "composer_max_lines", None),
@@ -1080,7 +1097,6 @@ class VeluneREPL:
         sid = self._session_store.current(workspace, model_ref(self.active_model))
         if sid:
             await _resume_snapshot(self, sid)
-            self._context_tracker.update(self._conversation)
 
     def _start_background_checks(self) -> None:
         """Start the checks that run beside the prompt: project detection, keys, updates, Ollama."""

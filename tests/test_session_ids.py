@@ -107,3 +107,22 @@ async def test_mode_fast_without_a_model_registry_only_changes_the_mode():
     repl.active_model = None
     await mode.cmd_mode(repl, "fast")
     repl._mode_manager.set_mode.assert_called_once_with(SessionMode.OPTIMUS)
+
+
+async def test_foreign_session_cannot_be_used_or_overwritten(tmp_path):
+    import pytest
+
+    repl = _repl(tmp_path)
+    store = repl._session_store
+    foreign = store.save(_TALK, workspace=str(tmp_path / "other"), model_id="m", title="Private")
+    for action in ("resume", "summary", "export", "rename"):
+        await cmd_session(
+            repl, f"{action} {foreign.id}" + (" renamed" if action == "rename" else "")
+        )
+    assert repl._session_id == "live-id"
+    assert not (tmp_path / f"velune-session-{foreign.id}.md").exists()
+    assert store.load_meta(foreign.id).title == "Private"
+    repl._archive_current_session.assert_not_called()
+    with pytest.raises(ValueError, match="another workspace"):
+        store.save([], workspace=str(tmp_path), model_id="m", session_id=foreign.id)
+    assert store.load(foreign.id)[1] == _TALK

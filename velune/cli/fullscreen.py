@@ -258,7 +258,15 @@ class _LiveSizedConsole(Console):
 
     def _redraw(self, objects: tuple[Any, ...], kwargs: dict[str, Any], width: int) -> list[_Line]:
         out = io.StringIO()
-        Console(file=out, width=width, **self._redraw_kwargs).print(*objects, **kwargs)
+        # Rich falls back to 80 columns on a dumb terminal unless both dimensions
+        # are explicit. The sink is an in-memory buffer, never a Win32 console.
+        Console(
+            file=out,
+            width=width,
+            height=self._sync_ui._height(),
+            legacy_windows=False,
+            **self._redraw_kwargs,
+        ).print(*objects, **kwargs)
         lines = _clean_console_text(out.getvalue()).split("\n")
         if lines and lines[-1] == "":
             lines.pop()
@@ -618,6 +626,7 @@ class FullscreenREPLUI:
         model_switcher: Any | None = None,
         inline_flow: Any | None = None,
         home_provider: Any | None = None,
+        show_home: bool = True,
         input: Any | None = None,
         output: Any | None = None,
         max_content_width: int | None = None,
@@ -666,7 +675,7 @@ class FullscreenREPLUI:
         # as an explicit flag (rather than just checking `self._lines`) so
         # the home-screen-vs-blank distinction reads the same way at every
         # call site that inspects it.
-        self._history_started = False
+        self._history_started = not show_home
         # None = pinned to the bottom (live-follow, the only behavior before
         # in-app scrolling existed). An int is an *absolute* index into
         # `self._lines` for the line currently anchored in the viewport —
@@ -1540,15 +1549,14 @@ class FullscreenREPLUI:
         Unlike a real shell's `clear` (which only clears the visible screen,
         leaving scrollback intact), this genuinely erases the conversation:
         the alternate screen buffer has no scrollback for anything to
-        survive in. The home screen reappears since, as far as this view is
-        concerned, the conversation is starting over.
+        survive in. Clearing the view never reopens the first-run guide.
         """
         self._lines.clear()
         self._stream_start = None
         self._stream_text = ""
         self._last_response_text = ""
         self._scroll_anchor = None
-        self._history_started = False
+        self._history_started = True
         self.invalidate()
 
     def _set_thinking_line(self, spinner: str, word: str) -> None:

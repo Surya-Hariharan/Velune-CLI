@@ -327,13 +327,14 @@ class MCPServerRegistry:
                 return False
             tools = await asyncio.wait_for(conn.list_tools(), timeout=10.0)
             try:
-                entry.resources = await asyncio.wait_for(conn.list_resources(), timeout=10.0)
+                resources = await asyncio.wait_for(conn.list_resources(), timeout=10.0)
             except Exception:
-                entry.resources = []
+                resources = []
             if self._entries.get(name) is not entry or entry.state != ServerState.CONNECTING:
                 await self._abandon_connection(conn, name)
                 return False
             entry.tools = self._filter_tools(entry, tools)
+            entry.resources = resources
             entry.connection = conn
             entry.state = ServerState.CONNECTED
             self._rebuild_tool_index()
@@ -360,7 +361,11 @@ class MCPServerRegistry:
                     str(exc) if isinstance(exc, SetupError) else f"{type(exc).__name__}. {advice}"
                 )
             else:
-                entry.error = redact_secrets(str(exc))
+                entry.error = (
+                    "Connection timed out. Check the server and retry."
+                    if isinstance(exc, asyncio.TimeoutError)
+                    else redact_secrets(str(exc)) or type(exc).__name__
+                )
             logger.error("MCP server '%s' failed to connect: %s", name, entry.error)
             return False
 
@@ -642,13 +647,22 @@ class MCPServerRegistry:
         entry = self._entries.get(name)
         if entry is None or not entry.is_connected or entry.connection is None:
             return False
+        conn = entry.connection
         try:
-            tools = self._filter_tools(entry, await entry.connection.list_tools())
+            tools = await asyncio.wait_for(conn.list_tools(), timeout=10.0)
             try:
-                entry.resources = await entry.connection.list_resources()
+                resources = await asyncio.wait_for(conn.list_resources(), timeout=10.0)
             except Exception:
-                entry.resources = []
-            entry.tools = tools
+                resources = []
+            # A disconnect or hot reload can finish while discovery is in flight.
+            if (
+                self._entries.get(name) is not entry
+                or entry.connection is not conn
+                or not entry.is_connected
+            ):
+                return False
+            entry.tools = self._filter_tools(entry, tools)
+            entry.resources = resources
             self._rebuild_tool_index()
             return True
         except Exception as exc:

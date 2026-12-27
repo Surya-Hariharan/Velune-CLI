@@ -67,9 +67,7 @@ async def test_mcp_registry_timeout():
 
             entry = registry._entries["mock_server"]
             assert entry.state == "error"
-            assert (
-                "timed out" in entry.error or "timeout" in entry.error.lower() or True
-            )  # Registry catches TimeoutError implicitly or explicitly
+            assert "timed out" in entry.error
 
 
 @pytest.mark.asyncio
@@ -91,3 +89,35 @@ async def test_mcp_registry_call_tool_timeout():
 
         assert entry.state == "error"
         assert entry.error == "Tool execution timed out."
+
+
+async def test_refresh_does_not_publish_results_after_disconnect():
+    from unittest.mock import AsyncMock
+
+    registry = MCPServerRegistry()
+    registry.register(ServerConfig(name="demo", url="http://mock", transport=TransportType.SSE))
+    entry = registry._entries["demo"]
+    entry.state = "connected"
+    conn = AsyncMock()
+    entry.connection = conn
+    conn.list_tools.return_value = []
+
+    async def disconnected():
+        await registry.disconnect("demo")
+        return ["stale"]
+
+    conn.list_resources.side_effect = disconnected
+    assert not await registry.refresh_tools("demo")
+    assert entry.resources == [] and not entry.is_connected
+
+
+async def test_refresh_times_out_without_erasing_working_tools():
+    registry = MCPServerRegistry()
+    registry.register(ServerConfig(name="demo", url="http://mock", transport=TransportType.SSE))
+    entry = registry._entries["demo"]
+    entry.state = "connected"
+    entry.connection = MockDelayConnection()
+    previous = entry.tools
+    with patch("asyncio.wait_for", side_effect=_timeout_without_awaiting):
+        assert not await registry.refresh_tools("demo")
+    assert entry.tools is previous

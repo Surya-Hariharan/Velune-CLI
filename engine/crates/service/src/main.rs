@@ -71,6 +71,12 @@ fn main() -> ExitCode {
 
 fn run(args: &[&str]) -> Result<String> {
     match args {
+        ["help" | "-h" | "--help"]
+        | [
+            "version" | "system" | "inspect" | "serve-chat" | "serve-tokens" | "predict",
+            "-h" | "--help",
+        ] => Ok(USAGE.to_owned()),
+        ["--version" | "-V"] => Ok(format!("velune-engine {}", env!("CARGO_PKG_VERSION"))),
         ["version", "--json"] => Ok(version()),
         ["system", "--json"] => {
             let memory = planner::Memory::measure()?;
@@ -165,6 +171,26 @@ mod tests {
         assert!(!output.contains('\n'));
         let value: serde_json::Value = serde_json::from_str(&output).unwrap();
         assert_eq!(value["api_version"], 2);
+    }
+
+    #[test]
+    fn help_does_not_open_a_model_or_start_a_worker() {
+        assert_eq!(run(&["--help"]).unwrap(), USAGE);
+        for cmd in [
+            "version",
+            "system",
+            "inspect",
+            "serve-chat",
+            "serve-tokens",
+            "predict",
+        ] {
+            assert_eq!(run(&[cmd, "--help"]).unwrap(), USAGE);
+        }
+        assert!(
+            run(&["--version"])
+                .unwrap()
+                .contains(env!("CARGO_PKG_VERSION"))
+        );
     }
 
     #[test]

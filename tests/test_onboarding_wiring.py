@@ -94,3 +94,24 @@ def test_setup_command_rejects_non_interactive(app):
     result = runner.invoke(app, ["setup"])
     assert result.exit_code != 0
     assert "interactive terminal" in result.output
+
+
+def test_cancelled_setup_and_home_do_not_repeat_in_another_folder(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from velune.cli import onboarding
+    from velune.cli.app import _onboard
+    from velune.cli.onboarding import logic
+
+    monkeypatch.setattr(logic, "_PROGRESS_FILE", tmp_path / "progress.json")
+    monkeypatch.setattr(onboarding, "onboarding_state", lambda: "fresh")
+    wizard = Mock(side_effect=KeyboardInterrupt)
+    monkeypatch.setattr(onboarding, "run_onboarding", wizard)
+    first = SimpleNamespace(show_home=False)
+    with pytest.raises(KeyboardInterrupt):
+        _onboard(first, tmp_path / "a")
+    second = SimpleNamespace(show_home=False)
+    _onboard(second, tmp_path / "b")
+    wizard.assert_called_once_with(first)
+    assert first.show_home and not second.show_home

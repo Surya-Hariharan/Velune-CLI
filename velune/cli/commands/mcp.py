@@ -7,6 +7,7 @@ from pathlib import Path
 
 import typer
 from rich.console import Console
+from rich.text import Text
 
 from velune.cli.context import CLIContext
 from velune.core.event_loop import submit
@@ -45,10 +46,12 @@ def mcp_connect(
             console.print(f"[green]Connected to {name} successfully.[/green]")
             console.print(f"[bold]Exposed Tools ({len(tools)}):[/bold]")
             for tool in tools:
-                desc = tool.get("description", "No description")
+                desc = tool.get("description") or "No description"
                 if len(desc) > 80:
                     desc = desc[:77] + "..."
-                console.print(f"  - [cyan]{name}_{tool['name']}[/cyan]: {desc}")
+                console.print(
+                    Text.assemble("  - ", (f"{name}_{tool['name']}", "cyan"), f": {desc}")
+                )
         except Exception as e:
             console.print(
                 f"[red]Error connecting to MCP server ({type(e).__name__}). Check the URL and permissions.[/red]"

@@ -97,7 +97,14 @@ async def test_switching_workspace_resets_the_enabled_integrations(tmp_path, mon
     new.mkdir()
     source = await enabled_source(tmp_path)
     repl = fake_repl(old, source)
+    from unittest.mock import AsyncMock
+
+    repl.active_model = object()
+    repl._rescope_to_workspace = AsyncMock(return_value=True)
+    repl._resume_last_conversation = AsyncMock()
     await switch_workspace(repl, new)
+    repl._resume_last_conversation.assert_awaited_once()
+    assert repl._session_id != "live"
     assert repl._conversation == [] and source.scope.enabled_ids() == []
 
 

@@ -20,7 +20,7 @@ Each step requires a regression check before the next change. Use disposable ser
 - Tested saved connections with an isolated passphrase store and a separate installation. The selected regression suite passed 2,192 checks with 8 skipped. The separately enabled live Docker, PostgreSQL and MySQL suite passed all 36 checks. Compared a local registry push digest with the registry API.
 - An installed local model completed six tasks in a restricted tool loop with one-time approvals. These included starting a prepared container and creating a primary key, diagnosing a restart, two database queries, a collection failure and a combined Docker, database and HTTP check. The initial read-only harness denied writes before the start event.
 - The first headless model attempts produced example SQL or file searches. With the focused integration profile, the CLI queried PostgreSQL through `ask` and MySQL through `run --dry-run`. Both identified customer 2, Mo, matching the native clients. These trials used a local model, a temporary workspace and a database read allowlist.
-- Use the [integration guides](integrations/overview.md) for setup and supported operations. Docker diagnostics are restricted to fixed commands. Migration preview classifies statements without running them. CSV transfers are bounded. Postman conversion supports a narrow status assertion and skips unsupported scripts.
+- Use the [integration guides](overview.md) for setup and supported operations. Docker diagnostics are restricted to fixed commands. Migration preview classifies statements without running them. CSV transfers are bounded. Postman conversion supports a narrow status assertion and skips unsupported scripts.
 
 ## Remaining validation
 

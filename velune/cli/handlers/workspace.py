@@ -371,6 +371,10 @@ async def switch_workspace(repl: VeluneREPL, new_path: Path) -> None:
     await repl._release_workspace_extensions()
     notes = await _sw(repl.container, new_path)
 
+    import uuid
+
+    repl._session_id = uuid.uuid4().hex[:8]
+    repl._last_autosave = 0.0
     repl._conversation = []
     repl.session_tokens = 0
     repl.session_cost = 0.0
@@ -379,14 +383,17 @@ async def switch_workspace(repl: VeluneREPL, new_path: Path) -> None:
 
     repl._context_tracker = ContextUtilizationTracker()
     from velune.cli.handlers.plan_flow import reset_plan
-    from velune.cli.handlers.tool_chat import reset_integration_tools
+    from velune.cli.handlers.tool_chat import reset_integration_tools, reset_todos
 
     reset_integration_tools(repl)
+    reset_todos(repl)
     reset_plan(repl)
     repl._project_profile = repl._load_project_profile()
     repl._workspace_registry.touch(new_path)
-    await repl._rescope_to_workspace()
+    trusted = await repl._rescope_to_workspace()
     await repl._start_episodic_session()
+    if trusted and repl.active_model:
+        await repl._resume_last_conversation()
 
     kind = None
     if repl._project_profile:

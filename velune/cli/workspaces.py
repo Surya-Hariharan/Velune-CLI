@@ -60,21 +60,6 @@ _WORKSPACE_SCOPED_KEYS = frozenset(
     }
 )
 
-# Of the above, the ones whose old instance is bound to the previous project's files,
-# commands or index. If one of these cannot be rebuilt for the new workspace it is
-# retired (set to ``None``, which every consumer already tolerates) rather than left
-# running against the project the user just left.
-_RETIRE_ON_FAILURE = frozenset(
-    {
-        "runtime.execution_executor",
-        "runtime.knowledge_graph",
-        "runtime.knowledge_query",
-        "runtime.retrieval",
-        "runtime.intelligence_engine",
-        "runtime.tool_registry",
-    }
-)
-
 
 @dataclass(slots=True)
 class WorkspaceInfo:
@@ -333,8 +318,8 @@ async def switch_workspace(container: Any, new_workspace: Path) -> list[str]:
         except Exception as exc:
             _log.warning("Workspace switch: module '%s' failed to rebuild: %s", module.name, exc)
             notes.append(f"warning: {module.name} unavailable in this workspace")
-            if module.container_key in _RETIRE_ON_FAILURE:
-                container.hot_swap(module.container_key, None)
+            # A failed rebuild must never expose the previous workspace’s memory.
+            container.hot_swap(module.container_key, None)
 
     notes.insert(0, f"{rebuilt} workspace services rebound")
     return notes

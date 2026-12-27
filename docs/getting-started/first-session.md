@@ -24,7 +24,9 @@ velune init     # optional: writes settings and builds the code index
 velune
 ```
 
-For a cloud provider, run `velune setup` and paste your key. It is stored encrypted.
+On a fresh profile, the guide opens on your first interactive launch. If you skip or cancel it, run `velune setup` to continue later. For a cloud provider, enter your key at the masked prompt.
+
+Velune keeps prompt history and project memory separate for each folder. Use `/resume` to pick a conversation saved in the current folder. To see sessions from other projects, run `velune session list --all` in your shell.
 
 The first time you open a folder, Velune asks whether you trust it. Say no to projects you do not know: Velune still works, but ignores that project's own hooks and servers.
 

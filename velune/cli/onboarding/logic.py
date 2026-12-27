@@ -37,7 +37,8 @@ _STAGE_NAMES: tuple[str, ...] = (
 def _read_progress_file() -> dict:
     try:
         if _PROGRESS_FILE.exists():
-            return json.loads(_PROGRESS_FILE.read_text(encoding="utf-8"))
+            data = json.loads(_PROGRESS_FILE.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
     except Exception:
         pass
     return {}
@@ -102,6 +103,23 @@ def local_tools_changed(tools: list[str]) -> bool:
         return False
     data["local_tools"] = tools
     _write_progress_file(data)
+    return True
+
+
+def claim_first_launch() -> bool:
+    """Remember the first interactive launch even if setup is cancelled."""
+    data = _read_progress_file()
+    if any(data.get(key) for key in ("complete", "completed_stages", "alt_screen_notice_shown")):
+        return False
+    # Two shells may start together. Only the first may claim the guide.
+    marker = _PROGRESS_FILE.with_name("first_launch")
+    try:
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.touch(exist_ok=False)
+    except FileExistsError:
+        return False
+    except OSError as exc:
+        _log.warning("Could not remember first launch: %s", exc)
     return True
 
 
