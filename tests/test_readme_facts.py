@@ -163,12 +163,23 @@ def test_slash_command_counts_match_the_registry():
     assert f"{len(visible)} commands across {len(categories)} categories" in docs
 
 
-def test_stack_graphic_shows_every_provider():
+def test_stack_graphic_separates_local_model_sources_from_cloud_providers():
     root = _tree("velune-stack.svg")
+    catalogs = {
+        "Ollama": "https://ollama.com/library",
+        "LM Studio": "https://lmstudio.ai/models",
+        "Hugging Face": "https://huggingface.co/models?library=gguf",
+    }
+    sources = _with(root, "data-source")
+    assert [el.attrib["data-source"] for el in sources] == list(catalogs)
+    assert ["".join(el.itertext()).strip() for el in sources] == list(catalogs)
     drawn = [el.attrib["data-provider"] for el in _with(root, "data-provider")]
-    assert sorted(drawn) == sorted([*LOCAL.values(), *CLOUD.values()])
+    assert sorted(drawn) == sorted(CLOUD.values())
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    assert f"{len(LOCAL)} kinds of local model server and {len(CLOUD)} cloud providers" in readme
+    guide = (ROOT / "docs/configuration/providers.md").read_text(encoding="utf-8")
+    for name, url in catalogs.items():
+        assert name in readme and f"]({url})" in guide
+    assert f"{len(CLOUD)} cloud providers" in readme
 
 
 def test_memory_kinds_match_the_store():

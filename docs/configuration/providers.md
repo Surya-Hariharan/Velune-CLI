@@ -4,6 +4,16 @@
 
 A provider is a program or service that runs models. You need at least one.
 
+## Where to get local models
+
+| Model catalog | How to use it with Velune |
+| --- | --- |
+| [Ollama Library](https://ollama.com/library) | Choose a downloadable model, run `ollama pull <model>`, then use `/connect ollama`. |
+| [LM Studio](https://lmstudio.ai/models) | Download a compatible model in LM Studio, load it and start the local server. Use `/connect lmstudio`. |
+| [Hugging Face](https://huggingface.co/models?library=gguf) | Choose a GGUF chat model supported by your local runtime. Load it there and connect Velune to that runtime. |
+
+For local inference, choose a model that fits [your hardware](local-models.md). The `/connect huggingface` command uses hosted inference.
+
 ## On your own computer
 
 | Provider | Connect with | Notes |

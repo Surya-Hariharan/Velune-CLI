@@ -31,6 +31,6 @@ curl -fsSL https://raw.githubusercontent.com/Surya-Hariharan/Velune-CLI/main/scr
 </tr>
 </table>
 
-<p align="center"><a href="https://github.com/Surya-Hariharan/Velune-CLI/blob/main/docs/configuration/providers.md"><img src="docs/assets/velune-stack.svg" width="750" alt="Works with 5 kinds of local model server and 14 cloud providers, and connects to MCP servers, Docker, PostgreSQL, MySQL, MariaDB and Supabase"></a></p>
+<p align="center"><a href="https://github.com/Surya-Hariharan/Velune-CLI/blob/main/docs/configuration/providers.md"><img src="docs/assets/velune-stack.svg" width="750" alt="Find local models on Ollama, LM Studio or Hugging Face. Connect to 14 cloud providers, MCP servers, Docker, PostgreSQL, MySQL, MariaDB and Supabase."></a></p>
 
 <p align="center"><a href="https://github.com/Surya-Hariharan/Velune-CLI/blob/main/docs/safety-and-data/permissions.md"><img src="docs/assets/velune-safety.svg" width="375" alt="Commit first. Velune is in beta. Commands run on your computer, not in a sandbox unless you turn on Docker, and cloud models see what you send them. Read the safety guide."></a><a href="https://github.com/Surya-Hariharan/Velune-CLI/blob/main/CONTRIBUTING.md"><img src="docs/assets/velune-contribute.svg" width="375" alt="Help build Velune. It is free under Apache 2.0. Read the contributing guide."></a></p>
