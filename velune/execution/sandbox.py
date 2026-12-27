@@ -356,6 +356,8 @@ class SubprocessSandbox:
         ):
             run_env.pop(dangerous, None)
         run_env["PYTHONNOUSERSITE"] = "1"
+        # Output is read as UTF-8 below; on Windows, Python would write the ANSI code page.
+        run_env["PYTHONIOENCODING"] = "utf-8"
 
         start_time = time.perf_counter()
 
@@ -373,6 +375,10 @@ class SubprocessSandbox:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
+                # Not the locale's encoding: on Windows that garbles UTF-8, and one byte it
+                # cannot decode ends the reader thread and loses the rest of the output.
+                encoding="utf-8",
+                errors="replace",
             )
         except Exception as e:
             raise SandboxError(f"Failed to spawn subprocess: {e}")

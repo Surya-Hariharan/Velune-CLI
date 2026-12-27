@@ -40,6 +40,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- **On Windows, the output of commands is no longer garbled or lost.** Characters such as `✓` came out wrong, and
+  others, such as the corner of a drawn table, made the whole output disappear although the command had succeeded.
+- **Docker builds and Compose use the open project's folder.** After `velune -w` or a project switch, they used the
+  folder Velune was started in, so the wrong project could be built or started.
 - `/jobs cancel` and `/index cancel` no longer report success for a job that had already finished, or relabel it as
   cancelled. A job name containing square brackets no longer breaks the `/jobs` table.
 - `velune purge-data -c skills` also removes `~/.velune/skills/`, which it left behind.

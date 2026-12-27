@@ -195,3 +195,61 @@ async def test_ordinary_names_still_work(tmp_path):
     logs = await m.execute("docker", "logs", {"container": "web-1", "tail": 50})
     assert logs.ok and "hello" in logs.data["text"]
     assert [a for a in ran if a[0] != "compose"] == []  # native SDK reads never shell out
+
+
+# ── Started in another folder (velune -w, /project) ─────────────────────────
+
+
+RISKY = "services:\n  app:\n    image: x\n    privileged: true\n"
+
+
+def _started_elsewhere(tmp_path, monkeypatch, *, project, launch):
+    workspace, elsewhere = tmp_path / "project", tmp_path / "elsewhere"
+    for folder, text in ((workspace, project), (elsewhere, launch)):
+        folder.mkdir()
+        (folder / "compose.yaml").write_text(text, encoding="utf-8")
+    monkeypatch.chdir(elsewhere)
+    return workspace
+
+
+@pytest.mark.parametrize("params", [{}, {"file": "compose.yaml"}])
+async def test_the_projects_compose_file_is_judged_not_the_launch_folders(
+    tmp_path, monkeypatch, params
+):
+    workspace = _started_elsewhere(tmp_path, monkeypatch, project=RISKY, launch=ORDINARY)
+    m, _, ran = _manager(workspace, ExecutionMode.AUTO)
+    assert (await m.execute("docker", "compose_up", params)).denied and ran == []
+
+
+async def test_a_risky_file_in_the_launch_folder_is_not_the_projects(tmp_path, monkeypatch):
+    workspace = _started_elsewhere(tmp_path, monkeypatch, project=ORDINARY, launch=RISKY)
+    m, _, ran = _manager(workspace, ExecutionMode.AUTO)
+    assert (await m.execute("docker", "compose_up")).ok and "up" in ran[-1]
+
+
+async def test_docker_commands_run_in_the_project_folder(tmp_path, monkeypatch):
+    workspace = _started_elsewhere(tmp_path, monkeypatch, project=ORDINARY, launch=RISKY)
+    ran = []
+
+    class Done:
+        returncode = 0
+
+        async def communicate(self):
+            return b"", b""
+
+    async def spawn(*argv, cwd=None, **kwargs):
+        ran.append((argv[1:], cwd))
+        return Done()
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
+    monkeypatch.setattr(DockerConnector, "_docker_path", staticmethod(lambda: "docker"))
+    conn = DockerConnector(
+        engine=make_engine(FakeDaemon()), workspace=workspace, workspace_trusted=True
+    )
+    conn._has_compose = True
+    for action in ("build", "compose_up", "compose_stop", "compose_down"):
+        assert (await conn.execute(action, {})).ok
+    assert {cwd for _, cwd in ran} == {workspace.resolve()}
+    commands = [" ".join(args) for args, _ in ran]
+    for command in ("build .", "up -d", "stop", "down"):
+        assert any(c.endswith(command) for c in commands), command

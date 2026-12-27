@@ -182,7 +182,11 @@ class DockerConnector(ResourceConnector):
         return program_on_path("docker")
 
     async def _run(self, args: list[str], *, timeout: float = _DEFAULT_TIMEOUT) -> ResourceResult:
-        """Run ``docker <args>`` and capture output. Never raises."""
+        """Run ``docker <args>`` in the workspace and capture output. Never raises.
+
+        The workspace, not the folder Velune was started in: relative paths and the default
+        Compose file must be the ones ``describe_actions`` inspected.
+        """
         docker = self._docker_path()
         if docker is None:
             return ResourceResult.failure(
@@ -195,6 +199,7 @@ class DockerConnector(ResourceConnector):
             proc = await asyncio.create_subprocess_exec(
                 docker,
                 *args,
+                cwd=self.workspace,
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
@@ -1187,7 +1192,8 @@ class DockerConnector(ResourceConnector):
         if action == "compose_up":
             from velune.resources.docker.compose_scan import compose_risks
 
-            for risk in compose_risks(str(params["file"]) if params.get("file") else None):
+            file = str(params["file"]) if params.get("file") else None
+            for risk in compose_risks(file, self.workspace):
                 actions.append(
                     Action(
                         ActionType.INTEGRATION_EXECUTE,
