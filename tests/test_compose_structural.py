@@ -45,6 +45,12 @@ def svc(body: str) -> str:
         (svc("security_opt: ['seccomp=unconfined']"), cs.SCOPE_PRIVILEGED),
         (svc("devices: ['/dev/sda:/dev/sda']"), cs.SCOPE_DEVICE),
         (svc("gpus: all"), cs.SCOPE_DEVICE),
+        (svc("build: {context: ., network: host}"), cs.SCOPE_HOST_NETWORK),
+        (svc("build:\n  context: .\n  network: ${NET}"), cs.SCOPE_HOST_NETWORK),
+        (svc("build: {context: ., privileged: true}"), cs.SCOPE_PRIVILEGED),
+        (svc("build: {context: ., entitlements: [network.host]}"), cs.SCOPE_PRIVILEGED),
+        (svc("post_start: [{command: x, privileged: true}]"), cs.SCOPE_PRIVILEGED),
+        (svc("pre_stop: [{command: x, privileged: true}]"), cs.SCOPE_PRIVILEGED),
         (svc("use_api_socket: true"), cs.SCOPE_HOST_MOUNT),
         (svc("use_api_socket: ${SOCKET}"), cs.SCOPE_HOST_MOUNT),
         ("services: {db: {provider: {type: awesome-db}}}\n", cs.SCOPE_PROVIDER),
@@ -126,10 +132,11 @@ def test_a_typical_project_is_clean():
         "ports:\n  - {target: 80, published: 8080, host_ip: 127.0.0.1}\n  - {target: 1, host_ip: '::1'}",
         "ports: []",
         "expose: ['80']",
+        "build: {context: ., network: none, privileged: false}\npost_start: [{command: x}]",
         "use_api_socket: false",
     ],
 )
-def test_ports_only_this_computer_can_reach_are_clean(body):
+def test_harmless_values_of_the_same_settings_are_clean(body):
     assert scopes(svc(body)) == set()
 
 
@@ -210,6 +217,7 @@ def no_yaml(monkeypatch):
         svc("ports:\n  - 8080:80"),
         svc("provider:\n  type: awesome-db"),
         svc("use_api_socket: true"),
+        svc("build:\n  context: .\n  network: host"),
     ],
 )
 def test_without_pyyaml_unreadable_syntax_is_reported_unverified(no_yaml, text):

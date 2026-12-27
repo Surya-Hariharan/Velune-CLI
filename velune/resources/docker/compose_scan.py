@@ -135,7 +135,9 @@ _OPAQUE_SYNTAX = (
     re.compile(r"<<\s*:"),  # a merge key
     re.compile(r"(?:^|[\s:\[,-])!{1,2}[A-Za-z]"),  # a tag
     re.compile(r"^\s*---\s*\S", re.MULTILINE),  # content on the document marker line
-    re.compile(r"^\s*(?:ports|provider|use_api_socket)\s*:", re.MULTILINE),  # needs its value
+    # needs its value
+    re.compile(r"^\s*(?:ports|provider|use_api_socket|entitlements)\s*:", re.MULTILINE),
+    re.compile(r"^\s*network\s*:\s*[\"']?(?:host|\$)", re.MULTILINE | re.IGNORECASE),
 )
 
 
@@ -185,6 +187,10 @@ def _exposed_port(entry: object) -> bool:
 def _scan_service(name: str, svc: dict, add) -> None:
     if _truthy(svc.get("privileged")):
         add(SCOPE_PRIVILEGED, "runs a privileged container")
+    for part in svc.values():  # ``build`` and the ``post_start``/``pre_stop`` hooks have it too
+        for item in part if isinstance(part, list) else [part]:
+            if isinstance(item, dict) and _truthy(item.get("privileged")):
+                add(SCOPE_PRIVILEGED, "runs a build or a command with privileged access")
     mode = str(svc.get("network_mode") or "").strip().lower()
     if mode == "host" or "${" in mode:
         add(SCOPE_HOST_NETWORK, "joins the host's network stack")
@@ -225,6 +231,12 @@ def _scan_service(name: str, svc: dict, add) -> None:
     if "extends" in svc:
         add(SCOPE_UNVERIFIED, "uses 'extends', which pulls in files that were not inspected")
     build = svc.get("build")
+    if isinstance(build, dict):
+        network = str(build.get("network") or "").strip().lower()
+        if network == "host" or "$" in network:
+            add(SCOPE_HOST_NETWORK, "builds on the host's network stack")
+        if build.get("entitlements"):
+            add(SCOPE_PRIVILEGED, "gives a build extra rights ('entitlements')")
     context = build.get("context") if isinstance(build, dict) else build
     if isinstance(context, str) and (_is_variable(context) or _HOST_PATH.match(_unquote(context))):
         add(SCOPE_HOST_MOUNT, "builds from a host path outside the project")
