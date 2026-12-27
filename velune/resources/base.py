@@ -35,6 +35,11 @@ if TYPE_CHECKING:
     from velune.resources.ownership import OwnershipLedger, ResourceRef
 
 
+def canonical_resource_id(resource_id: str) -> str:
+    """MariaDB shares MySQL profiles, permissions and session locks."""
+    return "mysql" if resource_id == "mariadb" else resource_id
+
+
 class ResourcePermission(StrEnum):
     """Permission tiers a resource action can require.
 

@@ -38,6 +38,7 @@ from velune.resources.base import (
     ResourceResult,
     ResourceState,
     ResourceStatus,
+    canonical_resource_id,
     resolve_effective,
 )
 from velune.resources.connections import NamedConnections
@@ -211,6 +212,7 @@ class ResourceManager:
         self._context_factory = factory
 
     def _lock(self, resource_id: str) -> asyncio.Lock:
+        resource_id = canonical_resource_id(resource_id)
         lock = self._locks.get(resource_id)
         if lock is None:
             lock = self._locks[resource_id] = asyncio.Lock()
@@ -229,6 +231,7 @@ class ResourceManager:
 
         Respects the ``enabled`` config flag: a disabled connector returns None.
         """
+        resource_id = canonical_resource_id(resource_id)
         if not self._is_enabled(resource_id):
             return None
         if resource_id in self._connectors:
@@ -396,11 +399,12 @@ class ResourceManager:
         """Test typed credentials without replacing the saved or open session."""
         from velune.resources.postman.connector import PostmanConnector
         from velune.resources.sql_base import SQLConnector
+        from velune.resources.supabase.connector import SupabaseConnector
 
         connector = self.get(resource_id)
         if isinstance(connector, PostmanConnector):
             return await connector.verify_key(config["api_key"])
-        if not isinstance(connector, SQLConnector):
+        if not isinstance(connector, (SQLConnector, SupabaseConnector)):
             return ResourceResult.failure("Integration unavailable or disabled.", action="connect")
         probe = type(connector)(
             name=name, config=config, settings=connector.settings, workspace=self._workspace
@@ -582,6 +586,7 @@ class ResourceManager:
         )
 
         started = time.perf_counter()
+        resource_id = canonical_resource_id(resource_id)
         params = dict(params or {})
         connector = self.get(resource_id)
         if connector is None:

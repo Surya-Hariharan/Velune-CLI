@@ -1115,12 +1115,14 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
         SlashCommand(
             name="resource",
             aliases=["resources", "res"],
-            description="Connect and inspect resources — Docker, PostgreSQL, MySQL, Supabase, Postman",
-            usage="/resource [list|discover|configure <id>|connect <id>|disconnect <id>|status|info <id>]",
+            description="Connect and inspect Docker, PostgreSQL, MySQL, MariaDB, Supabase and Postman",
+            usage="/resource [list|discover|configure <id> [name]|connect <id> [name]|disconnect <id>|status|info <id>]",
             handler=repl._cmd_resource,
             examples=(
                 "/resource discover",
                 "/resource connect docker",
+                "/resource configure supabase staging",
+                "/resource configure mariadb reports --allow-remote --read-only",
                 "/resource info postgres",
                 "/resource status",
             ),

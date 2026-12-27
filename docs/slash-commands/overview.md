@@ -102,7 +102,7 @@ Work with Docker, databases and HTTP APIs.
 
 | Command | Aliases | Usage | Description |
 | --- | --- | --- | --- |
-| [`resource`](resource.md) | `resources`, `res` | `/resource [list\|discover\|configure <id>\|connect <id>\|disconnect <id>\|status\|info <id>]` | Connect and inspect resources — Docker, PostgreSQL, MySQL, Supabase, Postman |
+| [`resource`](resource.md) | `resources`, `res` | `/resource [list\|discover\|configure <id> [name]\|connect <id> [name]\|disconnect <id>\|status\|info <id>]` | Connect and inspect Docker, PostgreSQL, MySQL, MariaDB, Supabase and Postman |
 
 ## Git
 

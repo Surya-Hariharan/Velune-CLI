@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 
 import httpx
@@ -91,6 +92,38 @@ def v(conn, action, params, mode, tmp_path):
 
 
 # ── RLS applies by default ──────────────────────────────────────────────────
+
+
+async def test_modern_keys_use_apikey_only_and_never_leak_in_logs():
+    from velune.core.redaction import redact_secrets
+
+    connector = SupabaseConnector()
+    public = "sb_publishable_" + "a" * 24
+    secret = "sb_secret_" + "b" * 24
+    config = {"anon_key": public, "service_role_key": secret, "_base_url": URL}
+    for privileged, expected in ((False, public), (True, secret)):
+        async with connector._client(config, service_role=privileged) as client:
+            assert client.headers["apikey"] == expected
+            assert "authorization" not in client.headers
+            assert expected not in redact_secrets(f"apikey={expected}")
+    async with connector._client({"anon_key": ANON, "_base_url": URL}) as client:
+        assert client.headers["authorization"] == f"Bearer {ANON}"
+
+
+async def test_misplaced_privileged_keys_never_reach_the_project(env):
+    payload = base64.urlsafe_b64encode(b'{"role":"service_role"}').decode().rstrip("=")
+    for key in ("", "sb_secret_" + "b" * 24, f"header.{payload}.signature", "bad\nkey"):
+        env.store[("supabase", "supabase")] = {"url": URL, "anon_key": key}
+        connector = env.make()
+        assert not (await connector.connect()).ok
+        assert not (await connector.execute("query", {"table": "users"})).ok
+    assert not env.project.requests
+
+
+@pytest.mark.parametrize("status", [200, 302, 401])
+async def test_verify_rejects_html_redirect_and_invalid_key(env, status):
+    env.project.handler = lambda request: httpx.Response(status, text="<html>Sign in</html>")
+    assert not (await env.make().connect()).ok
 
 
 async def test_queries_use_the_anon_key_so_row_level_security_applies(env):
@@ -337,6 +370,8 @@ async def test_only_an_https_project_url_is_ever_contacted(env):
         "http://abc.supabase.co",
         "ftp://x",
         "https://user:pw@abc.supabase.co",
+        "https://abc.supabase.co?key=value",
+        "https://abc.supabase.co/dashboard",
         "not a url",
     ):
         env.store[("supabase", "supabase")] = {"url": url, "anon_key": "k"}

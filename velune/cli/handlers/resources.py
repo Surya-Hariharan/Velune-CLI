@@ -16,7 +16,7 @@ from rich.markup import escape
 from rich.table import Table
 
 from velune.cli import design
-from velune.resources.base import ResourcePermission, ResourceState
+from velune.resources.base import ResourcePermission, ResourceState, canonical_resource_id
 
 if TYPE_CHECKING:
     from velune.cli.repl import VeluneREPL
@@ -38,6 +38,8 @@ async def cmd_resource(repl: VeluneREPL, args: str) -> None:
     parts = args.strip().split(maxsplit=1)
     sub = parts[0].lower() if parts else "list"
     rest = parts[1].strip() if len(parts) > 1 else ""
+    if sub in ("disconnect", "info"):
+        rest = canonical_resource_id(rest.lower())
 
     if sub in ("", "list", "status"):
         _show_status(repl)
@@ -209,10 +211,11 @@ async def _configure(repl: VeluneREPL, resource_id: str) -> None:
     until a config exists in the encrypted keystore. Connects once it is saved.
     """
     resource_id, _, argument = resource_id.strip().partition(" ")
+    resource_id = canonical_resource_id(resource_id.lower())
     if not resource_id:
         repl.console.print(
             "[yellow]Usage: /resource configure "
-            "<postgres|mysql|supabase|postman|http <reference>>[/yellow]"
+            "<postgres|mysql|mariadb|supabase|postman|http <reference>>[/yellow]"
         )
         return
     if resource_id == "http":
@@ -260,17 +263,27 @@ async def _configure(repl: VeluneREPL, resource_id: str) -> None:
     except Exception as exc:
         _log.debug("Pre-fill discovery for '%s' failed: %s", resource_id, exc)
 
-    repl.console.print(f"[dim]Configuring {resource_id} — values are encrypted at rest.[/dim]")
+    label = "MySQL / MariaDB" if resource_id == "mysql" else resource_id
+    repl.console.print(f"[dim]Configuring {label} — values are encrypted at rest.[/dim]")
+    if resource_id == "mysql":
+        repl.console.print(
+            "[dim]MySQL and MariaDB share saved profiles. Use a distinct name for each server. "
+            "For a hosted database, use --allow-remote and enter its DNS hostname.[/dim]"
+        )
     from velune.cli.interactive import ask
 
     # (key, label, secret, optional, default)
     if resource_id == "supabase":
+        repl.console.print(
+            "[dim]Use your Supabase project URL and publishable key from Project Settings "
+            "→ API Keys. Leave the privileged key blank for normal reads.[/dim]"
+        )
         fields = [
             ("url", "Project URL", False, False, str(suggested.get("url", ""))),
-            ("anon_key", "Anon key", True, False, ""),
+            ("anon_key", "Publishable key or legacy anon key", True, False, ""),
             (
                 "service_role_key",
-                "Service-role key (optional — enables privileged actions)",
+                "Secret or legacy service-role key (optional, bypasses RLS)",
                 True,
                 True,
                 "",
@@ -293,7 +306,7 @@ async def _configure(repl: VeluneREPL, resource_id: str) -> None:
             repl.console.print("[yellow]Cancelled.[/yellow]")
             return
         if value or key != "service_role_key":
-            config[key] = value
+            config[key] = value.strip() if resource_id == "supabase" else value
     if resource_id != "supabase":
         port = str(config["port"]).strip()
         if not (port.isascii() and port.isdecimal() and len(port) <= 5 and 1 <= int(port) <= 65535):
@@ -305,18 +318,18 @@ async def _configure(repl: VeluneREPL, resource_id: str) -> None:
 
     from velune.resources.secrets import save_resource_secret
 
-    if resource_id in _SQL_DEFAULT_PORT:
-        check = await repl._resource_manager.validate_credentials(resource_id, connection, config)
-        if not check.ok:
-            repl.console.print(
-                f"[red]Not saved. {escape(check.error or 'Connection failed')}[/red] "
-                f"Check the address and credentials, then retry /resource configure {resource_id}{' ' + name if name else ''}."
-            )
-            return
+    check = await repl._resource_manager.validate_credentials(resource_id, connection, config)
+    if not check.ok:
+        repl.console.print(
+            f"[red]Not saved. {escape(check.error or 'Connection failed')}[/red] "
+            f"{escape(getattr(check, 'hint', '') or '')} "
+            f"Check the address and credentials, then retry /resource configure {resource_id}{' ' + name if name else ''}."
+        )
+        return
     save_resource_secret(resource_id, connection, config)
     named = "" if connection == resource_id else f" {connection}"
     repl.console.print(
-        f"[green]Saved {resource_id}{named} configuration.[/green] "
+        f"[green]Saved {label}{named} configuration.[/green] "
         f"[dim]Operations name it with connection={connection}[/dim]"
     )
     # A session opened with the earlier settings must not stay in use.
@@ -483,21 +496,34 @@ async def _configure_http(repl: VeluneREPL, reference: str) -> None:
 
 
 async def _connect(repl: VeluneREPL, resource_id: str) -> None:
+    from velune.resources.connections import CONNECTION_NAME
+
+    resource_id, _, name = resource_id.strip().partition(" ")
+    resource_id = canonical_resource_id(resource_id.lower())
+    name = name.strip()
+    if name and (
+        resource_id not in (*_SQL_DEFAULT_PORT, "supabase") or not CONNECTION_NAME.fullmatch(name)
+    ):
+        repl.console.print("[yellow]Usage: /resource connect <database> [name][/yellow]")
+        return
     if not resource_id:
         repl.console.print("[yellow]Usage: /resource connect <id>[/yellow]")
         return
     connector = repl._resource_manager.get(resource_id)
     if resource_id in _CONFIGURABLE and connector and connector.configuration_problem():
-        await _configure(repl, resource_id)  # it asks for what is missing, then connects
+        await _configure(repl, f"{resource_id} {name}".strip())
         return
-    await _open(repl, resource_id)
+    await _open(repl, resource_id, name)
 
 
 async def _open(repl: VeluneREPL, resource_id: str, connection: str = "") -> None:
-    repl.console.print(f"[dim]Connecting to '{resource_id}'…[/dim]")
+    label = "MySQL / MariaDB" if resource_id == "mysql" else escape(resource_id)
+    if connection and connection != resource_id:
+        label += f" ({escape(connection)})"
+    repl.console.print(f"[dim]Connecting to '{label}'…[/dim]")
     result = await repl._resource_manager.connect(resource_id, connection)
     if result.ok:
-        repl.console.print(f"[green]Connected to [bold]{resource_id}[/bold].[/green]")
+        repl.console.print(f"[green]Connected to [bold]{label}[/bold].[/green]")
     else:
         hint = getattr(result, "hint", "")
         repl.console.print(

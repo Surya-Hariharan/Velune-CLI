@@ -1,10 +1,10 @@
 # /resource
 
-*Connect and inspect Docker, PostgreSQL, MySQL, Postman, Supabase and HTTP APIs.*
+*Connect and inspect Docker, PostgreSQL, MySQL, MariaDB, Postman, Supabase and HTTP APIs.*
 
 | | |
 | --- | --- |
-| **Usage** | `/resource [list\|discover\|configure <id>\|connect <id>\|disconnect <id>\|status\|info <id>]` |
+| **Usage** | `/resource [list\|discover\|configure <id> [name]\|connect <id> [name]\|disconnect <id>\|status\|info <id>]` |
 | **Aliases** | `/resources`, `/res` |
 | **Category** | [Resources](overview.md#resources) |
 
@@ -20,7 +20,7 @@ Connects Velune to your tools and shows what each connection can do. [What conne
 | `/resource discover` | Look for them on this computer |
 | `/resource configure <id> [name]` | Save an address and password, or a Postman API key, and connect. Add a name to keep several database connections |
 | `/resource configure http <reference>` | Save a credential for an HTTP API |
-| `/resource connect <id>` | Connect. Asks for the password or key if none is saved |
+| `/resource connect <id> [name]` | Connect to a saved profile. For databases, use the optional name to select one |
 | `/resource disconnect <id>` | Disconnect |
 | `/resource info <id>` | List every action and its permission |
 
@@ -29,6 +29,9 @@ Connects Velune to your tools and shows what each connection can do. [What conne
 ```text
 /resource discover                                 # what is there?
 /resource connect mysql                            # asks for the password once
+/resource configure mariadb reports --allow-remote --read-only
+/resource configure supabase staging
+/resource connect supabase staging
 /resource configure postgres staging --read-only   # a named, read-only connection
 ```
 
@@ -36,7 +39,8 @@ Connects Velune to your tools and shows what each connection can do. [What conne
 
 - Options for `configure`: `--env <label>`, `--read-only`, `--allow-remote` and `--tls require|verify-ca|verify-full`.
 - Passwords are encrypted. The model sees only the connection's name.
-- A database on another computer is refused unless you add `--allow-remote`.
+- Remote SQL servers require `--allow-remote`. Supabase uses its HTTPS Data API.
+- MariaDB shares the MySQL connector. Disconnecting either name closes all sessions on that connector.
 - Changes follow your execution mode, like changes to files.
 
 ## Related

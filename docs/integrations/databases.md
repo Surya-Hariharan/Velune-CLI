@@ -66,9 +66,28 @@ Even Auto mode asks before every change to a database.
 
 When a query mentions sensitive identifiers, Velune conservatively masks the entire result if it cannot safely track aliases. Prefer selecting only the columns you need.
 
+## MariaDB
+
+For a hosted server, get its DNS hostname, port, database name and a read-only account from your provider. Allow connections from your current IP in the provider's network settings if required.
+
+```text
+/resource configure mariadb reports --allow-remote --tls verify-full --read-only
+/resource status
+/resource info mariadb
+```
+
+Enter the hostname without a URL scheme, the port (usually 3306), database, username and password at the prompts. Use the hostname on the server certificate. If verification fails, check that hostname and the provider's CA trust instructions. After connecting, ask Velune to list tables on the `reports` connection. Reconnect with `/resource connect mariadb reports`.
+
+MariaDB uses the MySQL connector, so profiles, `[resources.mysql]` settings and `mysql__` tools are shared. Use distinct names for each server. For local discovery Velune also recognizes `MARIADB_URL` and `DATABASE_URL_MARIADB` in a project's `.env`.
+
 ## Supabase
 
-Velune reads through Supabase's API, and your row-level security rules apply. Using the service-role key, which goes around those rules, always asks.
+1. Copy the HTTPS project URL from Supabase and find the [project API keys](https://supabase.com/docs/guides/getting-started/api-keys).
+2. Run `/resource configure supabase staging`. Enter the project URL, such as `https://example.supabase.co`, then the publishable key or legacy anon key at the masked prompt.
+3. Leave the optional secret or service-role key blank for normal reads. Velune verifies the public key against the Data API schema before saving. The privileged key is only used for approved privileged operations.
+4. Run `/resource status`, then ask Velune to list the tables visible on the `staging` Supabase connection. Reconnect later with `/resource connect supabase staging`.
+
+If verification fails, check that the URL and key belong to the same project and that the Data API exposes its schema. A successful connection can still return no rows when row-level security limits anonymous reads.
 
 For SQL on a Supabase database, set it up as a `postgres` connection.
 

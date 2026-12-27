@@ -29,7 +29,7 @@ import re
 from typing import TYPE_CHECKING, Any
 
 from velune.permissions.actions import Action, ActionType, Risk
-from velune.resources.base import ErrorCode, ResourceConnector
+from velune.resources.base import ErrorCode, ResourceConnector, canonical_resource_id
 from velune.resources.bridge import ResourceOperationTool
 from velune.resources.capabilities import (
     DEFAULT_MAX_TOOLS,
@@ -329,6 +329,7 @@ class IntegrationCallTool(BaseTool):
                 raise ValueError("'arguments' must be a JSON object") from exc
         if not isinstance(raw, dict):
             raise ValueError("'arguments' must be a JSON object")
+        integration = canonical_resource_id(integration)
         op = self._source.scope.operation(integration, operation)
         if op is None:
             raise LookupError(
@@ -549,6 +550,8 @@ class IntegrationToolSource:
         }
 
     async def enable(self, integration: Any, categories: Any = None) -> dict[str, Any]:
+        if isinstance(integration, str):
+            integration = canonical_resource_id(integration)
         ids = self.catalog_ids()
         if not isinstance(integration, str) or integration not in ids:
             return {
@@ -601,6 +604,8 @@ class IntegrationToolSource:
         return result
 
     def disable(self, integration: Any) -> dict[str, Any]:
+        if isinstance(integration, str):
+            integration = canonical_resource_id(integration)
         if not isinstance(integration, str) or not self.scope.disable(integration):
             return {
                 "disabled": False,

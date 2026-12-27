@@ -38,6 +38,8 @@ def url(host="localhost:5433", scheme="postgresql", tail="/shop"):
         ("DATABASE_URL=" + url(scheme="postgresql+asyncpg"), "postgres"),
         ('export DATABASE_URL="' + url(scheme="mysql+pymysql") + '"', "mysql"),
         ("DATABASE_URL=" + url(scheme="mariadb"), "mysql"),
+        ("MARIADB_URL=" + url(scheme="mariadb"), "mysql"),
+        ("DATABASE_URL_MARIADB=" + url(scheme="mariadb+pymysql"), "mysql"),
     ],
 )
 def test_the_scheme_says_which_database_it_is(tmp_path, line, engine):
@@ -370,19 +372,20 @@ async def test_connecting_something_that_needs_a_password_asks_then_connects(mon
 # ── The model reaches a database that startup did not connect ───────────────
 
 
-async def test_a_task_about_a_database_connects_it_on_demand(sql_env, tmp_path):
+@pytest.mark.parametrize("engine", ["mysql", "mariadb"])
+async def test_a_task_about_a_database_connects_it_on_demand(sql_env, tmp_path, engine):
     from tests.integration_fakes import ScriptedProvider, call, final, make_env, turn
 
-    dotenv(tmp_path, "DATABASE_URL=" + url("127.0.0.1", scheme="mysql"))
+    dotenv(tmp_path, "DATABASE_URL=" + url("127.0.0.1", scheme=engine))
     connector = sql_env.mysql()
     env = make_env(tmp_path, connectors={"mysql": lambda: connector})
     provider = ScriptedProvider(
         turn(call("integrations_list", "l1")),
-        turn(call("integrations_enable", "e1", integration="mysql")),
+        turn(call("integrations_enable", "e1", integration=engine)),
         turn(call("mysql__list_tables", "t1")),
         final("done"),
     )
-    result = await env.run(provider, "show the tables in my MySQL database")
+    result = await env.run(provider, f"show the tables in my {engine} database")
     rows = {r["id"]: r for r in json.loads(result.invocations[0].result)["integrations"]}
     assert rows["mysql"]["suggested"] and rows["mysql"]["state"] == "available"
     assert sql_env.db.opened == 1 and "SHOW" in " ".join(sql_env.db.user_sql()).upper()

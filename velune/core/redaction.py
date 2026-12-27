@@ -76,6 +76,7 @@ _SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"AIza[A-Za-z0-9_-]{20,}"),  # Google API keys
     re.compile(r"r8_[A-Za-z0-9]{20,}"),  # Replicate
     re.compile(r"fw_[A-Za-z0-9]{20,}"),  # Fireworks
+    re.compile(r"sb_(?:secret|publishable)_[A-Za-z0-9_-]{12,}"),  # Supabase
     re.compile(r"sk-or-[A-Za-z0-9_-]{20,}"),  # OpenRouter
     # Authorization headers: "Bearer <token>" / "Authorization: Token <token>"
     re.compile(r"(?i)\b(bearer|token)\s+[A-Za-z0-9._~+/=-]{16,}"),

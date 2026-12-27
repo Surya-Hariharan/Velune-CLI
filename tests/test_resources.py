@@ -139,6 +139,9 @@ def test_classify_sql_unknown_escalates():
 def fake_keystore(monkeypatch):
     """In-memory stand-in for the encrypted keystore functions."""
     store: dict[str, str] = {}
+    monkeypatch.setattr(
+        "velune.providers.keystore.CredentialManager.get_all_providers", lambda self: store
+    )
     monkeypatch.setattr("velune.resources.secrets.save_key", lambda k, v: store.__setitem__(k, v))
     monkeypatch.setattr("velune.resources.secrets.get_key", lambda k: store.get(k))
     return store
@@ -926,7 +929,7 @@ async def test_supabase_request_success_and_http_error(monkeypatch):
         )
 
     monkeypatch.setattr(c, "_client", make_ok_client)
-    result = await c._request({}, "GET", "/rest/v1/")
+    result = await c._request({"anon_key": "fixture-anon"}, "GET", "/rest/v1/")
     assert result.ok and result.data == {"ok": True}
 
     def err_handler(request):
@@ -938,7 +941,7 @@ async def test_supabase_request_success_and_http_error(monkeypatch):
         )
 
     monkeypatch.setattr(c, "_client", make_err_client)
-    result = await c._request({}, "GET", "/rest/v1/")
+    result = await c._request({"anon_key": "fixture-anon"}, "GET", "/rest/v1/")
     assert not result.ok and "404" in result.error
 
 
@@ -959,7 +962,7 @@ async def test_supabase_request_network_error(monkeypatch):
         )
 
     monkeypatch.setattr(c, "_client", make_client)
-    result = await c._request({}, "GET", "/rest/v1/")
+    result = await c._request({"anon_key": "fixture-anon"}, "GET", "/rest/v1/")
     assert not result.ok and "unreachable" in result.error
 
 
@@ -1197,6 +1200,80 @@ async def test_configure_postgres_saves_encrypted_config(monkeypatch, fake_keyst
         "username": "myuser",
         "password": "mypass",
     }
+
+
+async def test_mariadb_cloud_profile_and_named_reconnect(monkeypatch, fake_keystore):
+    import ssl
+
+    import pymysql
+
+    from velune.cli.handlers.resources import cmd_resource
+    from velune.resources.secrets import load_resource_secret
+
+    requests = []
+    monkeypatch.setattr(pymysql, "connect", lambda **kw: requests.append(kw) or _FakeConn())
+    repl = _FakeRepl()
+    repl._local_tools = []
+    manager = repl._resource_manager = build_default_manager()
+    monkeypatch.setattr(manager, "discover", _FakeResourceManager().discover)
+    assert manager.get("mariadb") is manager.get("mysql")
+    assert build_default_manager(config={"mysql": {"enabled": False}}).get("mariadb") is None
+    _canned_prompt(monkeypatch, ["db.example.org", "3307", "orders", "reader", "fixture-pass"])
+    await cmd_resource(repl, "configure mariadb reports --allow-remote --read-only")
+    cfg = load_resource_secret("mysql", "reports")
+    assert cfg["read_only"] and cfg["sslmode"] == "verify-full"
+    assert requests and all(
+        r["ssl"].check_hostname and r["ssl"].verify_mode == ssl.CERT_REQUIRED for r in requests
+    )
+    assert manager.status("mariadb").connected
+    await cmd_resource(repl, "disconnect mariadb")
+    assert not manager.status("mysql").connected
+    await cmd_resource(repl, "connect mariadb reports")
+    assert manager.status("mysql").connected
+    assert requests[-1]["database"] == "orders" and requests[-1]["port"] == 3307
+    assert (await manager.execute("mariadb", "health", {"connection": "reports"})).ok
+    assert "fixture-pass" not in repl.console.file.getvalue()
+    await manager.disconnect_all()
+
+
+async def test_supabase_checks_new_keys_before_replacing_profile(monkeypatch, fake_keystore):
+    import httpx
+
+    from velune.cli.handlers.resources import cmd_resource
+    from velune.resources.secrets import load_resource_secret
+
+    monkeypatch.setattr("velune.core.redaction._registered", set())
+    requests = []
+    public = "sb_publishable_" + "x" * 25
+    privileged = "sb_secret_" + "y" * 25
+
+    async def send(client, request, **kwargs):
+        requests.append(request)
+        if request.headers["apikey"] != public:
+            return httpx.Response(401, json={"message": "Invalid API key"})
+        return httpx.Response(200, json={"swagger": "2.0", "paths": {}})
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    repl = _FakeRepl()
+    repl._local_tools = []
+    manager = repl._resource_manager = build_default_manager()
+    monkeypatch.setattr(manager, "discover", _FakeResourceManager().discover)
+    url = "https://example.supabase.co"
+    _canned_prompt(monkeypatch, [url, public, privileged, url, "fixture-invalid-key", ""])
+    await cmd_resource(repl, "configure supabase staging")
+    assert manager.status("supabase").connected
+    assert requests and all(
+        r.headers["apikey"] == public and "authorization" not in r.headers for r in requests
+    )
+    await cmd_resource(repl, "configure supabase staging")
+    assert "Not saved" in repl.console.file.getvalue()
+    assert load_resource_secret("supabase", "staging")["anon_key"] == public
+    assert manager.status("supabase").connected
+    await cmd_resource(repl, "disconnect supabase")
+    await cmd_resource(repl, "connect supabase staging")
+    assert manager.status("supabase").connected
+    assert all(key not in repl.console.file.getvalue() for key in (public, privileged))
+    await manager.disconnect_all()
 
 
 async def test_configure_supabase_saves_encrypted_config(monkeypatch, fake_keystore):

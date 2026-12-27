@@ -8,7 +8,7 @@ governs), the OpenAPI schema it publishes, Storage buckets, and RLS policy inspe
 
 Security posture:
 
-* **RLS applies by default.** Requests use the project's anon key, so Row Level
+* **RLS applies by default.** Requests use the project's publishable or legacy anon key, so Row Level
   Security decides what comes back. The service-role key bypasses RLS: it is never
   shown to the model, and *using* it (``service_role=true``) is a privileged act that
   asks for confirmation in every mode and is never covered by a session grant.
@@ -22,6 +22,8 @@ Security posture:
 
 from __future__ import annotations
 
+import base64
+import json
 import logging
 import re
 from typing import Any
@@ -58,10 +60,45 @@ SCOPE_CONNECTION = "supabase.connection.read"
 _FILTER_OPS = ("eq", "neq", "gt", "gte", "lt", "lte", "like", "ilike", "is")
 
 
+def _key_problem(config: dict[str, Any]) -> str:
+    """Catch misplaced keys. Only Supabase can authenticate the credentials."""
+    public = config.get("anon_key") or config.get("key") or ""
+    privileged = config.get("service_role_key") or config.get("service_key") or ""
+    if not public:
+        return "Enter a Supabase publishable or legacy anon key."
+    for key in (public, privileged):
+        if not isinstance(key, str) or (
+            key and (not key.isascii() or not key.isprintable() or " " in key)
+        ):
+            return "Invalid Supabase key format."
+    if public.startswith("sb_secret_") or _legacy_role(public) == "service_role":
+        return (
+            "A privileged key cannot be used for ordinary reads. Enter a publishable or anon key."
+        )
+    if privileged.startswith("sb_publishable_") or _legacy_role(privileged) == "anon":
+        return "Leave the privileged field blank or enter a secret or service-role key."
+    return ""
+
+
+def _legacy_role(key: str) -> str:
+    # Inspect the label only to reject mistakes, never to grant privileges.
+    parts = key.split(".")
+    if len(parts) != 3:
+        return ""
+    try:
+        claims = json.loads(base64.urlsafe_b64decode(parts[1] + "==="))
+    except (ValueError, RecursionError):
+        return ""
+    return str(claims.get("role", "")) if isinstance(claims, dict) else ""
+
+
 def _http_error(status: int, text: str) -> tuple[ErrorCode, str]:
     """Map an HTTP status to a normalized code and a remediation hint."""
     if status == 401:
-        return ErrorCode.AUTHENTICATION_FAILED, "Check the project's anon key."
+        return (
+            ErrorCode.AUTHENTICATION_FAILED,
+            "Check the project's publishable or legacy anon key.",
+        )
     if status == 403:
         return (
             ErrorCode.AUTHORIZATION_DENIED,
@@ -129,9 +166,21 @@ class SupabaseConnector(NamedConnections, ResourceConnector):
             port = parsed.port
         except ValueError:
             return None
-        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+        if (
+            parsed.scheme != "https"
+            or not parsed.hostname
+            or "@" in parsed.netloc
+            or parsed.path not in ("", "/")
+            or parsed.query
+            or parsed.fragment
+            or parsed.params
+            or port == 0
+            or any(c.isspace() for c in url)
+            or "\\" in url
+        ):
             return None
-        return f"https://{parsed.hostname}" + (f":{port}" if port else "")
+        host = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname
+        return f"https://{host}" + (f":{port}" if port else "")
 
     def _is_remote(self, stored: dict[str, Any]) -> bool:
         return True
@@ -152,7 +201,9 @@ class SupabaseConnector(NamedConnections, ResourceConnector):
             key = config.get("service_role_key") or config.get("service_key") or ""
         if not key:
             key = config.get("anon_key") or config.get("key") or ""
-        headers = {"apikey": key, "Authorization": f"Bearer {key}"} if key else {}
+        headers = {"apikey": key} if key else {}
+        if key and not key.startswith(("sb_publishable_", "sb_secret_")):
+            headers["Authorization"] = f"Bearer {key}"
         base = config.get("_base_url") or self._url or ""
         return httpx.AsyncClient(base_url=base, headers=headers, timeout=_TIMEOUT)
 
@@ -186,7 +237,7 @@ class SupabaseConnector(NamedConnections, ResourceConnector):
             self._state = ResourceState.DISCONNECTED
             return ResourceResult.failure(
                 f"No project URL stored for Supabase '{profile.name}'. "
-                "Configure a project URL and anon key first.",
+                "Configure a project URL and publishable or anon key first.",
                 action="connect",
                 code=ErrorCode.UNAVAILABLE,
             )
@@ -500,6 +551,8 @@ class SupabaseConnector(NamedConnections, ResourceConnector):
 
         from velune.resources.sql_base import sanitize_text
 
+        if problem := _key_problem(config):
+            return ResourceResult.failure(problem, code=ErrorCode.VALIDATION_FAILED)
         try:
             async with self._client(config, service_role=service_role) as client:
                 resp = await client.request(method, path, **kw)
@@ -509,13 +562,13 @@ class SupabaseConnector(NamedConnections, ResourceConnector):
                 code=ErrorCode.TIMEOUT,
                 hint="The project took too long to answer.",
             )
-        except (httpx.HTTPError, OSError) as exc:
+        except (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError) as exc:
             return ResourceResult.failure(
-                f"Supabase unreachable: {type(exc).__name__}: {sanitize_text(str(exc), 160)}",
+                f"Supabase unreachable: {type(exc).__name__}",
                 code=ErrorCode.CONNECTION_FAILED,
                 hint="Is the project paused, or the URL wrong?",
             )
-        if resp.status_code >= 400:
+        if not resp.is_success:
             message = ""
             try:
                 body = resp.json()
@@ -539,6 +592,15 @@ class SupabaseConnector(NamedConnections, ResourceConnector):
     async def _verify(self, config: dict[str, Any]) -> ResourceResult:
         # PostgREST root returns the OpenAPI spec when the project + key are valid.
         result = await self._request(config, "GET", "/rest/v1/")
+        if result.ok and (
+            not isinstance(result.data, dict)
+            or not any(key in result.data for key in ("swagger", "openapi", "definitions", "paths"))
+        ):
+            return ResourceResult.failure(
+                "Expected a Supabase Data API schema. Check the project URL and Data API settings.",
+                action="verify",
+                code=ErrorCode.CONNECTION_FAILED,
+            )
         if result.ok:
             result.action = "verify"
             result.data = {"reachable": True, "project": urlparse(config["_base_url"]).hostname}

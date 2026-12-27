@@ -1,5 +1,5 @@
-# Local engine design notes. Keep the public overview visible.
-/engine/docs/
+# Keep the native engine workspace local.
+/engine/
 
 # Secrets and credentials. Never commit these.
 .env
