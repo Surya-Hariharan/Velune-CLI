@@ -210,6 +210,7 @@ class _Answers:
 def _repl():
     ok = SimpleNamespace(ok=True)
     manager = SimpleNamespace(
+        validate_credentials=lambda *args: asyncio.sleep(0, result=ok),
         discover=lambda: asyncio.sleep(0, result=[]),
         disconnect=lambda rid: asyncio.sleep(0),
         connect=lambda rid, connection: asyncio.sleep(0, result=ok),

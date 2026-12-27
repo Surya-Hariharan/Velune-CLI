@@ -1139,6 +1139,9 @@ async def test_manager_disconnect_all_swallows_errors():
 
 
 class _FakeResourceManager:
+    async def validate_credentials(self, *args):
+        return ResourceResult.success("connect")
+
     async def discover(self):
         return []
 

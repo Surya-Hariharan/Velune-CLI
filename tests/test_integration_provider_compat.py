@@ -261,7 +261,7 @@ def test_per_tool_overhead_is_bounded(definitions):
 
 
 def test_one_integration_costs_what_it_should(tmp_path):
-    """Measured ~13.4k characters (~3.3k tokens) for all 36 Docker operations as tool definitions."""
+    """Measured ~13.4k characters (~3.3k tokens) for all 38 Docker operations as tool definitions."""
     runner, source = build(tmp_path, enable_all=False)
     docker = next(m for m in source.catalog.manifests() if m.id == "docker")
     source.scope.max_tools = 100  # enough for every operation to be its own tool
@@ -269,7 +269,7 @@ def test_one_integration_costs_what_it_should(tmp_path):
     docker_defs = [
         d for d in runner.build_tool_definitions() if d["function"]["name"].startswith("docker__")
     ]
-    assert len(docker_defs) == 36 and size(docker_defs) < 14500
+    assert len(docker_defs) == 38 and size(docker_defs) < 14500
     # Enabling just one category (what a task usually needs) is far cheaper.
     source.scope.reset()
     source.scope.enable(docker, ["inspect"])

@@ -177,8 +177,11 @@ async def test_startup_and_status_never_contact_postman(postman, cloud, tmp_path
     manager.register("postman", lambda: postman)
     await manager.auto_connect(trusted=True)
     assert "postman" in [t.resource_id for t in await manager.local_tools()]
-    assert await postman.probe_availability() == (True, "") and postman.status().connected
+    assert await postman.probe_availability() == (True, "") and not postman.status().connected
     assert cloud.requests == []
+    assert (await postman.connect()).ok and postman.status().connected
+    await postman.disconnect()
+    assert not postman.status().connected
 
 
 async def test_without_a_key_it_says_what_to_do_and_sends_nothing(postman, cloud, monkeypatch):
@@ -289,3 +292,13 @@ def test_missing_parts_and_unusual_requests_do_not_stop_the_import():
     assert [r.id for r in done.collection.requests] == ["nulls", "short"]
     text = " ".join(done.skipped)
     assert "PURGE is not supported" in text and "'empty' (it has no URL)" in text
+
+
+async def test_rejected_replacement_does_not_invalidate_verified_key(postman, cloud):
+    assert (await postman.connect()).ok
+    cloud.answer = httpx.Response(401)
+    result = await postman.verify_key("candidate-test-key")
+    assert not result.ok and "candidate-test-key" not in str(result)
+    assert postman.status().connected
+    assert not (await postman.connect()).ok
+    assert not postman.status().connected

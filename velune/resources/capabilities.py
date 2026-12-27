@@ -618,6 +618,7 @@ class CapabilityScope:
     def __init__(self, max_tools: int = DEFAULT_MAX_TOOLS) -> None:
         self.max_tools = max(4, int(max_tools))
         self._enabled: dict[str, tuple[IntegrationManifest, frozenset[str]]] = {}
+        self._task_ops: tuple[OperationManifest, ...] = ()
         self._exposed: tuple[OperationManifest, ...] = ()
         self._dispatch: tuple[OperationManifest, ...] = ()
         self._version = 0
@@ -664,14 +665,21 @@ class CapabilityScope:
         mine_dispatch = tuple(o for o in self._dispatch if o.integration == manifest.id)
         return EnableResult(mine_exposed, mine_dispatch, changed, unknown)
 
+    def offer_for_task(self, operations: Sequence[OperationManifest]) -> None:
+        self._task_ops = tuple(operations)
+        self._recompute()
+
     def disable(self, integration_id: str) -> bool:
-        if integration_id not in self._enabled:
+        remaining = tuple(op for op in self._task_ops if op.integration != integration_id)
+        if integration_id not in self._enabled and remaining == self._task_ops:
             return False
-        del self._enabled[integration_id]
+        self._task_ops = remaining
+        self._enabled.pop(integration_id, None)
         self._recompute()
         return True
 
     def reset(self) -> None:
+        self._task_ops = ()
         self._enabled.clear()
         self._recompute()
 
@@ -693,9 +701,12 @@ class CapabilityScope:
         return self._recompute() or changed
 
     def _recompute(self) -> bool:
-        ordered = [
-            op for m, cats in self._enabled.values() for op in m.operations if op.category in cats
-        ]
+        offered = {op.tool_name: op for op in self._task_ops}
+        for manifest, categories in self._enabled.values():
+            for op in manifest.operations:
+                if op.category in categories:
+                    offered[op.tool_name] = op
+        ordered = list(offered.values())
         reserve = 1 if len(ordered) > self.max_tools else 0
         limit = self.max_tools - reserve
         exposed, dispatch = tuple(ordered[:limit]), tuple(ordered[limit:])

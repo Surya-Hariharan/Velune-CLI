@@ -340,6 +340,9 @@ async def test_connecting_something_that_needs_a_password_asks_then_connects(mon
     )
 
     class Manager:
+        async def validate_credentials(self, *args):
+            return SimpleNamespace(ok=True)
+
         def get(self, rid):
             return SimpleNamespace(
                 configuration_problem=lambda: None if saved else "Not configured"

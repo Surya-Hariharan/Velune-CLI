@@ -6,6 +6,8 @@ MCP is a common way for AI programs to share tools. Velune can use tools from MC
 
 ## Use another server's tools
 
+Both the flat format below and an object wrapped in `{"mcpServers": {...}}` are accepted. Project servers still require a trusted workspace.
+
 1. Create `.mcp.json` in your project, or `~/.mcp.json` for every project:
 
    ```json

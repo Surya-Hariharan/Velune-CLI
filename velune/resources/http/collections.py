@@ -556,6 +556,30 @@ def _postman_auth(
     return None
 
 
+# Only a complete, standalone status assertion is translated. Never run JavaScript.
+_POSTMAN_STATUS = re.compile(
+    r"""pm\.test\(\s*(?:"[^"\\\n]{0,200}"|'[^'\\\n]{0,200}')\s*,\s*"""
+    r"(?:function\s*\(\s*\)|\(\s*\)\s*=>)\s*\{\s*"
+    r"pm\.response\.to\.have\.status\(\s*([1-5][0-9]{2})\s*\);?\s*\}\s*\);?"
+)
+
+
+def _status_test(event: Any) -> str | None:
+    if not isinstance(event, dict) or event.get("listen") != "test" or event.get("disabled"):
+        return None
+    script = event.get("script")
+    code = script.get("exec") if isinstance(script, dict) else None
+    if isinstance(code, list) and all(isinstance(line, str) for line in code):
+        code = "\n".join(code)
+    if (
+        isinstance(code, str)
+        and len(code) <= 2000
+        and (match := _POSTMAN_STATUS.fullmatch(code.strip()))
+    ):
+        return f"status == {match.group(1)}"
+    return None
+
+
 def _flatten(
     items: Any,
     prefix: str,
@@ -573,12 +597,15 @@ def _flatten(
             request = {"url": request}
         if not is_folder and not isinstance(request, dict):
             continue
-        if item.get("event"):
+        events = item.get("event") or []
+        checks = [_status_test(event) for event in events] if isinstance(events, list) else [None]
+        if events and (is_folder or None in checks):
             skipped.append(f"scripts on '{title}' (scripts are never executed)")
         own = _postman_auth(item if is_folder else request, f"auth on '{title}'", skipped, auth)
         if is_folder:
             _flatten(item["item"], f"{title} / ", out, skipped, own)
         else:
+            request = {**request, "_status_checks": [check for check in checks if check]}
             out.append((title, request, own))
 
 
@@ -655,6 +682,8 @@ def from_postman(
     for index, (title, req, auth) in enumerate(flat[:max_requests], start=1):
         entry = _postman_request(title, req, auth, skipped)
         if entry is not None:
+            if req.get("_status_checks"):
+                entry["assertions"] = req["_status_checks"]
             entry["id"] = _unique(slugify(title, f"request-{index}"), used)
             if not keep_literals:
                 for part in ("url", "headers", "query", "body"):

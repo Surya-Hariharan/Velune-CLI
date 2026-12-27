@@ -173,6 +173,7 @@ async def _run(container, prompt, skill, permission, context, preferred) -> Swar
     return await run_headless(
         container,
         prompt,
+        offer_integrations=True,
         mode=ExecutionMode.PLAN,
         skill=skill,
         permission=permission,

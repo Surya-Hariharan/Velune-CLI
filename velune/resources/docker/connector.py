@@ -95,6 +95,9 @@ class Assessment:
     at: float = field(default_factory=time.monotonic)
 
 
+_DIAGNOSTICS = {"id": ["id"], "uname": ["uname", "-a"], "uptime": ["uptime"], "df": ["df", "-h"]}
+
+
 class DockerConnector(ResourceConnector):
     """Connector for a Docker Engine, through the Docker SDK for Python."""
 
@@ -666,6 +669,25 @@ class DockerConnector(ResourceConnector):
                     "required": ["container"],
                 },
             ),
+            cap(
+                "exec",
+                execute,
+                "Run a fixed diagnostic inside a container after approval",
+                "docker.container.exec",
+                "containers",
+                needs(
+                    container={"type": "string"},
+                    command={"type": "string", "enum": list(_DIAGNOSTICS)},
+                ),
+            ),
+            cap(
+                "image_push",
+                execute,
+                "Publish one explicitly tagged image after approval",
+                "docker.image.push",
+                "images",
+                needs(image={"type": "string", "description": "registry/namespace/image:tag"}),
+            ),
             # ── images ──
             cap(
                 "image_pull",
@@ -868,6 +890,8 @@ class DockerConnector(ResourceConnector):
             or ""
         )
         extra = ""
+        if action == "exec" and params.get("command") in _DIAGNOSTICS:
+            extra = " " + str(params["command"])
         if action == "container_create":
             extra = " " + " ".join(
                 f"{k}={params[k]}" for k in ("ports", "volumes") if params.get(k)
@@ -963,6 +987,14 @@ class DockerConnector(ResourceConnector):
                 )
         elif action == "container_create":
             self._assess_create(a, p)
+        elif action == "exec":
+            a.high = True
+            a.reasons.append("runs a diagnostic inside the container")
+            a.facts = self._peek("container", v.container_ref(p.get("container")))
+        elif action == "image_push":
+            a.high = True
+            a.reasons.append("publishes the image to a registry using Docker credentials")
+            a.network = v.registry_of(v.image_ref(p.get("image")))
         elif action in ("image_pull",):
             ref = v.image_ref(p.get("image"))
             a.network = v.registry_of(ref)
@@ -1187,9 +1219,7 @@ class DockerConnector(ResourceConnector):
             )
         if a.network:
             actions.append(
-                Action(
-                    ActionType.NETWORK, a.network, f"pulls an image from {a.network}", Risk.MEDIUM
-                )
+                Action(ActionType.NETWORK, a.network, f"contacts registry {a.network}", Risk.MEDIUM)
             )
         if action == "compose_up":
             from velune.resources.docker.compose_scan import compose_risks
@@ -1218,7 +1248,7 @@ class DockerConnector(ResourceConnector):
                     scope="docker.volume.delete",
                 )
             )
-        if actions and a.facts is not None and action in _LIFECYCLE | {"container_remove"}:
+        if actions and a.facts is not None and action in _LIFECYCLE | {"container_remove", "exec"}:
             self._authorized[(action, str(params.get("container")))] = (a.facts.id, a.ownership)
         return actions
 
@@ -1370,11 +1400,17 @@ class DockerConnector(ResourceConnector):
         ref = v.container_ref(p.get("container"))
         tail = max(1, min(int(p.get("tail") or 100), self.config.max_log_lines))
 
-        def work(c: Any) -> bytes:
-            return c.containers.get(ref).logs(tail=tail, stdout=True, stderr=True, timestamps=False)
+        def work(c: Any) -> dict[str, Any]:
+            container = c.containers.get(ref)
+            raw = container.logs(tail=tail + 1, stdout=True, stderr=True, timestamps=False)
+            return curate.bounded_text(
+                raw,
+                max_chars=self._limit_chars(),
+                tail_lines=tail,
+                config=container.attrs.get("Config"),
+            )
 
-        raw = await self.engine.call(work, "reading logs", idempotent=True)
-        data = curate.bounded_text(raw, max_chars=self._limit_chars(), tail_lines=tail)
+        data = await self.engine.call(work, "reading logs", idempotent=True)
         return ResourceResult.success("logs", {"container": ref, **data})
 
     async def _do_health(self, p: dict[str, Any]) -> ResourceResult:
@@ -1482,7 +1518,7 @@ class DockerConnector(ResourceConnector):
         if approved is None or facts is None:
             return
         old_id, old_owner = approved
-        if old_owner.trusted and (facts.id != old_id or not self.store.classify(facts).trusted):
+        if facts.id != old_id or (old_owner.trusted and not self.store.classify(facts).trusted):
             raise EngineError(
                 ErrorCode.AUTHORIZATION_DENIED,
                 f"'{ref}' no longer refers to the container that was authorized; nothing was changed.",
@@ -1672,6 +1708,63 @@ class DockerConnector(ResourceConnector):
             await asyncio.sleep(1.0)
 
     # -- images --
+
+    async def _do_exec(self, p: dict[str, Any]) -> ResourceResult:
+        ref = v.container_ref(p.get("container"))
+        command = _DIAGNOSTICS.get(str(p.get("command")))
+        if not command:
+            raise v.DockerValidationError("Choose a supported diagnostic: id, uname, uptime or df.")
+
+        def work(client: Any) -> dict[str, Any]:
+            container = client.containers.get(ref)
+            self._verify_unchanged("exec", ref, curate.container_facts(container.attrs))
+            result = container.exec_run(command, privileged=False, stdin=False)
+            output = curate.bounded_text(
+                result.output, max_chars=self._limit_chars(), config=container.attrs.get("Config")
+            )
+            return {"exit_code": result.exit_code, **output}
+
+        data = await self.engine.call(work, "running a container diagnostic")
+        if data["exit_code"] != 0:
+            return ResourceResult.failure(
+                f"Diagnostic exited with status {data['exit_code']}.", action="exec"
+            )
+        return ResourceResult.success("exec", data)
+
+    async def _do_image_push(self, p: dict[str, Any]) -> ResourceResult:
+        ref = v.image_ref(p.get("image"))
+        if (
+            "@" in ref
+            or ":" not in ref.rsplit("/", 1)[-1]
+            or "/" not in ref
+            or v.registry_of(ref) != ref.split("/")[0]
+        ):
+            raise v.DockerValidationError("Specify a registry, repository and explicit tag.")
+        repo, tag = v.split_image(ref)
+
+        def work(client: Any) -> str:
+            client.images.get(ref)
+            digest = ""
+            for event in client.api.push(repo, tag=tag, stream=True, decode=True):
+                if event.get("error") or event.get("errorDetail"):
+                    raise EngineError(
+                        ErrorCode.ADAPTER_FAILURE,
+                        "Registry refused the push.",
+                        "Check Docker login and repository permissions.",
+                    )
+                digest = (event.get("aux") or {}).get("Digest") or digest
+                status = str(event.get("status", ""))
+                if status.startswith(f"{tag}: digest: sha256:"):
+                    digest = status.split()[2]
+            if not digest:
+                raise EngineError(
+                    ErrorCode.ADAPTER_FAILURE,
+                    "Registry digest unavailable. Verify the tag before retrying.",
+                )
+            return digest
+
+        digest = await self.engine.call(work, "publishing an image")
+        return ResourceResult.success("image_push", {"image": ref, "digest": digest})
 
     async def _do_image_pull(self, p: dict[str, Any]) -> ResourceResult:
         ref = v.image_ref(p.get("image"))
@@ -2003,7 +2096,7 @@ class DockerConnector(ResourceConnector):
         service = v.resource_name(p["service"], "service") if p.get("service") else None
         tail = max(1, min(int(p.get("tail") or 100), self.config.max_log_lines))
 
-        def work(c: Any) -> list[tuple[str, bytes]]:
+        def work(c: Any) -> list[tuple[str, bytes, dict[str, Any]]]:
             label = [f"com.docker.compose.project={project}"]
             if service:
                 label.append(f"com.docker.compose.service={service}")
@@ -2012,12 +2105,21 @@ class DockerConnector(ResourceConnector):
                 name = (x.attrs.get("Config", {}).get("Labels") or {}).get(
                     "com.docker.compose.service"
                 ) or x.name
-                out.append((str(name), x.logs(tail=tail, stdout=True, stderr=True)))
+                out.append(
+                    (
+                        str(name),
+                        x.logs(tail=tail + 1, stdout=True, stderr=True),
+                        x.attrs.get("Config") or {},
+                    )
+                )
             return out
 
         pairs = await self.engine.call(work, "reading compose logs", idempotent=True)
         per = max(500, self._limit_chars() // max(1, len(pairs)))
-        data = {s: curate.bounded_text(raw, max_chars=per, tail_lines=tail) for s, raw in pairs}
+        data = {
+            s: curate.bounded_text(raw, max_chars=per, tail_lines=tail, config=config)
+            for s, raw, config in pairs
+        }
         return ResourceResult.success("compose_logs", {"project": project, "services": data})
 
     async def _do_compose_up(self, p: dict[str, Any]) -> ResourceResult:

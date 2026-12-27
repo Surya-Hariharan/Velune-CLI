@@ -414,6 +414,26 @@ class HttpConnector(ResourceConnector):
                 },
             ),
             ResourceCapability(
+                "github_actions",
+                read,
+                "Read GitHub Actions runs, jobs for a run, or text logs for a job",
+                scope="http.request.read",
+                category="ci",
+                params={
+                    "properties": {
+                        "repository": {"type": "string", "description": "owner/repository"},
+                        "view": {"type": "string", "enum": ["runs", "jobs", "logs"]},
+                        "id": {
+                            "type": "integer",
+                            "description": "Run ID for jobs, job ID for logs",
+                        },
+                        "environment": _ENV,
+                        "auth": {"type": "string", "description": "Saved credential reference"},
+                    },
+                    "required": ["repository", "view"],
+                },
+            ),
+            ResourceCapability(
                 "diagnose",
                 read,
                 "Find why an API is not responding: check the URL, DNS, connection, TLS and a "
@@ -624,7 +644,7 @@ class HttpConnector(ResourceConnector):
     def scope_for(
         self, action: str, params: dict[str, Any] | None, permission: ResourcePermission
     ) -> str:
-        if action in ("request", "diagnose", "openapi_call", "collection_run"):
+        if action in ("request", "diagnose", "github_actions", "openapi_call", "collection_run"):
             if action == "collection_run" and permission is ResourcePermission.READ:
                 return "http.collection.run"
             return self._REQUEST_SCOPES[permission]
@@ -634,7 +654,7 @@ class HttpConnector(ResourceConnector):
     def effective_permission(
         self, action: str, params: dict[str, Any] | None
     ) -> tuple[ResourcePermission, bool] | None:
-        if action in ("request", "diagnose", "openapi_call"):
+        if action in ("request", "diagnose", "github_actions", "openapi_call"):
             plan = self._plan_for(action, params or {})
             if plan is not None:
                 return plan.permission, plan.destructive
@@ -647,7 +667,7 @@ class HttpConnector(ResourceConnector):
 
     def authorization_preview(self, action: str, params: dict[str, Any] | None) -> str:
         params = params or {}
-        if action in ("request", "diagnose", "openapi_call"):
+        if action in ("request", "diagnose", "github_actions", "openapi_call"):
             plan = self._plan_for(action, params)
             return plan.preview if plan else f"http {action}"
         if action == "collection_run":
@@ -668,7 +688,7 @@ class HttpConnector(ResourceConnector):
         from velune.permissions.actions import Action, ActionType, Risk
 
         params = params or {}
-        if action in ("request", "diagnose", "openapi_call"):
+        if action in ("request", "diagnose", "github_actions", "openapi_call"):
             plan = self._plan_for(action, params)
             return (
                 self._actions_for(plan)
@@ -759,7 +779,9 @@ class HttpConnector(ResourceConnector):
     def _plan_for(self, action: str, params: dict[str, Any]) -> Plan | None:
         """The plan for a request-shaped action, or None when it cannot be built."""
         try:
-            if action == "openapi_call":
+            if action == "github_actions":
+                inp = self._github_input(params)
+            elif action == "openapi_call":
                 inp = self._openapi_input(params, validate=False)
             else:
                 inp = self._request_input(
@@ -1146,6 +1168,37 @@ class HttpConnector(ResourceConnector):
             )
             message += f" Redirect chain: {hops}."
         return ResourceResult.failure(message, action=action, code=failure.code, hint=failure.hint)
+
+    def _github_input(self, params: dict[str, Any]) -> RequestInput:
+        repo = str(params.get("repository", ""))
+        if not re.fullmatch(r"[A-Za-z0-9-]{1,39}/[A-Za-z0-9_.-]{1,100}", repo) or repo.split("/")[
+            1
+        ] in {".", ".."}:
+            raise HttpFailure(ErrorCode.VALIDATION_FAILED, "Use owner/repository.")
+        view, ident = params.get("view"), params.get("id")
+        if view == "runs":
+            route = "runs"
+        elif view in ("jobs", "logs") and type(ident) is int and ident > 0:
+            route = f"runs/{ident}/jobs" if view == "jobs" else f"jobs/{ident}/logs"
+        else:
+            raise HttpFailure(
+                ErrorCode.VALIDATION_FAILED,
+                "Choose runs, jobs with a run ID or logs with a job ID.",
+            )
+        environment = params.get("environment")
+        base = "" if environment else "https://api.github.com"
+        return self._request_input(
+            {
+                "method": "GET",
+                "url": f"{base}/repos/{repo}/actions/{route}",
+                "auth": params.get("auth"),
+                "environment": environment,
+            }
+        )
+
+    async def _do_github_actions(self, params: dict[str, Any]) -> ResourceResult:
+        result, _ = await self._run(self._github_input(params), "github_actions")
+        return result
 
     async def _do_request(self, params: dict[str, Any]) -> ResourceResult:
         inp = self._request_input(params)
@@ -1635,6 +1688,7 @@ class HttpConnector(ResourceConnector):
                 imported = from_postman(
                     document,
                     name=wanted,
+                    keep_literals=False,
                     max_requests=limit,
                     environment=self._read_json(env_file) if env_file else None,
                 )

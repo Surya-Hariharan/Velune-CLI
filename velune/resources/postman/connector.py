@@ -14,6 +14,7 @@ from Postman's cloud with the user's API key (``/resource configure postman``).
 
 from __future__ import annotations
 
+import hashlib
 import os
 import sys
 from collections.abc import Callable, Mapping
@@ -101,6 +102,7 @@ class PostmanConnector(ResourceConnector):
         self._workspace = Path(workspace).resolve() if workspace else None
         self._transport = transport  # an httpx transport, for tests
         self._error: str | None = None
+        self._verified: bytes | None = None
 
     # ── Lifecycle ────────────────────────────────────────────────────────────
 
@@ -110,23 +112,40 @@ class PostmanConnector(ResourceConnector):
     def configuration_problem(self) -> str | None:
         return None if self._key() else _NO_KEY
 
+    async def verify_key(self, key: str) -> ResourceResult:
+        """Validate a replacement without touching the active connection on failure."""
+        probe = PostmanConnector(transport=self._transport)
+        try:
+            await probe._get("/me", candidate=key)
+        except PostmanError as exc:
+            return ResourceResult.failure(str(exc), action="connect", code=exc.code, hint=exc.hint)
+        self._verified = probe._verified
+        self._error = None
+        return ResourceResult.success("connect")
+
     async def connect(self) -> ResourceResult:
         """Check the saved key with Postman."""
         try:
             await self._get("/me")
         except PostmanError as exc:
+            self._verified = None
+            self._error = str(exc)
             return ResourceResult.failure(str(exc), action="connect", code=exc.code, hint=exc.hint)
         return ResourceResult.success("connect")
 
     async def disconnect(self) -> ResourceResult:
         self._error = None
+        self._verified = None
         return ResourceResult.success("disconnect")
 
     def status(self) -> ResourceStatus:
         if self._error:
             state, detail = ResourceState.ERROR, ""
-        elif self._key():
-            state, detail = ResourceState.CONNECTED, "API key saved"
+        elif key := self._key():
+            if self._verified == hashlib.sha256(key.encode()).digest():
+                state, detail = ResourceState.CONNECTED, "API key verified"
+            else:
+                state, detail = ResourceState.DISCONNECTED, "API key saved, unverified"
         else:
             state, detail = ResourceState.DISCONNECTED, "needs an API key"
         return ResourceStatus(
@@ -298,11 +317,13 @@ class PostmanConnector(ResourceConnector):
             ErrorCode.NOT_FOUND, f"No Postman {noun} '{text[:60]}'.", f"List them with {kind}."
         )
 
-    async def _get(self, path: str, query: dict[str, str] | None = None) -> dict[str, Any]:
+    async def _get(
+        self, path: str, query: dict[str, str] | None = None, *, candidate: str | None = None
+    ) -> dict[str, Any]:
         """One GET to Postman's API with the saved key."""
         import httpx
 
-        key = self._key()
+        key = self._key() if candidate is None else candidate
         if not key:
             raise PostmanError(ErrorCode.UNAVAILABLE, _NO_KEY)
         try:
@@ -322,6 +343,7 @@ class PostmanConnector(ResourceConnector):
             ) from None
         self._error = None
         if response.status_code == 401:
+            self._verified = None
             self._error = "Postman refused the saved API key."
             raise PostmanError(
                 ErrorCode.AUTHENTICATION_FAILED,
@@ -349,6 +371,7 @@ class PostmanConnector(ResourceConnector):
             body = None
         if not isinstance(body, dict):
             raise PostmanError(ErrorCode.ADAPTER_FAILURE, "Postman's answer could not be read.")
+        self._verified = hashlib.sha256(key.encode()).digest()
         return body
 
 

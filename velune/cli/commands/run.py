@@ -165,6 +165,7 @@ async def _run_with_runtime(
         outcome = await run_headless(
             container,
             task,
+            offer_integrations=True,
             mode=mode,
             skill=skill,
             permission=permission,

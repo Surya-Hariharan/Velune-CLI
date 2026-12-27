@@ -870,5 +870,27 @@ def test_the_manifest_schemas_contain_no_credentials_or_hosts(tmp_path):
         "environments",
         "collections",
         "openapi",
+        "ci",
     }
-    assert len(manifest.operations) == 11
+    assert len(manifest.operations) == 12
+
+
+@pytest.mark.parametrize(
+    ("view", "identifier", "path"),
+    [
+        ("runs", None, "runs"),
+        ("jobs", 17, "runs/17/jobs"),
+        ("logs", 23, "jobs/23/logs"),
+    ],
+)
+async def test_github_actions_read_routes(tmp_path, api, view, identifier, path):
+    conn = connector(tmp_path, api, environments={"ci": {"base_url": api.base}})
+    params = {"repository": "org/demo", "view": view, "environment": "ci"}
+    if identifier:
+        params["id"] = identifier
+    result = await conn.execute("github_actions", params)
+    assert result.ok, result.error
+    assert result.data["json"]["method"] == "GET"
+    assert result.data["json"]["path"] == "/repos/org/demo/actions/" + path
+    bad = await conn.execute("github_actions", dict(params, repository="../admin"))
+    assert not bad.ok

@@ -15,7 +15,7 @@ from typing import Any
 
 from velune.permissions import ExecutionMode
 from velune.swarm.agent import AgentEnv, ModelChoice
-from velune.swarm.library import SkillLibrary
+from velune.swarm.library import Skill, SkillLibrary
 from velune.swarm.run import SwarmOutcome, SwarmSettings, run_swarm
 
 _log = logging.getLogger("velune.swarm.setup")
@@ -261,6 +261,7 @@ async def run_headless(
     preferred: Any = None,
     ui: Any = None,
     context: str | None = None,
+    offer_integrations: bool = False,
 ) -> SwarmOutcome:
     """Run *task* with no screen (``velune ask``/``run``, MCP).
 
@@ -297,14 +298,80 @@ async def run_headless(
         local=bool(getattr(model, "is_local", False)),
         role_models=role_models(container, config, lambda _model, p: supports_tools(p)),
     )
-    return await run_swarm(
-        task,
-        load_library(container),
-        env,
-        runs_root=runs_root(workspace),
-        settings=settings,
-        ui=ui,
-        skill=skill,
-        permission=permission,
-        mode=mode,
+
+    library = load_library(container)
+    direct = False
+
+    async def execute() -> SwarmOutcome:
+        return await run_swarm(
+            task,
+            library,
+            env,
+            runs_root=runs_root(workspace),
+            settings=settings,
+            ui=ui,
+            skill=skill,
+            permission=permission,
+            use_router_model=not direct,
+            mode=mode,
+        )
+
+    resources = getattr(config, "resources", None)
+    if not offer_integrations or not env.tools or not getattr(resources, "expose_to_model", True):
+        return await execute()
+
+    from velune.resources.manager import build_default_manager
+    from velune.resources.tools import IntegrationToolSource
+
+    manager = build_default_manager(
+        config=resources.model_dump() if resources is not None else {}, workspace=workspace
     )
+
+    # Explicit integration runs need a service operator, without a coding team's
+    # repository investigation or generated subtasks. Respect explicit skills.
+    if permission == "integrations" and not skill:
+        direct = True
+        env.context = ""
+        skill = "live-integrations"
+        library.skills[skill] = Skill(
+            slug=skill,
+            source="headless-integrations",
+            name="Live integrations",
+            description="Use connected services",
+            triggers=(),
+            team=("operator",),
+            flow=(("operator",),),
+            lead="operator",
+            writers=(),
+            default_permission="integrations",
+            output="text",
+            max_agents=1,
+            body="Use available integrations for the requested task. Verify the results.",
+            roles={"operator": "Call the service tools directly and report the observed results."},
+        )
+
+    sources: list[IntegrationToolSource] = []
+
+    def for_agent(text: str) -> IntegrationToolSource:
+        source = IntegrationToolSource(
+            manager, max_tools=getattr(resources, "max_exposed_tools", 24)
+        )
+        source.begin_run(f"{task}\n{text}")
+        sources.append(source)
+        return source
+
+    # Only agents whose permission profile includes integrations receive this source.
+    # Open connections lazily and never carry a session into the next headless run.
+    env.integrations = for_agent
+    try:
+        outcome = await execute()
+        if sources and outcome.ok:
+            operations = sorted({op for source in sources for op in source.completed_operations})
+            if operations:
+                evidence = "Completed Velune operations: " + ", ".join(operations)
+            else:
+                evidence = "No Velune integration operation succeeded. Live results are unverified."
+            outcome.content += "\n\n" + evidence
+        return outcome
+    finally:
+        await manager.disconnect_all()

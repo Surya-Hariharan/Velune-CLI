@@ -235,7 +235,11 @@ def map_error(exc: BaseException, what: str = "the Docker request") -> EngineErr
         )
     if "ReadTimeout" in names or "Timeout" in names or isinstance(exc, TimeoutError):
         return EngineError(ErrorCode.TIMEOUT, f"{what[:60]} timed out.")
-    if "ConnectionError" in names or isinstance(exc, (FileNotFoundError, ConnectionError, OSError)):
+    if (
+        getattr(exc, "winerror", None) in {2, 109, 232, 233}
+        or "ConnectionError" in names
+        or isinstance(exc, (FileNotFoundError, ConnectionError, OSError))
+    ):
         return EngineError(
             ErrorCode.UNAVAILABLE,
             "The Docker daemon is not reachable.",

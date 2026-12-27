@@ -516,7 +516,7 @@ async def test_the_agent_discovers_enables_and_uses_docker_through_a2(tmp_path, 
     listing = {r["id"]: r for r in json.loads(result.invocations[0].result)["integrations"]}[
         "docker"
     ]
-    assert listing["state"] in ("available", "connected") and listing["operations"] == 36
+    assert listing["state"] in ("available", "connected") and listing["operations"] == 38
     assert {c["name"] for c in listing["categories"]} == {
         "inspect",
         "containers",
@@ -592,7 +592,41 @@ def test_no_reflective_operation_exists(tmp_path, daemon):
     actions = {c.action for c in connector(tmp_path, daemon).capabilities()}
     assert not {
         a
-        for a in actions
+        for a in actions - {"exec"}
         if any(w in a for w in ("exec", "call", "api", "raw", "run", "eval", "socket"))
     }
     assert "container_exec" not in actions
+    diagnostic = connector(tmp_path, daemon).capability_for("exec")
+    assert set(diagnostic.params["properties"]["command"]["enum"]) == {
+        "id",
+        "uname",
+        "uptime",
+        "df",
+    }
+
+
+async def test_diagnostics_refuse_free_commands_and_push_requires_destination(tmp_path, daemon):
+    conn = connector(tmp_path, daemon)
+    for command in ("sh", "id --help", "id; hostname"):
+        result = await conn.execute("exec", {"container": "users-db", "command": command})
+        assert not result.ok and "diagnostic" in result.error
+    for ref in ("nginx:1", "team/app:1", "ghcr.io/org/app"):
+        result = await conn.execute("image_push", {"image": ref})
+        assert not result.ok and "registry" in result.error
+
+
+@pytest.mark.parametrize(
+    "action,params",
+    [
+        ("exec", {"container": "users-db", "command": "id"}),
+        ("image_push", {"image": "localhost:5099/dev/example:v1"}),
+    ],
+)
+def test_diagnostics_and_publishing_always_ask(tmp_path, daemon, action, params):
+    conn = connector(tmp_path, daemon)
+    assert conn.capability_for(action)
+    assert [v(conn, action, params, mode, tmp_path) for mode in (MANUAL, PLAN, AUTO)] == [
+        "ask",
+        "deny",
+        "ask",
+    ]

@@ -24,6 +24,7 @@ from velune.permissions.policy import ExecutionMode
 MANUAL, AUTO, PLAN = ExecutionMode.MANUAL, ExecutionMode.AUTO, ExecutionMode.PLAN
 HTTP_TOOLS = [
     "http__request",
+    "http__github_actions",
     "http__diagnose",
     "http__environments",
     "http__collection_list",
@@ -97,9 +98,9 @@ async def test_the_http_integration_is_discoverable_with_its_categories(tmp_path
     row = rows["http"]
     assert row["state"] in ("available", "connected") and row["suggested"] is True
     categories = {c["name"]: c["operations"] for c in row["categories"]}
-    assert set(categories) == {"requests", "environments", "collections", "openapi"}
+    assert set(categories) == {"requests", "environments", "collections", "openapi", "ci"}
     assert categories["requests"] == ["request", "diagnose"] and len(categories["collections"]) == 5
-    assert row["operations"] == 11
+    assert row["operations"] == 12
     assert str(backend.port) not in json.dumps(
         result.invocations[0].result
     )  # no environment details leak

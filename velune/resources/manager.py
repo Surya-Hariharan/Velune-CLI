@@ -259,7 +259,16 @@ class ResourceManager:
         """
         found = await asyncio.gather(*(self._discover_one(rid) for rid in self.list_ids()))
         hints = [hint for part in found for hint in part]
-        hints.extend(scan_workspace(self._workspace))
+        hints.extend(await self._database_hints())
+        from dataclasses import replace
+
+        from velune.resources.connections import _workspace_trusted
+
+        trusted = _workspace_trusted(self._workspace, None)
+        hints.extend(
+            hint if trusted else replace(hint, suggested={})
+            for hint in scan_workspace(self._workspace)
+        )
 
         # Dedupe by (resource_id, detail); keep the first (live) occurrence.
         seen: set[tuple[str, str]] = set()
@@ -282,11 +291,39 @@ class ResourceManager:
             logger.debug("Connector '%s' discover() failed: %s", resource_id, exc)
             return []
 
+    async def _database_hints(self) -> list[DiscoveryHint]:
+        from velune.resources.discovery import docker_databases, system_databases
+        from velune.resources.sql_base import SQLConnector
+
+        enabled = {rid for rid in ("postgres", "mysql") if isinstance(self.get(rid), SQLConnector)}
+        if not enabled:
+            return []
+        hints = []
+        try:
+            hints.extend(await asyncio.wait_for(asyncio.to_thread(system_databases), 2))
+        except Exception:
+            logger.debug("Local service inventory unavailable")
+        engine = getattr(self.get("docker"), "engine", None)
+        if engine and engine.connected and not engine.remote:
+            try:
+
+                def published(client):
+                    return docker_databases([c.attrs for c in client.containers.list(sparse=True)])
+
+                hints.extend(
+                    await asyncio.wait_for(engine.call(published, "finding local ports"), 2)
+                )
+            except Exception:
+                logger.debug("Docker port inventory unavailable")
+        return [h for h in hints if h.resource_id in enabled]
+
     async def local_tools(self) -> list[LocalTool]:
         """What :meth:`auto_connect` left behind: connected, stopped, failed or needs setup.
 
         A tool that is not on this computer is left out. Nothing remote is contacted.
         """
+
+        extras = await self._database_hints()
 
         async def look(rid: str) -> LocalTool | None:
             connector = self.get(rid)
@@ -295,9 +332,16 @@ class ResourceManager:
             status, name = connector.status(), connector.display_name
             if status.connected:
                 return LocalTool(rid, name, "connected", status.detail)
-            found = bool(await self._discover_one(rid))
+            hints = await self._discover_one(rid)
+            hints.extend(h for h in extras if h.resource_id == rid)
+            found = bool(hints)
             if connector.configuration_problem():
-                return LocalTool(rid, name, "needs_setup") if found else None
+                detail = ", ".join(dict.fromkeys(h.detail for h in hints if h.detail))[:300]
+                if found and all(h.source == "port-probe" for h in hints):
+                    return LocalTool(rid, name, "not_connected", detail)
+                return LocalTool(rid, name, "needs_setup", detail) if found else None
+            if rid == "postman" and not status.error and status.detail:
+                return LocalTool(rid, name, "not_connected", status.detail)
             if status.error and (found or rid != "docker"):
                 return LocalTool(rid, name, "not_connected", status.error)
             return LocalTool(rid, name, "not_connected", "found, not connected") if found else None
@@ -345,6 +389,26 @@ class ResourceManager:
         return [rid for rid, ok in zip(targets, done, strict=True) if ok]
 
     # ── Lifecycle ────────────────────────────────────────────────────────────
+
+    async def validate_credentials(
+        self, resource_id: str, name: str, config: dict[str, Any]
+    ) -> ResourceResult:
+        """Test typed credentials without replacing the saved or open session."""
+        from velune.resources.postman.connector import PostmanConnector
+        from velune.resources.sql_base import SQLConnector
+
+        connector = self.get(resource_id)
+        if isinstance(connector, PostmanConnector):
+            return await connector.verify_key(config["api_key"])
+        if not isinstance(connector, SQLConnector):
+            return ResourceResult.failure("Integration unavailable or disabled.", action="connect")
+        probe = type(connector)(
+            name=name, config=config, settings=connector.settings, workspace=self._workspace
+        )
+        try:
+            return _finish(await probe.connect(name), resource_id)
+        finally:
+            await probe.disconnect()
 
     async def connect(self, resource_id: str, connection: str = "") -> ResourceResult:
         """Connect the named resource (a database: one *connection* of it). Never raises."""

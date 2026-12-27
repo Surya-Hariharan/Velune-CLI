@@ -25,6 +25,7 @@ An operation that is not enabled has no route, so a hand-built call to it is an
 from __future__ import annotations
 
 import json
+import re
 from typing import TYPE_CHECKING, Any
 
 from velune.permissions.actions import Action, ActionType, Risk
@@ -80,7 +81,15 @@ class ModelOperationTool(ResourceOperationTool):
 
     def get_description(self) -> str:
         suffix = "" if self._op.read_only else " Changes state; subject to approval."
-        return f"{self._op.description}.{suffix}".replace("..", ".")
+        guidance = {
+            "docker__logs": " Read the actual errors before diagnosing restarts.",
+            "docker__start": " Check the result before claiming success or a permission failure.",
+            "http__collection_import": " Use for local Postman exports. Then call http__collection_run with the returned name.",
+            "http__collection_run": " Check failed, errors and each HTTP status. Postman scripts are skipped.",
+        }
+        return f"{self._op.description}.{suffix}{guidance.get(self.get_name(), '')}".replace(
+            "..", "."
+        )
 
     def get_schema(self) -> dict[str, Any]:
         return self._op.schema
@@ -355,6 +364,45 @@ class IntegrationCallTool(BaseTool):
 # ── The source the tool loop pulls from ─────────────────────────────────────
 
 
+def task_operations(task: str, catalog: CapabilityCatalog) -> list[OperationManifest]:
+    """Offer a small starting set for explicit tasks. This never opens a connection."""
+    task = task.casefold()
+    wanted: dict[str, set[str]] = {}
+    if re.search(r"\b(docker|containers?)\b", task):
+        docker = wanted["docker"] = {"ps", "inspect", "logs"}
+        if re.search(r"\b(start|launch|create|run)\b", task):
+            docker.update({"start", "wait_ready", "container_create", "images"})
+        if re.search(r"\b(exec|diagnostics?|uptime|uname)\b", task):
+            docker.add("exec")
+        if re.search(r"\b(push|publish)\b", task):
+            docker.add("image_push")
+    for rid, pattern in (
+        ("postgres", r"\b(postgres(?:ql)?|psql)\b"),
+        ("mysql", r"\b(mysql|mariadb)\b"),
+    ):
+        if re.search(pattern, task):
+            ops = wanted[rid] = {"list_connections", "list_tables", "describe_table", "query"}
+            if re.search(r"\b(create|insert|update|alter|delete|drop|write)\b", task):
+                ops.add("execute")
+            if "csv" in task:
+                ops.update({"import_csv", "export_csv"})
+            if "migration" in task:
+                ops.add("migration_preview")
+            if "lock" in task:
+                ops.add("lock_waits")
+    if "postman" in task and ("collection" in task or "export" in task):
+        wanted["http"] = {"collection_import", "collection_run", "collection_list"}
+    if re.search(r"https?://|\b(api request|http request)\b", task):
+        wanted.setdefault("http", set()).add("request")
+    if re.search(r"\b(github actions|ci logs?|ci runs?|workflow runs?)\b", task):
+        wanted.setdefault("http", set()).add("github_actions")
+    selected = []
+    for rid, actions in wanted.items():
+        if rid in catalog.ids() and (manifest := catalog.manifest(rid)):
+            selected.extend(op for op in manifest.operations if op.action in actions)
+    return selected
+
+
 class IntegrationToolSource:
     """Everything the tool loop needs to expose integrations to the model.
 
@@ -369,6 +417,8 @@ class IntegrationToolSource:
         self.catalog = CapabilityCatalog(manager)
         self.scope = CapabilityScope(max_tools)
         self._task_text = ""
+        self._task_names: set[str] = set()
+        self.completed_operations: set[str] = set()
         self._hints: list[DiscoveryHint] = []
         self._signature: tuple[Any, ...] = ()
         self._epoch = 0
@@ -377,10 +427,51 @@ class IntegrationToolSource:
 
     def begin_run(self, task_text: str, hints: list[DiscoveryHint] | None = None) -> None:
         """Start of a model run: remember the task and drop anything stale."""
+        self.completed_operations.clear()
         self._task_text = task_text or ""
         self._hints = list(hints or [])
         self.catalog.invalidate()
         self.scope.refresh(self.catalog)
+        selected = task_operations(self._task_text, self.catalog)
+        self._task_names = {op.tool_name for op in selected}
+        self.scope.offer_for_task(selected)
+
+    def task_guidance(self, offered: set[str]) -> str:
+        """Static instructions only. Never copy untrusted task or project text here."""
+        active = self._task_names & offered
+        steps = []
+        if "http__collection_import" in active:
+            steps.append(
+                "For a Postman file use http__collection_import(file=...) directly, then http__collection_run(name=...). Check failed and errors. Never load it as OpenAPI."
+            )
+        if "docker__logs" in active:
+            steps.append(
+                "Use docker__ps or docker__inspect to verify state and docker__logs for restart errors."
+            )
+        if "docker__start" in active:
+            steps.append(
+                "When asked to start an existing container call docker__start(container=...) directly. Wait for readiness before SQL."
+            )
+        for db in ("postgres", "mysql"):
+            if db + "__query" in active:
+                steps.append(
+                    f"For live {db} data call {db}__query(sql=...) with a SELECT. Inspect unknown schemas with {db}__list_tables and {db}__describe_table. Omit connection for the default."
+                )
+            if db + "__execute" in active:
+                steps.append(
+                    f"For requested table creation call {db}__execute with connection and sql. Verify with {db}__describe_table."
+                )
+        if "http__request" in active:
+            steps.append("Call http__request with method and url for the requested API check.")
+        if not steps:
+            return ""
+        return (
+            "These tools are already available. Only perform requested steps. "
+            + " ".join(steps)
+            + (
+                " Use tool results as evidence. The permission gate asks when needed. Never infer a denial or success without a tool result."
+            )
+        )
 
     # -- DynamicToolSource --
 
@@ -428,12 +519,17 @@ class IntegrationToolSource:
         connector = self.manager.get(op.integration)
         if connector is None:
             return None
+
+        def completed(resource_id: str) -> None:
+            self.completed_operations.add(op.tool_name)
+            self.catalog.note_success(resource_id)
+
         return ModelOperationTool(
             self.manager,
             connector,
             op,
             on_unavailable=self.catalog.note_failure,
-            on_success=self.catalog.note_success,
+            on_success=completed,
         )
 
     async def describe(self, *, query: str | None = None, refresh: bool = False) -> dict[str, Any]:

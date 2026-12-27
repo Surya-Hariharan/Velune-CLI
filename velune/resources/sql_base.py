@@ -28,6 +28,8 @@ this module pulls no database dependency and a missing driver degrades to a stru
 from __future__ import annotations
 
 import asyncio
+import csv
+import io
 import ipaddress
 import logging
 import re
@@ -35,7 +37,7 @@ import time
 import uuid
 from abc import abstractmethod
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from velune.resources.base import (
@@ -60,10 +62,12 @@ from velune.resources.sql_parse import (
     SQLAnalysis,
     StatementError,
     analyze_sql,
+    preview_sql,
     rank,
+    referenced_names,
     require_single_statement,
 )
-from velune.resources.sql_results import ResultLimits, shape_rows
+from velune.resources.sql_results import ResultLimits, column_is_sensitive, shape_rows
 from velune.resources.sql_safety import verdict_for
 
 logger = logging.getLogger("velune.resources.sql")
@@ -89,7 +93,7 @@ SCOPE_HEALTH = "database.health"
 SCOPE_ADMIN_BLOCKED = "database.admin"
 
 #: Operations that run caller-written SQL (and so are classified from the statement).
-_SQL_ACTIONS = frozenset({"query", "execute", "explain", "transaction_execute"})
+_SQL_ACTIONS = frozenset({"query", "export_csv", "execute", "explain", "transaction_execute"})
 
 
 # ── Errors ───────────────────────────────────────────────────────────────────
@@ -593,6 +597,48 @@ class SQLConnector(NamedConnections, ResourceConnector):
         }
         return [
             ResourceCapability(
+                "migration_preview",
+                read,
+                "Classify one proposed statement without executing it",
+                scope=SCOPE_QUERY_READ,
+                category="query_read",
+                params={"properties": {"sql": self._SQL_PARAMS["sql"]}, "required": ["sql"]},
+            ),
+            ResourceCapability(
+                "lock_waits",
+                read,
+                "List waiting and blocking sessions without SQL text",
+                scope=SCOPE_QUERY_READ,
+                category="query_read",
+                params=conn,
+            ),
+            ResourceCapability(
+                "export_csv",
+                read,
+                "Return bounded masked query results as spreadsheet-safe CSV",
+                scope=SCOPE_QUERY_READ,
+                category="query_read",
+                params=self._sql_params(with_rows=True),
+            ),
+            ResourceCapability(
+                "import_csv",
+                write,
+                "Insert a small inline CSV with a header as one approved statement",
+                scope=SCOPE_QUERY_WRITE,
+                category="query_write",
+                params={
+                    "properties": {
+                        "connection": self._CONN_PARAM,
+                        "table": {"type": "string"},
+                        "csv": {
+                            "type": "string",
+                            "description": "Non-secret CSV with column headers",
+                        },
+                    },
+                    "required": ["table", "csv"],
+                },
+            ),
+            ResourceCapability(
                 "list_connections",
                 read,
                 "List the configured database connections (no credentials)",
@@ -743,7 +789,7 @@ class SQLConnector(NamedConnections, ResourceConnector):
                     else self._scope_for_category(category)
                 )
             return self._scope_for_category(category)
-        if action in ("query", "explain"):
+        if action in ("query", "export_csv", "explain"):
             return SCOPE_QUERY_READ
         if action == "execute":
             return SCOPE_QUERY_WRITE
@@ -772,7 +818,7 @@ class SQLConnector(NamedConnections, ResourceConnector):
         p = params or {}
         target = self._preview_target(p)
         if action in _SQL_ACTIONS:
-            sql = str(p.get("sql") or p.get("query") or "")[:300]
+            sql = preview_sql(str(p.get("sql") or p.get("query") or ""), self.dialect)
             bound = len(p.get("params") or []) if isinstance(p.get("params"), list) else 0
             suffix = f"  [{bound} bound value{'s' if bound != 1 else ''}]" if bound else ""
             return f"{target} | {sql}{suffix}"
@@ -824,6 +870,20 @@ class SQLConnector(NamedConnections, ResourceConnector):
             if profile.remote:
                 reasons.append("remote server")
 
+        if action == "import_csv":
+            table = str(p.get("table", ""))
+            valid = bool(_IDENTIFIER.fullmatch(table))
+            return [
+                GateAction(
+                    ActionType.INTEGRATION_WRITE,
+                    target,
+                    "insert CSV rows into " + (table if valid else "invalid table"),
+                    Risk.HIGH,
+                    blocked=not valid or read_only_conn,
+                    detail=detail,
+                    scope=SCOPE_QUERY_WRITE,
+                )
+            ]
         if action in _SQL_ACTIONS:
             analysis = self._dialect_analysis(self._sql_text(action, p))
             category = analysis.category
@@ -841,7 +901,7 @@ class SQLConnector(NamedConnections, ResourceConnector):
                         else "empty statement"
                     )
                 )
-            elif action in ("query", "explain") and category is not Category.READ:
+            elif action in ("query", "export_csv", "explain") and category is not Category.READ:
                 blocked = "query is read-only; use execute for statements that change data"
             elif action != "query" and read_only_conn and category is not Category.READ:
                 blocked = f"connection '{profile.name if profile else ''}' is read-only"
@@ -1230,7 +1290,7 @@ class SQLConnector(NamedConnections, ResourceConnector):
                             err.message + note, action=action, code=err.code, hint=err.hint
                         )
                     return self._fail(err, action)
-            return self._finish(raw, sess, limits, action, analysis, started)
+            return self._finish(raw, sess, limits, action, analysis, started, sql)
         return ResourceResult.failure("The query could not be run.", action=action)
 
     async def _ready_locked(self, sess: _Session) -> tuple[bool, ResourceResult | None]:
@@ -1261,8 +1321,14 @@ class SQLConnector(NamedConnections, ResourceConnector):
         action: str,
         analysis: SQLAnalysis,
         started: float,
+        sql: str,
     ) -> ResourceResult:
         elapsed = round((time.monotonic() - started) * 1000, 1)
+        # Drivers cannot reliably map expressions and aliases to source columns.
+        if raw.columns and any(
+            column_is_sensitive(n, limits) for n in referenced_names(sql, self.dialect)
+        ):
+            limits = replace(limits, redact_columns=("*",))
         if raw.columns or not analysis.verb or analysis.read_only:
             shaped = shape_rows(raw.columns, lambda n, rows=raw.rows: rows[:n], limits)
             data = shaped.to_data()
@@ -1422,6 +1488,103 @@ class SQLConnector(NamedConnections, ResourceConnector):
             return bad
         return await self._run(self._sql_text("explain", params), action="explain", params=params)
 
+    async def _do_migration_preview(self, params: dict[str, Any]) -> ResourceResult:
+        sql = self._sql_text("migration_preview", params)
+        analysis = self._dialect_analysis(sql)
+        try:
+            require_single_statement(analysis)
+        except StatementError as exc:
+            return ResourceResult.failure(str(exc), code=ErrorCode.VALIDATION_FAILED)
+        return ResourceResult.success(
+            "migration_preview",
+            {
+                "category": analysis.category.value,
+                "verb": analysis.verb,
+                "reason": analysis.reason,
+                "unbounded": analysis.unbounded,
+                "executed": False,
+                "implicit_commit_risk": self.dialect is Dialect.MYSQL
+                and analysis.category in (Category.SCHEMA, Category.DESTRUCTIVE),
+            },
+        )
+
+    async def _do_lock_waits(self, params: dict[str, Any]) -> ResourceResult:
+        sql = (
+            "SELECT pid AS waiting_pid, unnest(pg_blocking_pids(pid)) AS blocking_pid "
+            "FROM pg_stat_activity WHERE wait_event_type = 'Lock'"
+            if self.dialect is Dialect.POSTGRES
+            else "SELECT requesting_thread_id, blocking_thread_id FROM performance_schema.data_lock_waits"
+        )
+        return await self._run(sql, action="lock_waits", connection=params.get("connection"))
+
+    async def _do_export_csv(self, params: dict[str, Any]) -> ResourceResult:
+        from velune.core.redaction import redact_structure
+
+        result = await self._run(
+            self._sql_text("export_csv", params), action="export_csv", params=params
+        )
+        if not result.ok:
+            return result
+        data = result.data
+        output = io.StringIO()
+        writer = csv.writer(output)
+        for row in redact_structure([data["columns"], *data.pop("rows")]):
+            writer.writerow(
+                [
+                    "'" + value
+                    if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@"))
+                    else value
+                    for value in row
+                ]
+            )
+        data["csv"] = output.getvalue()
+        return result
+
+    async def _do_import_csv(self, params: dict[str, Any]) -> ResourceResult:
+        table = params.get("table")
+        text = params.get("csv")
+        if (
+            not isinstance(table, str)
+            or not _IDENTIFIER.fullmatch(table)
+            or not isinstance(text, str)
+            or len(text) > 32_768
+        ):
+            return ResourceResult.failure(
+                "Provide a simple table name and up to 32768 CSV characters.",
+                code=ErrorCode.VALIDATION_FAILED,
+            )
+        try:
+            columns, *rows = csv.reader(io.StringIO(text), strict=True)
+        except (ValueError, csv.Error):
+            return ResourceResult.failure(
+                "Invalid CSV header or quoting.", code=ErrorCode.VALIDATION_FAILED
+            )
+        if (
+            not columns
+            or not rows
+            or len(rows) * len(columns) > _MAX_PARAMS
+            or len(set(columns)) != len(columns)
+            or any(not _IDENTIFIER.fullmatch(c) for c in columns)
+            or any(len(row) != len(columns) for row in rows)
+        ):
+            return ResourceResult.failure(
+                f"Use unique column names, equal row widths and at most {_MAX_PARAMS} values.",
+                code=ErrorCode.VALIDATION_FAILED,
+            )
+        quote = '"' if self.dialect is Dialect.POSTGRES else "`"
+        names = ",".join(quote + name + quote for name in columns)
+        group = "(" + ",".join(["%s"] * len(columns)) + ")"
+        sql = f"INSERT INTO {quote}{table}{quote} ({names}) VALUES " + ",".join([group] * len(rows))
+        return await self._run(
+            sql,
+            action="import_csv",
+            allow_write=True,
+            params={
+                "connection": params.get("connection"),
+                "params": [cell for row in rows for cell in row],
+            },
+        )
+
     async def _do_execute(self, params: dict[str, Any]) -> ResourceResult:
         if (bad := self._need_sql(params, "execute")) is not None:
             return bad
@@ -1535,6 +1698,19 @@ class SQLConnector(NamedConnections, ResourceConnector):
         refusal = self._refuse(analysis, allow_write=True, action=action)
         if refusal is not None:
             return refusal
+        if (
+            self.dialect is Dialect.MYSQL
+            and not analysis.read_only
+            and (
+                analysis.category is not Category.WRITE
+                or analysis.verb not in {"insert", "update", "delete", "replace", "with"}
+            )
+        ):
+            return ResourceResult.denied_result(
+                action,
+                "MySQL may perform an implicit commit. Finish the transaction first, "
+                "then run schema changes separately with execute.",
+            )
         started = time.monotonic()
         async with sess.lock:
             tx = sess.tx
@@ -1594,7 +1770,7 @@ class SQLConnector(NamedConnections, ResourceConnector):
                 )
             tx.statements += 1
             self._arm_timer(sess)
-        result = self._finish(raw, sess, limits, action, analysis, started)
+        result = self._finish(raw, sess, limits, action, analysis, started, sql)
         if isinstance(result.data, dict):
             result.data["transaction_id"] = tx.id
             result.data["statements_in_transaction"] = tx.statements

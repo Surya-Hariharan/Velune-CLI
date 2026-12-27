@@ -98,6 +98,7 @@ async def run_swarm(
     permission: str | None = None,
     mode: ExecutionMode | None = None,
     journal: TurnJournal | None = None,
+    use_router_model: bool = True,
 ) -> SwarmOutcome:
     """Plan and run *task*. Raises ``RouteError`` for an unknown ``--skill``/``--permission``.
 
@@ -115,7 +116,7 @@ async def run_swarm(
     plan = await route(
         task,
         library,
-        provider=provider,
+        provider=provider if use_router_model else None,
         model_id=env.model_id,
         skill=skill,
         permission=permission,
@@ -147,8 +148,8 @@ async def run_swarm(
         and ToolPermission.INTEGRATION_READ in policy.allowed
     ):
         plan.notes.append(
-            "Velune integrations are not offered in this run: they need a run inside "
-            "`velune`, with resources.expose_to_model on."
+            "Velune integrations are not offered in this run. Check resources.expose_to_model "
+            "and use a tool-capable model in chat, ask or run."
         )
     store = RunStore.create(runs_root, plan)
     ui.show_plan(plan)

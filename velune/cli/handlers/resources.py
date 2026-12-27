@@ -12,6 +12,7 @@ import logging
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from rich.markup import escape
 from rich.table import Table
 
 from velune.cli import design
@@ -173,7 +174,6 @@ def show_local_tools_notice(repl: VeluneREPL) -> None:
 
 def local_tools_notice(tools: list[LocalTool]) -> list[str]:
     """Rich markup lines for the tools found on this computer."""
-    from rich.markup import escape
 
     lines = []
     connected = [
@@ -187,7 +187,10 @@ def local_tools_notice(tools: list[LocalTool]) -> list[str]:
         command = f"[bold]/resource connect {tool.resource_id}[/bold]"
         if tool.state == "needs_setup":
             secret = "an API key" if tool.resource_id == "postman" else "its password"
-            lines.append(f"[yellow]Found {tool.name}.[/yellow] Enter {secret} once: {command}")
+            details = f" ({escape(tool.detail)})" if tool.detail else ""
+            lines.append(
+                f"[yellow]Found {tool.name}{details}.[/yellow] Enter {secret} once: {command}"
+            )
         elif tool.state == "not_connected":
             reason = escape(tool.detail.rstrip("."))
             lines.append(f"[yellow]{tool.name}: {reason}.[/yellow] Try again: {command}")
@@ -293,12 +296,23 @@ async def _configure(repl: VeluneREPL, resource_id: str) -> None:
             config[key] = value
     if resource_id != "supabase":
         port = str(config["port"]).strip()
-        config["port"] = int(port) if port.isdigit() else default_port
+        if not (port.isascii() and port.isdecimal() and len(port) <= 5 and 1 <= int(port) <= 65535):
+            repl.console.print("[red]Enter a port from 1 to 65535. Nothing was saved.[/red]")
+            return
+        config["port"] = int(port)
 
     _apply_connection_options(repl, resource_id, config, options)
 
     from velune.resources.secrets import save_resource_secret
 
+    if resource_id in _SQL_DEFAULT_PORT:
+        check = await repl._resource_manager.validate_credentials(resource_id, connection, config)
+        if not check.ok:
+            repl.console.print(
+                f"[red]Not saved. {escape(check.error or 'Connection failed')}[/red] "
+                f"Check the address and credentials, then retry /resource configure {resource_id}{' ' + name if name else ''}."
+            )
+            return
     save_resource_secret(resource_id, connection, config)
     named = "" if connection == resource_id else f" {connection}"
     repl.console.print(
@@ -323,8 +337,16 @@ async def _configure_postman(repl: VeluneREPL) -> None:
     if not key or not key.strip():
         repl.console.print("[yellow]Cancelled.[/yellow]")
         return
-    save_resource_secret("postman", "postman", {"api_key": key.strip()})
-    await _open(repl, "postman")
+    config = {"api_key": key.strip()}
+    check = await repl._resource_manager.validate_credentials("postman", "postman", config)
+    if not check.ok:
+        repl.console.print(
+            f"[red]Not saved. {escape(check.error or 'Verification failed')}[/red] "
+            "Retry /resource configure postman."
+        )
+        return
+    save_resource_secret("postman", "postman", config)
+    repl.console.print("[green]Postman key verified and saved.[/green]")
 
 
 _TLS_MODES = ("require", "verify-ca", "verify-full")
@@ -477,7 +499,10 @@ async def _open(repl: VeluneREPL, resource_id: str, connection: str = "") -> Non
     if result.ok:
         repl.console.print(f"[green]Connected to [bold]{resource_id}[/bold].[/green]")
     else:
-        repl.console.print(f"[red]Could not connect to {resource_id}: {result.error}[/red]")
+        hint = getattr(result, "hint", "")
+        repl.console.print(
+            f"[red]Could not connect to {escape(resource_id)}: {escape(result.error or '')}[/red] {escape(hint or '')}"
+        )
 
 
 async def _disconnect(repl: VeluneREPL, resource_id: str) -> None:

@@ -15,6 +15,7 @@ Nothing here talks to the daemon.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from velune.core.redaction import redact_secrets
@@ -28,6 +29,39 @@ from velune.resources.docker.ownership import (
 MAX_LABELS_SHOWN = 15
 MAX_LINE = 2000
 _HIDDEN_LABELS = frozenset({LABEL_MANAGED, LABEL_SESSION, LABEL_WORKSPACE})
+
+
+_SECRET_OPTION = re.compile(
+    r"(?i)(?:^|[-_.])(?:password|passwd|pwd|secret|token|api[_-]?key|authorization|credential|private[_-]?key)$"
+)
+
+
+def _scrub(text: str, config: dict[str, Any]) -> str:
+    # Match before clipping. The same value can appear unlabelled in log output.
+    secrets = set()
+    for item in config.get("Env") or []:
+        name, _, value = str(item).partition("=")
+        if value and _SECRET_OPTION.search(name):
+            secrets.add(value)
+    for key in ("Cmd", "Entrypoint"):
+        previous = False
+        for arg in config.get(key) or []:
+            name, sep, value = str(arg).partition("=")
+            if previous and arg:
+                secrets.add(str(arg))
+            sensitive = bool(_SECRET_OPTION.search(name))
+            if sensitive and value:
+                secrets.add(value)
+            previous = sensitive and not sep
+    for value in sorted(secrets, key=len, reverse=True):
+        text = text.replace(value, "***")
+    return redact_secrets(
+        re.sub(
+            r"(?i)(--(?:password|passwd|token|secret|api[-_]?key)[ =]+)(?:\"[^\"]*\"|'[^']*'|\S+)",
+            r"\1***",
+            text,
+        )
+    )
 
 
 def short_id(value: str | None) -> str:
@@ -141,7 +175,7 @@ def container_view(attrs: dict[str, Any], owner: str) -> dict[str, Any]:
         "started_at": state.get("StartedAt") if isinstance(state, dict) else None,
         "exit_code": state.get("ExitCode") if isinstance(state, dict) else None,
         "restart_count": attrs.get("RestartCount"),
-        "command": [str(a)[:200] for a in (config.get("Cmd") or [])][:20],
+        "command": [_scrub(str(a), config)[:200] for a in (config.get("Cmd") or [])][:20],
         "environment_variables": env_names(config.get("Env")),
         "ports": ports_view(network.get("Ports")),
         "networks": sorted((network.get("Networks") or {}).keys())[:20],
@@ -180,8 +214,8 @@ def image_view(attrs: dict[str, Any], owner: str) -> dict[str, Any]:
         "architecture": attrs.get("Architecture"),
         "os": attrs.get("Os"),
         "user": config.get("User") or None,
-        "entrypoint": [str(a)[:200] for a in (config.get("Entrypoint") or [])][:10],
-        "command": [str(a)[:200] for a in (config.get("Cmd") or [])][:10],
+        "entrypoint": [_scrub(str(a), config)[:200] for a in (config.get("Entrypoint") or [])][:10],
+        "command": [_scrub(str(a), config)[:200] for a in (config.get("Cmd") or [])][:10],
         "exposed_ports": sorted((config.get("ExposedPorts") or {}).keys())[:30],
         "environment_variables": env_names(config.get("Env")),
         "labels": shown_labels(config.get("Labels")),
@@ -223,15 +257,20 @@ def network_row(attrs: dict[str, Any], owner: str = "") -> dict[str, Any]:
 
 
 def bounded_text(
-    data: bytes | str, *, max_chars: int, tail_lines: int | None = None
+    data: bytes | str,
+    *,
+    max_chars: int,
+    tail_lines: int | None = None,
+    config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Decode container output, keep the *end* (the recent part), cap it, redact secrets."""
     text = data.decode("utf-8", "replace") if isinstance(data, bytes) else str(data)
-    lines = text.splitlines()
+    lines = _scrub(text, config or {}).splitlines()
     truncated = False
     if tail_lines is not None and len(lines) > tail_lines:
         lines, truncated = lines[-tail_lines:], True
-    lines = [line[:MAX_LINE] for line in lines]
+    truncated |= any(len(line) > MAX_LINE for line in lines)
+    lines = [line[-MAX_LINE:] for line in lines]
     joined = "\n".join(lines)
     if len(joined) > max_chars:
         joined, truncated = joined[-max_chars:], True

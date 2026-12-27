@@ -746,3 +746,47 @@ def test_collections_directory_outside_the_workspace_is_refused(tmp_path):
     conn = http_connector(tmp_path, collections_dir="../elsewhere")
     assert conn._store is None
     assert conn.configuration_problem() is None
+
+
+async def test_file_import_strips_literal_secrets(tmp_path, api):
+    request = {
+        "method": "POST",
+        "url": "http://localhost/path?access_token=AuditURL374",
+        "body": {"mode": "raw", "raw": '{"password":"AuditBody374"}'},
+    }
+    document = {"info": {"name": "sample"}, "item": [{"name": "login", "request": request}]}
+    (tmp_path / "sample.json").write_text(json.dumps(document))
+    result = await connector(tmp_path, api).execute("collection_import", {"file": "sample.json"})
+    assert result.ok, result.error
+    saved = (tmp_path / result.data["saved_to"]).read_text()
+    assert "AuditURL374" not in saved and "AuditBody374" not in saved
+    assert result.data["skipped"]
+
+
+def test_only_declarative_postman_status_tests_are_translated():
+    item = {
+        "name": "health",
+        "request": {"url": "https://example.invalid/health"},
+        "event": [
+            {
+                "listen": "test",
+                "script": {
+                    "exec": [
+                        'pm.test("ready", function () {',
+                        "pm.response.to.have.status(204);",
+                        "});",
+                    ]
+                },
+            }
+        ],
+    }
+    doc = {"info": {"name": "status"}, "item": [item]}
+    result = from_postman(doc)
+    assert collection_to_dict(result.collection)["requests"][0]["assertions"] == [
+        {"type": "status", "equals": 204}
+    ]
+    assert not result.skipped
+    item["event"][0]["script"]["exec"].append("pm.environment.clear();")
+    result = from_postman(doc)
+    assert result.skipped
+    assert not collection_to_dict(result.collection)["requests"][0].get("assertions")

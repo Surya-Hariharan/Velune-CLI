@@ -134,6 +134,74 @@ def local_project_databases(workspace: Path) -> list[str]:
     return [names[rid] for rid, db in found.items() if SQLConnector.is_local_host(db.get("host"))]
 
 
+def docker_databases(rows: list[dict[str, Any]]) -> list[DiscoveryHint]:
+    """Show published loopback routes without granting them credentials."""
+    hints = []
+    for row in rows:
+        ports = dict((row.get("NetworkSettings") or {}).get("Ports") or {})
+        for item in row.get("Ports") or []:
+            if item.get("Type") == "tcp" and item.get("PublicPort"):
+                key = f"{item['PrivatePort']}/tcp"
+                ports.setdefault(key, []).append(
+                    {"HostIp": item.get("IP"), "HostPort": item["PublicPort"]}
+                )
+        for key, rid in (("5432/tcp", "postgres"), ("3306/tcp", "mysql")):
+            for binding in ports.get(key) or []:
+                port = str(binding.get("HostPort", ""))
+                if binding.get("HostIp") in ("127.0.0.1", "0.0.0.0") and port.isdecimal():
+                    hints.append(
+                        DiscoveryHint(
+                            rid, _DB_NAMES[rid], f"Docker 127.0.0.1:{port} (unverified)", "docker"
+                        )
+                    )
+    return hints
+
+
+def system_databases() -> list[DiscoveryHint]:
+    """Read process and Windows service metadata without credentials or port scans."""
+    import psutil
+
+    hints = []
+    processes = {"postgres": "postgres", "mysqld": "mysql", "mariadbd": "mysql"}
+    for process in psutil.process_iter(["name"]):
+        rid = processes.get((process.info["name"] or "").lower().removesuffix(".exe"))
+        if rid:
+            try:
+                for sock in process.net_connections(kind="tcp"):
+                    if (
+                        not (rid == "mysql" and sock.laddr and sock.laddr.port == 33060)
+                        and sock.status == psutil.CONN_LISTEN
+                        and sock.laddr.ip in ("127.0.0.1", "0.0.0.0")
+                    ):
+                        hints.append(
+                            DiscoveryHint(
+                                rid,
+                                _DB_NAMES[rid],
+                                f"local process 127.0.0.1:{sock.laddr.port}",
+                                "process",
+                            )
+                        )
+            except (psutil.Error, OSError, AttributeError):
+                continue
+    if hasattr(psutil, "win_service_iter"):
+        for service in psutil.win_service_iter():
+            name = service.name().lower()
+            for prefix, rid in (
+                ("postgresql", "postgres"),
+                ("mysql", "mysql"),
+                ("mariadb", "mysql"),
+            ):
+                if name.startswith(prefix):
+                    try:
+                        state = service.status()
+                    except (psutil.Error, OSError):
+                        continue
+                    hints.append(
+                        DiscoveryHint(rid, _DB_NAMES[rid], f"Windows service {state}", "service")
+                    )
+    return hints
+
+
 def postman_files(root: Path) -> list[Path]:
     """Postman collections and environments exported into the project."""
     found: list[Path] = []

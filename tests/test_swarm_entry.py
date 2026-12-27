@@ -354,3 +354,42 @@ def test_settings_from_the_old_council_still_load():
 
 def test_settings_defaults_match_the_engine():
     assert setup.swarm_settings(None, fakes.model()).max_seconds == SwarmSettings().max_seconds
+
+
+@pytest.mark.parametrize("selected_skill", [None, "coding"])
+async def test_headless_integration_profile_respects_exposure(tmp_path, selected_skill):
+    from velune.kernel.config import VeluneConfig
+
+    for enabled in (False, True):
+        offered = set()
+
+        def respond(request, offered=offered):
+            offered.update(t["function"]["name"] for t in request.tools or [])
+            return fakes.text("done")
+
+        provider = fakes.ScriptedProvider(respond)
+        container = fakes.FakeContainer(
+            {
+                "runtime.workspace": str(tmp_path),
+                "runtime.config": VeluneConfig(resources={"expose_to_model": enabled}),
+                "runtime.tool_registry": fakes.registry(),
+                "runtime.model_registry": SimpleNamespace(list_all=lambda: [fakes.model()]),
+                "runtime.provider_registry": SimpleNamespace(
+                    get=lambda pid, provider=provider: provider
+                ),
+            }
+        )
+        outcome = await setup.run_headless(
+            container,
+            "Read Docker logs",
+            skill=selected_skill,
+            permission="integrations",
+            context="",
+            offer_integrations=True,
+        )
+        if enabled:
+            assert outcome.plan.skill == (selected_skill or "live-integrations")
+        assert ("Live results are unverified" in outcome.content) == enabled
+        assert ("docker__logs" in offered) == enabled
+        assert ("integrations_list" in offered) == enabled
+        assert "docker__start" not in offered

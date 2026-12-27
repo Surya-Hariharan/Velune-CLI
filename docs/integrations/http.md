@@ -92,6 +92,12 @@ A collection is a list of requests that run in order. It is a file in `.velune/a
 
 Velune can also import and run [Postman](postman.md) collections.
 
+## GitHub Actions
+
+Ask for recent GitHub Actions runs in `owner/repository`. The read-only `github_actions` operation accepts `view=runs`, `view=jobs` with a run ID or `view=logs` with a job ID. The default service is `https://api.github.com`. For a compatible enterprise API specify an HTTP environment with its API base URL. Use a named, origin-bound credential for private repositories.
+
+The same network, redirect and response-size rules apply. Credentials are removed on cross-origin redirects. Inspect HTTP status before treating a request as successful. Large logs may exceed the configured limit.
+
 ## OpenAPI
 
 Velune can load an OpenAPI 3.0 or 3.1 file, search it and check a request against it before sending. Files can be JSON or YAML. Swagger 2.0 is not supported.

@@ -361,7 +361,7 @@ class MySQLConnector(SQLConnector):
             DiscoveryHint(
                 resource_id=self.resource_id,
                 display_name="Local MySQL / MariaDB",
-                detail=f"{host}:{port}",
+                detail=f"{host}:{port} (unverified listener)",
                 source="port-probe",
                 suggested={"host": host, "port": port},
             )

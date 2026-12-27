@@ -4,7 +4,7 @@
 
 ## Set up
 
-Velune finds a PostgreSQL or MySQL server on your computer by itself. It needs the password once, in one of two ways:
+Velune looks for database processes, Windows services, default listeners and published ports on a connected local Docker engine. A port alone is an unverified hint. Confirm the destination before entering credentials. It needs the password once, in one of two ways:
 
 - **From the project.** If the project's `.env` holds an address such as `DATABASE_URL=postgresql://user:password@localhost:5432/shop`, Velune connects with it. It does so only in a [trusted project](../safety-and-data/permissions.md) and only to a database on this computer. Nothing is copied or saved.
 - **From you.** Velune asks for the address, user and password, encrypts them and connects:
@@ -13,7 +13,7 @@ Velune finds a PostgreSQL or MySQL server on your computer by itself. It needs t
   /resource connect postgres
   ```
 
-From then on it connects at every start, if the database is on this computer. A connection you saved comes before the one in `.env`. To turn this off, set `auto_connect = false` under `[resources.postgres]` or `[resources.mysql]`.
+A replacement is checked before saving. Retry a failed change with `/resource configure postgres` or `/resource configure mysql`. From then on it connects at every start, if the database is on this computer. A connection you saved comes before the one in `.env`. To turn this off, set `auto_connect = false` under `[resources.postgres]` or `[resources.mysql]`.
 
 PostgreSQL is not available on Windows on ARM64.
 
@@ -54,8 +54,17 @@ Even Auto mode asks before every change to a database.
 
 - Queries that only read run in a read-only transaction, so the database itself refuses changes.
 - One statement at a time.
-- Several changes can be made in a transaction. Each asks, and nothing is saved until the end.
+- Group data changes in a transaction on transactional tables. Each change asks. Run MySQL schema changes separately because they can implicitly commit earlier changes.
 - At most 200 rows are returned. Columns named like `password` or `token` are masked.
+
+## Reviewing and moving data
+
+- `migration_preview` classifies one statement without executing it. It flags destructive operations and MySQL implicit commit risk. It does not simulate a migration or verify dependencies.
+- `lock_waits` shows blocking and waiting IDs using PostgreSQL activity or MySQL Performance Schema. Visibility depends on server privileges.
+- `export_csv` returns bounded CSV text for a read query. Check truncation and masking before using it. Text that could be a spreadsheet formula gets a leading apostrophe. This is for small reports, not lossless backup.
+- `import_csv` accepts a simple table name and inline CSV with unique column headers. Use non-sensitive text only. Each insert asks for approval and binds at most 64 values. No local file is opened.
+
+When a query mentions sensitive identifiers, Velune conservatively masks the entire result if it cannot safely track aliases. Prefer selecting only the columns you need.
 
 ## Supabase
 

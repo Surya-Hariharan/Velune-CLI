@@ -388,11 +388,27 @@ class ToolLoopRunner:
         workspace = self._base_ctx.workspace if self._base_ctx else None
 
         for turn in range(1, self._max_turns + 1):
+            snapshot = list(messages)
+            guidance = getattr(self._dynamic, "task_guidance", None)
+            if (
+                callable(guidance)
+                and request.tools is None
+                and (note := guidance(set(self._route)))
+            ):
+                if (
+                    snapshot
+                    and snapshot[0].get("role") == "system"
+                    and isinstance(snapshot[0].get("content"), str)
+                ):
+                    snapshot[0] = {**snapshot[0], "content": snapshot[0]["content"] + "\n" + note}
+                else:
+                    snapshot.insert(0, {"role": "system", "content": note})
+
             req = request.model_copy(
                 update={
                     # Snapshot: the live list keeps growing after this turn, and
                     # providers (or tests) may hold the request beyond the call.
-                    "messages": list(messages),
+                    "messages": snapshot,
                     "tools": tools or None,
                     # Never force tool use on iterated turns; the model must be
                     # able to finish with text.
@@ -626,7 +642,7 @@ class ToolLoopRunner:
                 call=call,
                 result=f"Error: {reason}"
                 if reason
-                else f"Error: the user denied permission to run '{name}'.",
+                else f"Error: the approver denied permission to run '{name}'.",
                 error=True,
                 duration_ms=(time.perf_counter() - start) * 1000.0,
                 source=kind,

@@ -20,7 +20,7 @@ The Postman app does not let other programs read it, so Velune reads your collec
 /resource connect postman
 ```
 
-The key is encrypted, and the model never sees it. After that, ask in plain words:
+Velune verifies a replacement key before storing it. After a restart a stored key is unverified until a successful API request. Disconnect clears verification and keeps the encrypted key. After that, ask in plain words:
 
 ```text
 which Postman collections do I have?
@@ -33,11 +33,13 @@ Velune contacts Postman only for such a request or when you connect, and it chan
 
 | Imported | Left out, and listed for you |
 | --- | --- |
-| Requests, folders, headers and bodies | Scripts and tests |
+| Requests, folders, headers and bodies | JavaScript and unsupported tests |
 | Variables, path variables such as `:id`, and an environment | File uploads |
 | Bearer and API key logins that use a `{{variable}}` | Variables that look secret, such as a password or token |
 
-From your Postman account, secret values written inside a request are left out too. In a file you exported yourself, those in a request body or address stay, so check the file before you share it.
+A standalone request test such as `pm.test("ready", function () { pm.response.to.have.status(204); });` becomes a status assertion. Velune never executes JavaScript.
+
+Both file and account imports mask recognized literal credentials. Review skipped items and the saved file before sharing it. Postman test scripts do not run, so a passing HTTP request does not prove those assertions passed.
 
 Save a missing secret with `/resource configure http <name>`. [HTTP APIs](http.md) explains how to use it.
 

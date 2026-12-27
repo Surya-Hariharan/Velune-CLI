@@ -8,9 +8,9 @@ server** (for example ``docker run -p 5432:5432 -e POSTGRES_PASSWORD=pw postgres
     VELUNE_LIVE_MYSQL="127.0.0.1:3306:mysql:root:pw" \\
         python -m pytest tests/test_sql_live.py
 
-``VELUNE_LIVE_*`` is ``host:port:database:user:password``. The tests only create
-temporary tables inside transactions that are rolled back, and never touch existing
-data. They exercise what the fakes cannot: the real drivers' read-only transactions,
+``VELUNE_LIVE_*`` is ``host:port:database:user:password``. Use disposable servers only.
+These tests DROP and recreate schemas and roles named velune_live, velune_live_world
+and velune_limited. They exercise what the fakes cannot: the real drivers' read-only transactions,
 server-side statement timeouts, server cursors, cancellation and catalog SQL.
 """
 
@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import secrets
 from types import SimpleNamespace
 
 import pytest
@@ -95,13 +96,10 @@ async def test_bound_parameters_round_trip(live):
 
 
 async def test_a_transaction_commits_and_rolls_back_for_real(live):
+    made = await live.execute("execute", {"sql": "CREATE TEMPORARY TABLE velune_live_tx (a int)"})
+    assert made.ok, made.error
     begin = await live.execute("transaction_begin", {})
     tid = begin.data["transaction_id"]
-    made = await live.execute(
-        "transaction_execute",
-        {"transaction_id": tid, "sql": "CREATE TEMPORARY TABLE velune_live_tx (a int)"},
-    )
-    assert made.ok, made.error
     inserted = await live.execute(
         "transaction_execute",
         {"transaction_id": tid, "sql": "INSERT INTO velune_live_tx VALUES (%s)", "params": [1]},
@@ -180,11 +178,12 @@ def pg_world():
     )
     run(f"CREATE INDEX users_email_idx ON {_SCHEMA}.users (email)")
     run(f"CREATE VIEW {_SCHEMA}.v_users AS SELECT id, email FROM {_SCHEMA}.users")
-    run(f"CREATE ROLE {_ROLE} LOGIN")
+    limited_password = secrets.token_hex(20)
+    run(f"CREATE ROLE {_ROLE} LOGIN PASSWORD '{limited_password}'")
     run(f"GRANT USAGE ON SCHEMA {_SCHEMA} TO {_ROLE}")
     run(f"GRANT SELECT ON {_SCHEMA}.orgs TO {_ROLE}")  # but NOT users, nor the view
     try:
-        yield SimpleNamespace(cfg=cfg, admin=admin)
+        yield SimpleNamespace(cfg=cfg, admin=admin, limited_password=limited_password)
     finally:
         run(f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")
         run(f"DROP ROLE IF EXISTS {_ROLE}")
@@ -226,7 +225,7 @@ async def test_the_catalog_of_a_real_schema(pg_world):
 
 
 async def test_discovery_shows_a_restricted_role_only_what_it_can_use(pg_world):
-    c = _pg(pg_world.cfg, username=_ROLE, password="")
+    c = _pg(pg_world.cfg, username=_ROLE, password=pg_world.limited_password)
     tables = await c.execute("list_tables", {"schema": _SCHEMA})
     assert tables.ok, tables.error
     assert [t["name"] for t in tables.data["tables"]] == ["orgs"]  # not users, not the view
@@ -331,7 +330,9 @@ def my_world():
             cur.execute(sql)
             return cur.fetchall()
 
-    host = cfg["host"]
+    # The account host is the client as seen by MySQL, often a Docker gateway.
+    host = run("SELECT SUBSTRING_INDEX(USER(), '@', -1)")[0][0]
+    assert all(ch.isalnum() or ch in ".:-" for ch in host)
     run(f"DROP DATABASE IF EXISTS {_MY_DB}")
     run(f"DROP USER IF EXISTS '{_MY_LIMITED}'@'{host}'")
     run(f"CREATE DATABASE {_MY_DB}")
@@ -348,7 +349,17 @@ def my_world():
     run(f"CREATE VIEW {_MY_DB}.v_users AS SELECT id, email FROM {_MY_DB}.users")
     run(f"CREATE USER '{_MY_LIMITED}'@'{host}' IDENTIFIED BY 'limited-pass'")
     run(f"GRANT SELECT ON {_MY_DB}.orgs TO '{_MY_LIMITED}'@'{host}'")  # not users, not the view
-    run(f"GRANT ALL ON {_MY_DB}.* TO '{cfg['username']}'@'{host}'")
+    if cfg["username"] != admin_cfg["username"]:
+        with (
+            pymysql.connect(
+                host=cfg["host"], port=cfg["port"], user=cfg["username"], password=cfg["password"]
+            ) as client,
+            client.cursor() as cur,
+        ):
+            cur.execute("SELECT CURRENT_USER()")
+            user, account_host = cur.fetchone()[0].rsplit("@", 1)
+        with admin.cursor() as cur:
+            cur.execute(f"GRANT ALL ON {_MY_DB}.* TO %s@%s", (user, account_host))
     try:
         yield SimpleNamespace(cfg={**cfg, "database": _MY_DB}, admin=admin, run=run, host=host)
     finally:
@@ -469,7 +480,9 @@ async def test_mysql_execute_commits_and_binds_hostile_values_safely(my_world):
         "execute", {"sql": "INSERT INTO orgs (name) VALUES (%s)", "params": [hostile]}
     )
     assert out.ok and out.data["rows_affected"] == 1
-    assert my_world.run(f"SELECT name FROM {_MY_DB}.orgs") == ((hostile,),)  # verbatim, table intact
+    assert my_world.run(f"SELECT name FROM {_MY_DB}.orgs") == (
+        (hostile,),
+    )  # verbatim, table intact
     back = await c.execute(
         "query", {"sql": "SELECT name FROM orgs WHERE name = %s", "params": [hostile]}
     )
@@ -484,3 +497,86 @@ async def test_mysql_rejects_stacked_statements_before_they_reach_the_server(my_
     tables = await c.execute("list_tables", {})
     assert "orgs" in {t["name"] for t in tables.data["tables"]}
     await c.disconnect()
+
+
+async def test_sensitive_source_aliased(live):
+    result = await live.execute(
+        "query", {"sql": "SELECT password AS note FROM (SELECT 'Canary374' AS password) t"}
+    )
+    assert result.ok and result.data["rows"] == [["***"]]
+    preview = live.authorization_preview("execute", {"sql": "UPDATE t SET note='Canary374'"})
+    assert "Canary374" not in preview
+
+
+async def test_mysql_ddl_cannot_commit_prior_changes(my_world):
+    c = _my(my_world.cfg)
+    tid = (await c.execute("transaction_begin", {})).data["transaction_id"]
+    try:
+        assert (
+            await c.execute(
+                "transaction_execute",
+                {"transaction_id": tid, "sql": "INSERT INTO orgs(name) VALUES ('pending')"},
+            )
+        ).ok
+        ddl = await c.execute(
+            "transaction_execute", {"transaction_id": tid, "sql": "CREATE TABLE unintended(id int)"}
+        )
+        await c.execute("transaction_rollback", {"transaction_id": tid})
+        assert my_world.run(f"SELECT COUNT(*) FROM {_MY_DB}.orgs")[0][0] == 0
+        assert not my_world.run(f"SHOW TABLES FROM {_MY_DB} LIKE 'unintended'")
+        assert not ddl.ok and "implicit" in ddl.error
+    finally:
+        await c.disconnect()
+
+
+async def test_bad_replacement_preserves_saved_credentials(live, monkeypatch, tmp_path):
+    from tests.test_resources import _canned_prompt, _FakeRepl
+    from velune.cli.handlers.resources import _configure
+    from velune.resources.manager import build_default_manager
+
+    r = live.resource_id
+    cfg = live._explicit_config
+    repl = _FakeRepl()
+    repl._resource_manager = build_default_manager(workspace=tmp_path)
+
+    async def empty():
+        return []
+
+    monkeypatch.setattr(repl._resource_manager, "discover", empty)
+    saved = []
+    monkeypatch.setattr(
+        "velune.resources.secrets.save_resource_secret", lambda *args: saved.append(args)
+    )
+    _canned_prompt(
+        monkeypatch,
+        [cfg["host"], str(cfg["port"]), cfg["database"], cfg["username"], "bad-audit-input"],
+    )
+    await _configure(repl, r)
+    assert not saved
+    assert "bad-audit-input" not in repl.console.file.getvalue()
+    result = await repl._resource_manager.validate_credentials(r, r, cfg)
+    assert result.ok, result.error
+
+
+async def test_migration_preview_and_lock_waits(live):
+    review = await live.execute("migration_preview", {"sql": "DROP TABLE audit_preview"})
+    assert review.ok and review.data["category"] == "destructive"
+    locks = await live.execute("lock_waits", {})
+    assert locks.ok and "rows" in locks.data
+
+
+async def test_csv_round_trip(live):
+    created = await live.execute(
+        "execute", {"sql": "CREATE TEMPORARY TABLE audit_csv (id int, name varchar(100))"}
+    )
+    assert created.ok
+    imported = await live.execute(
+        "import_csv", {"table": "audit_csv", "csv": "id,name\n1,Mo\n2,=1+2\n"}
+    )
+    assert imported.ok and imported.data["rows_affected"] == 2
+    exported = await live.execute("export_csv", {"sql": "SELECT * FROM audit_csv ORDER BY id"})
+    assert exported.ok and exported.data["csv"].splitlines() == ["id,name", "1,Mo", "2,'=1+2"]
+    assert not (
+        await live.execute("import_csv", {"table": "audit_csv; DROP TABLE users", "csv": "id\n1"})
+    ).ok
+    assert not (await live.execute("export_csv", {"sql": "DELETE FROM audit_csv"})).ok

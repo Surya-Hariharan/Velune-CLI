@@ -271,7 +271,16 @@ def test_the_manifest_groups_operations_into_the_documented_categories(pg):
     for op in manifest.operations:
         by_cat.setdefault(op.category, set()).add(op.action)
     assert set(by_cat) == {"connections", "schema", "query_read", "query_write", "transactions"}
-    assert by_cat["query_read"] == {"query", "explain"} and by_cat["query_write"] == {"execute"}
+    assert by_cat["query_read"] == {
+        "query",
+        "explain",
+        "export_csv",
+        "migration_preview",
+        "lock_waits",
+    } and by_cat["query_write"] == {
+        "execute",
+        "import_csv",
+    }
     assert by_cat["transactions"] == {
         "transaction_begin",
         "transaction_execute",
@@ -492,3 +501,11 @@ async def test_operations_beyond_the_tool_budget_reach_the_database_through_the_
     ]  # authorized as the operation itself
     assert json.loads(result.invocations[2].result)["ok"] is True
     assert sql_env.db.committed == []
+
+
+def test_import_csv_is_always_gated(pg, tmp_path):
+    assert all_modes(pg, "import_csv", {"table": "orgs", "csv": "name\na"}, tmp_path) == (
+        "ask",
+        "deny",
+        "ask",
+    )

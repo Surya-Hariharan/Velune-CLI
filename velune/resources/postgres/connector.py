@@ -371,7 +371,7 @@ class PostgresConnector(SQLConnector):
             DiscoveryHint(
                 resource_id=self.resource_id,
                 display_name="Local PostgreSQL",
-                detail=f"{host}:{port}",
+                detail=f"{host}:{port} (unverified listener)",
                 source="port-probe",
                 suggested={"host": host, "port": port},
             )

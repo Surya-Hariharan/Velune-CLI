@@ -243,7 +243,9 @@ def map_exception(exc: BaseException, url: ParsedUrl, limits: HttpLimits) -> Htt
         return HttpFailure(ErrorCode.CONNECTION_FAILED, f"The connection to {where} was dropped.")
     if isinstance(exc, (httpx.RemoteProtocolError, httpx.DecodingError)):
         return HttpFailure(
-            ErrorCode.INVALID_RESPONSE, f"{where} sent a response that is not valid HTTP."
+            ErrorCode.INVALID_RESPONSE,
+            f"{where} sent a response that is not valid HTTP.",
+            hint="Check the server logs and verify the URL scheme and port.",
         )
     if isinstance(exc, (httpx.UnsupportedProtocol, httpx.InvalidURL)):
         return HttpFailure(ErrorCode.INVALID_URL, "The URL could not be used.")
@@ -339,6 +341,7 @@ class HttpExecutor:
             raise HttpFailure(
                 ErrorCode.TIMEOUT,
                 f"The request did not finish within {deadline:g}s (including any redirects).",
+                hint="Check server health and verify any changes before retrying. Increase timeout for slow responses.",
             ) from None
 
     async def _send(self, request: OutRequest) -> HttpOutcome:

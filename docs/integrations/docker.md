@@ -24,13 +24,16 @@ start the compose project and wait until the database is ready
 | Volumes and networks | Create, remove, connect |
 | Compose | Check the file, start, stop, take down, read logs |
 
-Velune cannot run commands inside a container.
+The `exec` operation accepts four fixed diagnostics, `id`, `uname` (with `-a`), `uptime` and `df` (with `-h`). It asks for approval even for containers Velune created. Arbitrary commands and shell arguments are refused. A container controls its own binaries, so use this only on images you trust.
+
+To publish an existing image, use `image_push` with a fully qualified name such as `registry.example.org/team/api:v2`. Verify the destination in the approval prompt. Docker uses your registry login. If the result is uncertain, check the remote digest before retrying.
 
 ## What needs your approval
 
 | Action | Manual | Plan | Auto |
 | --- | --- | --- | --- |
 | Looking at things | allowed | allowed | allowed |
+| Run a diagnostic or publish an image | asks | refused | asks |
 | Create an ordinary container, start an ordinary Compose file | asks | refused | allowed |
 | Start or stop something Velune created in this session | asks | refused | allowed |
 | Start, stop or remove anything else | asks | refused | asks |

@@ -632,12 +632,20 @@ def _load_mcp_json(path: Path) -> list[ServerConfig]:
         data = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
             return []
+        if "mcpServers" in data:
+            data = data["mcpServers"]
+            if not isinstance(data, dict):
+                return []
         configs = []
         for name, entry in data.items():
             if not isinstance(entry, dict):
                 continue
             try:
-                configs.append(ServerConfig.from_dict(name, entry))
+                config = ServerConfig.from_dict(name, entry)
+                endpoint = config.command if config.transport.value == "stdio" else config.url
+                if not isinstance(endpoint, str) or not endpoint.strip():
+                    continue
+                configs.append(config)
             except Exception as exc:
                 logger.warning("Skipping malformed .mcp.json entry '%s': %s", name, exc)
         return configs

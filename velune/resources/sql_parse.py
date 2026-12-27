@@ -636,6 +636,33 @@ def analyze_sql(sql: str, dialect: Dialect = Dialect.GENERIC) -> SQLAnalysis:
     )
 
 
+def referenced_names(sql: str, dialect: Dialect) -> set[str]:
+    """Include identifiers before aliasing, even in nested projections."""
+    names = set()
+    for escape in (False, True):
+        try:
+            for token in _tokenize(sql, dialect, escape):
+                if token.kind in ("word", "quoted"):
+                    names.add(token.text.strip('"`'))
+        except _Unterminated:
+            continue
+    return names
+
+
+def preview_sql(sql: str, dialect: Dialect) -> str:
+    """Keep structure while omitting comments and literal values."""
+    try:
+        tokens = _tokenize(sql, dialect, True)
+    except _Unterminated:
+        return "[unparseable statement]"
+    return " ".join(
+        "?"
+        if token.kind == "string" or (dialect is Dialect.MYSQL and token.text.startswith('"'))
+        else token.text
+        for token in tokens
+    )[:300]
+
+
 class StatementError(ValueError):
     """The request is not exactly one acceptable statement."""
 
