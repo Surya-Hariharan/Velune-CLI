@@ -1,7 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 750 420" role="img" aria-labelledby="t d" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif">
 <title id="t">Velune</title>
 <desc id="d">The Velune logo drawn in white ASCII characters on orange. A coding agent for your terminal that asks before it changes your code.</desc>
-<rect x="0" y="0" width="750" height="420" rx="22" fill="#E89458"/>
+<defs><clipPath id="k0"><rect x="0" y="0" width="750" height="420" rx="22"/></clipPath>
+<linearGradient id="b0" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="750" y2="420"><stop offset="0" stop-color="#f3ab75"/><stop offset="0.42" stop-color="#E89458"/><stop offset="1" stop-color="#da7836"/></linearGradient>
+<radialGradient id="p0"><stop offset="0" stop-color="#ffe0c4" stop-opacity="0.48"/><stop offset="1" stop-color="#ffe0c4" stop-opacity="0"/></radialGradient>
+<radialGradient id="q0"><stop offset="0" stop-color="#fff" stop-opacity="0.22"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+<linearGradient id="h0" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="120"><stop offset="0" stop-color="#fff" stop-opacity="0.46"/><stop offset="1" stop-color="#fff" stop-opacity="0.06"/></linearGradient>
+<linearGradient id="r0" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="750" y2="420"><stop offset="0" stop-color="#fff" stop-opacity="0.95"/><stop offset="0.35" stop-color="#fff" stop-opacity="0.25"/><stop offset="0.7" stop-color="#fff" stop-opacity="0.18"/><stop offset="1" stop-color="#fff" stop-opacity="0.8"/></linearGradient>
+<linearGradient id="s0"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".42"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+</defs>
+<g clip-path="url(#k0)"><rect x="0" y="0" width="750" height="420" fill="url(#b0)"/><ellipse cx="698" cy="437" rx="357" ry="260" fill="url(#p0)"/><ellipse cx="30" cy="412" rx="252" ry="168" fill="url(#q0)"/><path d="M596 0h98l-176 420h-98z" fill="#fff" fill-opacity="0.085"/><path d="M716 0h26l-176 420h-26z" fill="#fff" fill-opacity="0.085"/><path d="M0 0h750v60Q390 127 0 96z" fill="url(#h0)"/><g transform="translate(-326 0)"><rect x="176" y="0" width="130" height="420" transform="skewX(-22.8)" fill="url(#s0)"/><animateTransform attributeName="transform" type="translate" values="-326 0;-326 0;770 0;770 0" keyTimes="0;.12;.42;1" calcMode="spline" keySplines="0 0 1 1;.4 0 .3 1;0 0 1 1" dur="8s" begin="0s" repeatCount="indefinite"/></g></g><rect x="0.9" y="0.9" width="748.2" height="418.2" rx="21.1" fill="none" stroke="url(#r0)" stroke-width="1.8"/>
 <g transform="translate(344.0 10.0) scale(0.8)" fill="#fff" fill-opacity=".13"><path d="M53.643 288A200 200 0 0 1 431.505 166H292L187 288Z"/><path d="M446.357 212A200 200 0 0 1 68.495 334H208L313 212Z"/></g>
 <g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono','Liberation Mono',monospace" font-size="8.32" fill="#ffffff" font-weight="700">
 <text x="499.0" y="56.2" textLength="92.0" lengthAdjust="spacingAndGlyphs">-:*++#%%%%%%%%*++-:.</text>

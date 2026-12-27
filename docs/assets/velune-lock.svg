@@ -1,7 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 375 590" role="img" aria-labelledby="t d" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif">
 <title id="t">Privacy</title>
 <desc id="d">A padlock grown from vines, drawn in white ASCII characters on orange. Nothing is sent to Velune.</desc>
-<rect x="8" y="0" width="367" height="590" rx="18" fill="#E89458"/>
+<defs><clipPath id="k0"><rect x="8" y="0" width="367" height="590" rx="18"/></clipPath>
+<linearGradient id="b0" gradientUnits="userSpaceOnUse" x1="8" y1="0" x2="375" y2="590"><stop offset="0" stop-color="#f3ab75"/><stop offset="0.42" stop-color="#E89458"/><stop offset="1" stop-color="#da7836"/></linearGradient>
+<radialGradient id="p0"><stop offset="0" stop-color="#ffe0c4" stop-opacity="0.48"/><stop offset="1" stop-color="#ffe0c4" stop-opacity="0"/></radialGradient>
+<radialGradient id="q0"><stop offset="0" stop-color="#fff" stop-opacity="0.22"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+<linearGradient id="h0" gradientUnits="userSpaceOnUse" x1="8" y1="0" x2="8" y2="120"><stop offset="0" stop-color="#fff" stop-opacity="0.46"/><stop offset="1" stop-color="#fff" stop-opacity="0.06"/></linearGradient>
+<linearGradient id="r0" gradientUnits="userSpaceOnUse" x1="8" y1="0" x2="375" y2="590"><stop offset="0" stop-color="#fff" stop-opacity="0.95"/><stop offset="0.35" stop-color="#fff" stop-opacity="0.25"/><stop offset="0.7" stop-color="#fff" stop-opacity="0.18"/><stop offset="1" stop-color="#fff" stop-opacity="0.8"/></linearGradient>
+<linearGradient id="s0"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".42"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+</defs>
+<g clip-path="url(#k0)"><rect x="8" y="0" width="367" height="590" fill="url(#b0)"/><ellipse cx="349" cy="614" rx="312" ry="228" fill="url(#p0)"/><ellipse cx="23" cy="578" rx="220" ry="147" fill="url(#q0)"/><path d="M461 0h48l-248 590h-48z" fill="#fff" fill-opacity="0.085"/><path d="M520 0h13l-248 590h-13z" fill="#fff" fill-opacity="0.085"/><path d="M8 0h367v60Q199 127 8 96z" fill="url(#h0)"/><g transform="translate(-398 0)"><rect x="256" y="0" width="130" height="590" transform="skewX(-22.8)" fill="url(#s0)"/><animateTransform attributeName="transform" type="translate" values="-398 0;-398 0;387 0;387 0" keyTimes="0;.12;.42;1" calcMode="spline" keySplines="0 0 1 1;.4 0 .3 1;0 0 1 1" dur="8s" begin="0.7s" repeatCount="indefinite"/></g></g><rect x="8.9" y="0.9" width="365.2" height="588.2" rx="17.1" fill="none" stroke="url(#r0)" stroke-width="1.8"/>
 <text x="191.5" y="52" font-size="23" fill="#24150b" font-weight="700" text-anchor="middle" letter-spacing="-.3">Privacy</text><text x="191.5" y="78" font-size="15" fill="#24150b" font-weight="400" text-anchor="middle">Nothing is sent to Velune</text>
 <g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono','Liberation Mono',monospace" font-size="5.94" fill="#ffffff" font-weight="700">
 <text x="177.7" y="121.9" textLength="3.3" lengthAdjust="spacingAndGlyphs">-</text>

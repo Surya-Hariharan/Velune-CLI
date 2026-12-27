@@ -1,6 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 48" role="img" aria-labelledby="t d" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif">
 <title id="t">Docs</title>
 <desc id="d">Open: Docs</desc>
-<rect x="8.75" y="0.75" width="174.5" height="46.5" rx="13.25" fill="#ffffff" stroke="#f1d3bd" stroke-width="1.5"/>
+<defs><clipPath id="k0"><rect x="8" y="0" width="176" height="48" rx="14"/></clipPath>
+<linearGradient id="b0" gradientUnits="userSpaceOnUse" x1="8" y1="0" x2="184" y2="48"><stop offset="0" stop-color="#ffffff"/><stop offset="0.5" stop-color="#fffaf6"/><stop offset="1" stop-color="#ffeedf"/></linearGradient>
+<radialGradient id="p0"><stop offset="0" stop-color="#E89458" stop-opacity="0.42"/><stop offset="1" stop-color="#E89458" stop-opacity="0"/></radialGradient>
+<radialGradient id="q0"><stop offset="0" stop-color="#E89458" stop-opacity="0.2"/><stop offset="1" stop-color="#E89458" stop-opacity="0"/></radialGradient>
+<linearGradient id="h0" gradientUnits="userSpaceOnUse" x1="8" y1="0" x2="8" y2="24"><stop offset="0" stop-color="#fff" stop-opacity="0.95"/><stop offset="1" stop-color="#fff" stop-opacity="0.25"/></linearGradient>
+<linearGradient id="r0" gradientUnits="userSpaceOnUse" x1="8" y1="0" x2="184" y2="48"><stop offset="0" stop-color="#E89458" stop-opacity="0.55"/><stop offset="0.4" stop-color="#E89458" stop-opacity="0.22"/><stop offset="1" stop-color="#E89458" stop-opacity="0.85"/></linearGradient>
+</defs>
+<g clip-path="url(#k0)"><rect x="8" y="0" width="176" height="48" fill="url(#b0)"/><ellipse cx="172" cy="50" rx="41" ry="30" fill="url(#p0)"/><ellipse cx="15" cy="47" rx="29" ry="19" fill="url(#q0)"/><path d="M127 0h23l-20 48h-23z" fill="#fff" fill-opacity="0.5"/><path d="M155 0h6l-20 48h-6z" fill="#fff" fill-opacity="0.5"/><path d="M8 0h176v12Q100 25 8 19z" fill="url(#h0)"/></g><rect x="8.75" y="0.75" width="174.5" height="46.5" rx="13.25" fill="none" stroke="url(#r0)" stroke-width="1.5"/><rect x="10.3" y="2.3" width="171.4" height="43.4" rx="11.7" fill="none" stroke="#fff" stroke-opacity=".9" stroke-width="1.4"/>
 <g transform="translate(75 24)" fill="none" stroke="#E89458" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M-5.500-7h7.500l3.500 3.500v10.500h-11zM-2.500-1h5M-2.500 3h5"/></g><text x="93" y="29" font-size="15" fill="#24150b" font-weight="600" text-anchor="start">Docs</text>
 </svg>
