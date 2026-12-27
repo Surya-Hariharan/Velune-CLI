@@ -12,13 +12,13 @@ Start with `/doctor`, or `velune doctor` in the terminal. It checks the installa
 | A model is not listed | Check that its server runs, then open `/connect` and pick the provider |
 | A model is marked unavailable | `/model status` gives the reason, such as a stopped server or an unplugged drive |
 | "The key was rejected" | Save a new key with `velune provider add <id>` |
-| Answers are slow | Use a smaller model, or `/mode fast`. `/rig` shows what suits your computer |
+| Answers are slow | Use a smaller model, or `/effort fast`. `/doctor hardware` shows what suits your computer |
 | The model only talks about changing files | It may not support tools. See [Local models](../configuration/local-models.md#how-models-use-tools) |
 | The model forgets what you said | `/context` shows whether the conversation is too long |
-| Velune looks at the wrong files | Run `/index standard`, or name the file with `@path` |
+| Velune looks at the wrong files | Run `/project index standard`, or name the file with `@path` |
 | A project's settings, MCP servers or hooks are ignored | The folder is not trusted. Run `velune trust add` in it, then restart Velune |
 | The screen looks wrong | Press Ctrl+L, or start with `velune --plain` |
-| The session ended suddenly | Run `/recover` |
+| The session ended suddenly | Run `velune recover` in the terminal |
 
 ## When a provider fails
 
@@ -31,10 +31,10 @@ If a provider cannot be reached, refuses the key or is over its limit, Velune ca
 
 | Command | Shows |
 | --- | --- |
-| `/trace` | Recent events in this project |
-| `velune logs live` | Events as they happen |
+| `/doctor trace` | Recent events in this project |
+| `velune logs --follow` | Events as they happen |
 | `velune logs --type permission` | What was allowed or refused |
-| `velune status` | How fresh the index is |
+| `velune project status --freshness` | How fresh the index is |
 
 ## Report a problem
 

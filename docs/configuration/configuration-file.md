@@ -41,31 +41,29 @@ A value in the file wins over an environment variable, and both win over the def
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `default_provider` | `"openai"` | The provider used when you have not chosen a model |
-| `cost_threshold_usd` | `0.01` | Ask before a cloud call that may cost more than this. `0` always asks |
+| `default_provider` | `"openai"` | The provider marked as the default in `velune provider` lists. It does not choose your model. Use `/model` for that |
+| `cost_threshold_usd` | `0.01` | `velune run` asks first when a cloud run may cost more than this |
 | `max_concurrent_requests` | `4` | Requests to one provider at the same time |
 | `moe_engine` | `true` | Run Ollama's mixture-of-experts models on the Velune engine, if it is installed |
 
-`[providers.<id>]` accepts `base_url`, the provider's address.
+`base_url` changes a provider's address. It works under `[providers.openai]`, `[providers.anthropic]`, `[providers.huggingface]`, `[providers.ollama]`, `[providers.lmstudio]` and `[providers.openai_compat]`.
 
 ### `[workspace]`: indexing
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `index_on_init` | `true` | Index a project when it opens |
+| `index_on_init` | `true` | Index a recognized project when Velune starts in it |
 | `watch_files` | `true` | Notice changed files in the background |
-| `git_aware` | `true` | Follow git changes too |
 
-### `[context]`, `[memory]` and `[retrieval]`
+### `[memory]` and `[retrieval]`
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `context.max_tokens` | `128000` | The most tokens to use as context |
 | `memory.auto_save` | `true` | Let the model save short facts |
-| `retrieval.vector_weight` | `0.5` | How much meaning counts in code search. No effect yet |
-| `retrieval.lexical_weight` | `0.3` | How much matching words count |
-| `retrieval.graph_weight` | `0.2` | How much connections between files count. No effect yet |
+| `retrieval.lexical_weight` | `0.3` | How much matching words count, from 0 to 1 |
 | `retrieval.rerank_top_k` | `10` | How many results to keep |
+
+The two `retrieval` settings apply only when Velune can't tell what kind of question you asked. For a clear search, bug, review or similar, it uses built-in values.
 
 ### `[swarm]`: agent teams
 
@@ -100,8 +98,11 @@ A value in the file wins over an environment variable, and both win over the def
 | `update.check_interval_hours` | `24` | Hours between checks |
 | `web.search` | `"off"` | `off`, `duckduckgo`, `brave` (needs `BRAVE_API_KEY`) or `searxng` |
 | `web.searxng_url` | None | The address of your SearXNG server |
-| `telemetry.enabled` | `true` | Count tokens, cost and speed, on this computer only |
 | `telemetry.crash_reports_enabled` | `false` | Save a crash report on this computer |
+
+### Settings that do nothing yet
+
+`velune config show` also lists `context.max_tokens`, `workspace.git_aware`, `telemetry.enabled` and `telemetry.log_level`. Changing them has no effect. The same goes for `retrieval.vector_weight` and `retrieval.graph_weight`, because code search finds results by matching words only.
 
 ### Connections
 

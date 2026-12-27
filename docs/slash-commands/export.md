@@ -10,4 +10,19 @@
 
 ## What it does
 
-Run `/export` to save the current conversation to `velune-session-<id>.md` in the working directory. Use `/export <id>` to export a saved conversation. Repeating the export replaces that file.
+Saves a conversation as Markdown in the current folder, in a file named `velune-session-<id>.md`.
+
+## Examples
+
+```text
+/export        # this conversation
+/export 3f2a   # a saved one
+```
+
+## Good to know
+
+- Exporting again replaces the file.
+
+## Related
+
+[/resume](resume.md) · [/copy](copy.md) · [velune session](../terminal-commands/session.md)

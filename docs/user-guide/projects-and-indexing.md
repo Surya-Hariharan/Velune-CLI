@@ -18,19 +18,19 @@ The index is a map of your code: files, functions, classes, imports and how they
 
 | Command | Reads | Use it for |
 | --- | --- | --- |
-| `/index quick` | Only files such as `package.json` | A first look, in seconds |
-| `/index standard` | All symbols | Daily work |
-| `/index deep` | Symbols, imports and relationships | Refactors, and questions like "what breaks if I change this?" |
+| `/project index quick` | Only files such as `package.json` | A first look, in seconds |
+| `/project index standard` | All symbols | Daily work |
+| `/project index deep` | Symbols, imports and relationships | Refactors, and questions like "what breaks if I change this?" |
 
-When you open a folder that Velune recognizes as a project, it builds an index in the background. After that it notices changes and updates the index by itself. To turn these off:
+When Velune starts in a folder it recognizes as a project, it builds an index in the background. After that it notices changes and updates the index by itself. To turn these off:
 
 ```toml
 [workspace]
-index_on_init = false   # do not index when a project opens
+index_on_init = false   # do not index when Velune starts
 watch_files = false     # do not watch for changes
 ```
 
-`/index status` or `velune status` shows how fresh the index is.
+`/project index status`, or `velune project status --freshness` in the terminal, shows how fresh the index is.
 
 ### Leave files out
 
@@ -51,4 +51,4 @@ Velune looks for files with words that match your question, so use names that ap
 
 ## Related
 
-[/index](../slash-commands/index.md) · [/project](../slash-commands/project.md) · [/init](../slash-commands/init.md) · [Memory](memory.md)
+[/project](../slash-commands/project.md) · [/init](../slash-commands/init.md) · [Memory](memory.md)

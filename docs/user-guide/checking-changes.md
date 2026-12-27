@@ -8,9 +8,9 @@
 | --- | --- |
 | `/diff` | Changes that are not staged or committed |
 | `!git status` | All changed and new files |
-| `/stats` | How many tools and tokens the conversation used |
+| `/usage` | How many tools and tokens the conversation used |
 
-In Manual mode you saw every change before it happened, so this only confirms it. In Auto mode, always look.
+In Manual mode you approved each change, but when Velune asks about several related changes at once it lists the files and not the changed lines. Look at `/diff` after those. In Auto mode, always look.
 
 ## Have them reviewed
 
@@ -40,8 +40,8 @@ For anything older, use git. Commit before large tasks.
 ## Share the work
 
 ```text
-/push
-/pr "Add input validation"
+/skills git push
+/skills git pr "Add input validation"
 ```
 
 Commit first, for example with `!git commit -am "Add input validation"`.

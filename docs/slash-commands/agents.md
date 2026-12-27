@@ -10,4 +10,19 @@
 
 ## What it does
 
-Use `/agents` to see which roles run together and which run in sequence for each skill. Use `/agents coding` to inspect a team. Start work with `/skills use coding <task>`. For running jobs, see [/tasks](tasks.md).
+Shows the agents of each skill: which work at the same time and which wait for others. Name a skill to see its team in detail. This only shows teams. It does not start one.
+
+## Examples
+
+```text
+/agents          # every team
+/agents coding   # one team
+```
+
+## Good to know
+
+- Start a team with `/skills use coding <task>`.
+
+## Related
+
+[/skills](skills.md) · [/tasks](tasks.md) · [Agent teams](../user-guide/agent-teams.md)

@@ -70,6 +70,8 @@ base_url = "https://my-proxy.example/v1"
 
 An address in a project's own `velune.toml` is used only when you trust the folder.
 
+![Velune connects to local and cloud providers, MCP servers, databases, Docker and HTTP APIs.](../assets/velune-connect.svg)
+
 ## Related
 
 [/connect](../slash-commands/connect.md) · [velune provider](../terminal-commands/provider.md) · [Local models](local-models.md)

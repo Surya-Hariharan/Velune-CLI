@@ -18,23 +18,17 @@
 
 ## Bundled Rust engine
 
-The next release includes the engine in Windows x64, Linux x64 (glibc 2.35 or newer)
-and Apple Silicon (macOS 11 or newer) wheels. Install Velune normally. Run
-`velune-engine version --json` to check the installed worker without loading a model.
-Source installs and the portable wheel provide the Python CLI without the executable.
+The next release includes the Velune engine in the packages for Windows x64, Linux x64 (glibc 2.35 or newer) and Apple Silicon (macOS 11 or newer). It is experimental and runs LFM2 mixture-of-experts models from your Ollama folders. Installing from source or on another platform gives you Velune without the engine.
 
-Run `velune-engine system --json` to see available memory, CPU workers, and Vulkan
-candidates without starting a model. Use `/connect velune-engine` for local LFM2 MoE chat.
-The CLI requests guarded GPU placement or CPU streaming. The macOS build uses CPU only.
-GPU acceleration requires a supported discrete Vulkan device with fixed 32-lane subgroups
-and working telemetry. NVIDIA uses NVML. Linux AMD monitoring is experimental and
-has only been tested with simulated sensors. Unsupported GPUs can use the CPU path.
-No model files, GPU drivers or background services are installed.
+| Task | Command |
+| --- | --- |
+| Check that it is installed | `velune-engine version --json` |
+| See your memory, processor and graphics cards | `velune-engine system --json` |
+| Use it in chat | `/connect velune-engine` |
 
-An existing server installation or `VELUNE_ENGINE_DIR` keeps its provider selection.
-An explicit absolute `VELUNE_NATIVE_ENGINE` path takes priority over both.
-The `velune-engine` command runs the Rust executable directly. For model inference,
-use `--profile=portable` to request the same safeguards as native CLI chat.
+It can use a separate graphics card through Vulkan if Velune can read the card's temperature and memory. Otherwise it uses the processor, and on macOS it always does. NVIDIA cards are supported. AMD cards on Linux are experimental and have not been tested on real hardware.
+
+It installs no models, drivers or background services.
 
 ## What the words mean
 

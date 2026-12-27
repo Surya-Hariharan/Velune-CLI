@@ -68,4 +68,4 @@ The published versions are listed on [PyPI](https://pypi.org/project/velune-cli/
 
 ## Related
 
-[AUTHORS.md](../../AUTHORS.md) · [GOVERNANCE.md](../../GOVERNANCE.md) · [Status and license](status-and-license.md)
+[AUTHORS.md](../../AUTHORS.md) · [GOVERNANCE.md](../../GOVERNANCE.md) · [Status and license](overview.md#status)

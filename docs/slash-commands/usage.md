@@ -26,4 +26,4 @@ Shows what this conversation has used: tokens, estimated cost, how full the cont
 
 ## Related
 
-[/context](context.md) · [/rig](rig.md) · [velune usage](../terminal-commands/usage.md)
+[/context](context.md) · [/doctor](doctor.md) · [velune usage](../terminal-commands/usage.md)

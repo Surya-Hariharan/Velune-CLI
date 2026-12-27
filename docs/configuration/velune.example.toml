@@ -24,13 +24,16 @@
 # ── Providers ────────────────────────────────────────────────────────────────
 
 #[providers]
-# Provider used when no model is chosen explicitly.
+# Provider marked as the default in `velune provider` lists. It does not choose the
+# model; use /model or `velune models` for that.
 #default_provider = "openai"
-# Ask for confirmation before a cloud call estimated to cost more than this
-# (USD). 0 means always ask.
+# `velune run` asks before a cloud run estimated to cost more than this (USD).
 #cost_threshold_usd = 0.01
 # Maximum in-flight requests per provider; further calls queue.
 #max_concurrent_requests = 4
+# Run Ollama's mixture-of-experts models on the Velune engine when it is installed
+# and supports them. Other models always run in Ollama.
+#moe_engine = true
 
 # Per-provider endpoint overrides. Only `base_url` is read; keys come from the
 # credential store or the provider's standard environment variable
@@ -42,10 +45,6 @@
 #[providers.anthropic]
 #base_url = "https://api.anthropic.com"
 #
-# Run Ollama's mixture-of-experts models on the Velune engine when it is installed
-# and supports them. Set under [providers]; other models always run in Ollama.
-#moe_engine = true
-#
 #[providers.ollama]
 #base_url = "http://localhost:11434"
 #
@@ -54,17 +53,14 @@
 #
 #[providers.openai_compat]
 #base_url = "http://localhost:8000/v1"
-#
-#[providers.huggingface]
-#base_url = "https://api-inference.huggingface.co"
 
 # ── Execution and permissions ───────────────────────────────────────────────
 
 #[execution]
 # Default execution mode for new sessions: "manual" asks before every change,
 # "plan" writes a plan and changes nothing until approved, "auto" changes the
-# workspace without asking. High-risk and outside-workspace actions still ask
-# in every mode. `velune --mode` overrides this for one run.
+# workspace without asking. High-risk actions still ask in auto mode, and auto
+# changes nothing outside the workspace. `velune --mode` overrides this for one run.
 #mode = "manual"
 # Models that support function calling may call workspace tools during chat.
 # Read-only tools run without a prompt; write and execute tools follow the
@@ -88,26 +84,20 @@
 #"echo", "cat", "ls", "find", "grep",
 #]
 
-# ── Workspace, context and retrieval ────────────────────────────────
+# ── Workspace and retrieval ─────────────────────────────────────────────────
 
 #[workspace]
-# Index the repository when a session starts.
+# Index a recognized project when Velune starts in it.
 #index_on_init = true
 # Poll the working tree and git state in the background to keep the code index fresh.
 # Polling slows down by itself while nothing changes (3 s -> 30 s, git 10 s -> 60 s) and
 # every prompt re-checks for changes anyway, so turning this off mainly saves idle CPU.
 #watch_files = true
-#git_aware = true
 
-#[context]
-#max_tokens = 128000
-
-
-# Relative weights for hybrid retrieval.
+# Code search: the weight of matching words, and how many results to keep.
+# Used only when the kind of question is unclear. Clear questions use built-in values.
 #[retrieval]
-#vector_weight = 0.5
 #lexical_weight = 0.3
-#graph_weight = 0.2
 #rerank_top_k = 10
 
 # ── Agents ───────────────────────────────────────────────────────────────────
@@ -137,7 +127,7 @@
 #[hooks]
 #SessionStart = ["python3 start.py"]
 
-# ── MCP, resource connectors and telemetry ─────────────────────────────────
+# ── MCP, resource connectors and web search ────────────────────────────────
 
 #[mcp]
 # When non-empty, Velune connects only to the listed MCP hosts. Cloud-metadata
@@ -162,12 +152,14 @@
 #enabled = true
 #auto_connect = false
 
+#[web]
+# Web search for the model: "off", "duckduckgo", "brave" (needs the BRAVE_API_KEY
+# environment variable) or "searxng" (needs your server's address).
+#search = "off"
+#searxng_url = ""
+
 #[telemetry]
-# Local token, cost and latency tracking. Nothing is sent to Velune or any
-# analytics service.
-#enabled = true
-#log_level = "INFO"
-# Write a redacted crash snapshot to ~/.velune/crash_reports/ (local only).
+# Write a redacted crash snapshot to ~/.velune/crash_reports/. It is never sent.
 #crash_reports_enabled = false
 
 # ── Updates ──────────────────────────────────────────────────────────────────
@@ -186,6 +178,8 @@
 #composer_min_lines = 3
 #composer_max_lines = 8
 #math_rendering = true
+# Vi keys at the prompt.
+#vim_mode = false
 
 # Let the chat model save short facts about the project by itself. Each save is shown.
 #[memory]

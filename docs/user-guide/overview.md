@@ -16,8 +16,8 @@
 
 ```mermaid
 flowchart LR
-    A["Open a project"] --> B["Index it<br/>/index"]
-    B --> C["Choose a mode<br/>/manual, /plan, /auto"]
+    A["Open a project"] --> B["Index it<br/>/project index"]
+    B --> C["Choose a mode<br/>/permissions or Shift+Tab"]
     C --> D["Type a task"]
     D --> E["Check it<br/>/diff, /review, /rewind"]
     E --> D

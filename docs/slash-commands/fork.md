@@ -33,4 +33,4 @@ Copies the start of this conversation into a new session, so you can try another
 
 ## Related
 
-[/session](session.md) · [/new](new.md) · [/retry](retry.md)
+[/resume](resume.md) · [/new](new.md) · [/rewind](rewind.md)

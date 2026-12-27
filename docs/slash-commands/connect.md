@@ -21,7 +21,7 @@ Adds a place to get models from. Pick a local provider to find models on this co
 | `/connect lmstudio` | Use LM Studio's running server |
 | `/connect llamacpp` | Use llama.cpp |
 | `/connect openai-compat` | Use any server with an OpenAI-style API, such as vLLM or LocalAI |
-| `/connect velune-engine` | Run mixture-of-experts models with little graphics memory. Needs an engine you have already built |
+| `/connect velune-engine` | Run LFM2 mixture-of-experts models from your Ollama folders on the bundled [Velune engine](../getting-started/platform-support.md#bundled-rust-engine) |
 | `/connect <provider-id>` | Paste a key for a cloud provider, such as `anthropic`, `openai`, `google` or `groq` |
 
 ## Examples
@@ -40,4 +40,4 @@ Adds a place to get models from. Pick a local provider to find models on this co
 
 ## Related
 
-[/disconnect](disconnect.md) · [/model](model.md) · [/pull](pull.md) · [Providers and models](../configuration/providers.md)
+[/disconnect](disconnect.md) · [/model](model.md) · [Providers and models](../configuration/providers.md)

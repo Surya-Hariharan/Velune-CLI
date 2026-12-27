@@ -2,7 +2,7 @@
 
 *35 commands across 12 categories. Use `/help --all` to include advanced and compatibility commands.*
 
-Type `/` to open the command palette and keep typing to search. Press Tab to complete a command. Each command below has its own page. For commands you run in the terminal, see [Terminal commands](../terminal-commands/overview.md).
+Type `/` to open the command palette and keep typing to search. Press Tab to complete a command. Each command in the tables below has its own page. For commands you run in the terminal, see [Terminal commands](../terminal-commands/overview.md).
 
 ## Contents
 
@@ -153,36 +153,33 @@ You can add commands of your own. See [Custom commands](../extending/custom-comm
 
 ## Advanced and compatibility commands
 
-These still work when typed directly. Use `/help --all` to search them.
+These still work when typed directly. `/help --all` lists them. Two have no replacement:
 
-| Earlier spelling | Preferred entry point |
+| Type | Result |
 | --- | --- |
-| [`/auto`](auto.md) | `/permissions auto` |
-| [`/backup`](backup.md) | `velune backup` in the terminal |
-| [`/crashreports`](crashreports.md) | `/config crashreports` |
-| [`/dashboard`](dashboard.md) | `/status` |
-| [`/delete`](delete.md) | `/model delete` |
-| [`/history`](history.md) | Type directly |
-| [`/index`](index.md) | `/project index` |
-| [`/issue`](issue.md) | `/skills git issue` |
-| [`/jobs`](jobs.md) | `/tasks` |
-| [`/manual`](manual.md) | `/permissions manual` |
-| [`/mode`](mode.md) | `/permissions` or `/effort` |
-| [`/pr`](pr.md) | `/skills git pr` |
-| [`/pull`](pull.md) | `/model pull` |
-| [`/push`](push.md) | `/skills git push` |
-| [`/recover`](recover.md) | `velune recover` in the terminal |
-| [`/restore`](restore.md) | `velune restore` in the terminal |
-| [`/retry`](retry.md) | Type directly |
-| [`/rig`](rig.md) | `/doctor hardware` |
-| [`/sandbox`](sandbox.md) | `/permissions sandbox` |
-| [`/session`](session.md) | `/resume`, `/rename`, `/export` or `/session` for more options |
-| [`/stats`](stats.md) | `/usage` |
-| [`/stop`](stop.md) | Ctrl+C during a task |
-| [`/todos`](todos.md) | `/tasks todos` |
-| [`/trace`](trace.md) | `/doctor trace` |
-| [`/vim`](vim.md) | `/config vim` |
-| [`/websearch`](websearch.md) | `/config websearch` |
+| `/retry [model]` | Asks the last question again, on another model if you name one. Your active model stays the same, and so do files the first answer changed |
+| `/history` | Shows the last 25 things you typed |
+
+The others are older names. Use the ones on the right:
+
+| Earlier spelling | Use instead |
+| --- | --- |
+| `/auto`, `/manual` | [`/permissions auto`, `/permissions manual`](permissions.md) |
+| `/backup`, `/restore` | [`velune backup`](../terminal-commands/backup.md) and [`velune restore`](../terminal-commands/restore.md) in the terminal |
+| `/crashreports`, `/vim`, `/websearch` | [`/config crashreports`, `/config vim`, `/config websearch`](config.md) |
+| `/dashboard` | [`/status`](status.md) |
+| `/delete`, `/pull` | [`/model delete`, `/model pull`](model.md) |
+| `/index` | [`/project index`](project.md) |
+| `/issue`, `/pr`, `/push` | [`/skills git issue`, `/skills git pr`, `/skills git push`](skills.md) |
+| `/jobs` | [`/tasks`](tasks.md) |
+| `/mode` | [`/permissions`](permissions.md) or [`/effort`](effort.md) |
+| `/recover` | [`velune recover`](../terminal-commands/recover.md) in the terminal |
+| `/rig`, `/trace` | [`/doctor hardware`, `/doctor trace`](doctor.md) |
+| `/sandbox` | [`/permissions sandbox`](permissions.md) |
+| `/session` | [`/resume`](resume.md), which also lists its other options |
+| `/stats` | [`/usage`](usage.md) |
+| `/stop` | Ctrl+C during a task. Files already changed stay changed. Undo them with [`/rewind`](rewind.md) |
+| `/todos` | [`/tasks todos`](tasks.md) |
 
 ## Aliases
 
@@ -194,43 +191,40 @@ These still work when typed directly. Use `/help --all` to search them.
 | `/cfg` | [/config](config.md) |
 | `/cls` | [/clear](clear.md) |
 | `/code-review` | [/review](review.md) |
-| `/cog` | [/index](index.md) |
-| `/cognition` | [/index](index.md) |
-| `/crash-reports` | [/crashreports](crashreports.md) |
+| `/cog` | [/project index](project.md) |
+| `/cognition` | [/project index](project.md) |
+| `/crash-reports` | [/config crashreports](config.md) |
 | `/ctx` | [/context](context.md) |
 | `/d` | [/diff](diff.md) |
 | `/dash` | [/status](status.md) |
-| `/dashboard` | [/status](status.md) |
 | `/diag` | [/doctor](doctor.md) |
-| `/download` | [/pull](pull.md) |
+| `/download` | [/model pull](model.md) |
 | `/f` | [/fork](fork.md) |
 | `/fresh` | [/new](new.md) |
-| `/get` | [/pull](pull.md) |
-| `/gh-issue` | [/issue](issue.md) |
-| `/gl-issue` | [/issue](issue.md) |
-| `/gp` | [/push](push.md) |
+| `/get` | [/model pull](model.md) |
+| `/gh-issue` | [/skills git issue](skills.md) |
+| `/gl-issue` | [/skills git issue](skills.md) |
+| `/gp` | [/skills git push](skills.md) |
 | `/h` | [/help](help.md) |
-| `/hardware` | [/rig](rig.md) |
-| `/hist` | [/history](history.md) |
+| `/hardware` | [/doctor hardware](doctor.md) |
+| `/hist` | `/history` |
 | `/job` | [/tasks](tasks.md) |
-| `/jobs` | [/tasks](tasks.md) |
 | `/login` | [/connect](connect.md) |
-| `/logs` | [/trace](trace.md) |
+| `/logs` | [/doctor trace](doctor.md) |
 | `/m` | [/model](model.md) |
 | `/mem` | [/memory](memory.md) |
-| `/mr` | [/pr](pr.md) |
+| `/mr` | [/skills git pr](skills.md) |
 | `/pl` | [/plugin](plugin.md) |
 | `/plugins` | [/plugin](plugin.md) |
 | `/proj` | [/project](project.md) |
-| `/pull-request` | [/pr](pr.md) |
+| `/pull-request` | [/skills git pr](skills.md) |
 | `/q` | [/exit](exit.md) |
 | `/quit` | [/exit](exit.md) |
 | `/res` | [/resource](resource.md) |
 | `/resources` | [/resource](resource.md) |
-| `/s` | [/session](session.md) |
-| `/sb` | [/sandbox](sandbox.md) |
+| `/s` | [/resume](resume.md) |
+| `/sb` | [/permissions sandbox](permissions.md) |
 | `/skill` | [/skills](skills.md) |
-| `/stats` | [/usage](usage.md) |
-| `/todo` | [/todos](todos.md) |
-| `/web` | [/websearch](websearch.md) |
+| `/todo` | [/tasks todos](tasks.md) |
+| `/web` | [/config websearch](config.md) |
 | `/workspace` | [/project](project.md) |

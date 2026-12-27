@@ -51,7 +51,7 @@ Delete these by hand if you want them gone.
 | --- | --- |
 | Home | `permissions/` (your permission profiles), `telemetry/usage.db` (usage numbers), `logs/terminal.log`, `hardware.json`, `model_locations.json`, `model_paths.json`, `openrouter_models_cache.json`, `disconnected/` (settings of models and services you disconnected) |
 | Data | `trusted_dirs.json`, `velune_cognitive_core.db`, `lifecycle/`, and in each project's folder `runs/`, `trace.jsonl` and `docker-ownership.json` |
-| Data | `engine/` (the Velune engine, if you installed it) |
+| Data | `engine/` (the settings and model list of the Velune engine, and a separately installed engine server) |
 | System password store | One entry: the key that unlocks your saved API keys |
 | Your projects | The `.velune` folder in each |
 

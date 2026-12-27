@@ -8,7 +8,7 @@
 | --- | --- |
 | Before deleting data or updating | `velune backup` |
 | Moving to another computer | `velune backup --with-secrets`, then `velune restore` there |
-| A session ended suddenly | `velune recover`, or `/recover` |
+| A session ended suddenly | `velune recover` |
 | Undo the last file changes | `/rewind` |
 
 ## Back up

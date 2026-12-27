@@ -20,7 +20,7 @@ Turns off a model provider, an MCP server or a resource. Nothing is deleted: you
 | `/disconnect cloud <provider-id>` | Disconnect a cloud provider |
 | `/disconnect mcp <name>` | Disconnect an MCP server |
 | `/disconnect resource <id>` | Disconnect a local resource |
-| `/disconnect <provider> <provider-id>` | Disconnect another provider |
+| `/disconnect <provider-id>` | Disconnect any other provider, such as `lmstudio` |
 
 ## Examples
 

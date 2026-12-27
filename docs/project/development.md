@@ -33,6 +33,14 @@ pyright velune/
 
 All of these must pass. They run for every pull request on Windows, macOS and Linux, with Python 3.10 to 3.14.
 
+If you change the engine, run these in the `engine` folder too:
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets --release -- -D warnings
+cargo test --locked --workspace --release -- --test-threads=1
+```
+
 ## How the code is arranged
 
 Parts higher in this list may use parts below them:
@@ -49,6 +57,8 @@ providers, models                model services
 kernel, core                     settings, start-up, shared helpers
 ```
 
+The `engine` folder is a separate Rust program. Velune starts it and talks to it through pipes.
+
 ## How it starts
 
 1. `velune/main.py` starts the command line. It loads only the command you typed.
@@ -63,6 +73,7 @@ kernel, core                     settings, start-up, shared helpers
 | A tool for the model | `velune/tools/base/tool.py`, then register it in `velune/tools/subsystems.py` |
 | An integration | `velune/resources/base.py`: one class that lists its actions |
 | A skill or permission profile | `velune/swarm/skills` and `velune/swarm/permissions` |
+| A model type for the local engine | `engine/README.md` |
 | A setting | `velune/kernel/config.py`, and [Configuration file](../configuration/configuration-file.md) |
 
 ## Rules to keep
@@ -82,7 +93,8 @@ kernel, core                     settings, start-up, shared helpers
 
 ## Documentation
 
-- Every slash command has a page in `docs/slash-commands`, and every terminal command one in `docs/terminal-commands`. Tests compare the slash commands with the code.
+- Every command that `/help` or `velune --help` lists has a page in `docs/slash-commands` or `docs/terminal-commands`. Older names appear only in the overview of their folder. Tests compare the slash commands with the code.
+- Say each thing in one place and link to it.
 - Pages always go in a folder, and each folder has an `overview.md`.
 - Tests also check links, the settings on the HTTP page, and the tables of platforms, exit codes and data categories.
 

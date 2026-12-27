@@ -24,4 +24,4 @@ Ends the session and returns you to the terminal. A local server that Velune sta
 
 ## Related
 
-[/session](session.md) · [/recover](recover.md) · [/new](new.md)
+[/resume](resume.md) · [velune recover](../terminal-commands/recover.md) · [/new](new.md)

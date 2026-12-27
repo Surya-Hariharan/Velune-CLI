@@ -28,4 +28,4 @@ velune recover --discard 3f2a   # delete one you do not need
 
 ## Related
 
-[/recover](../slash-commands/recover.md) · [velune session](session.md)
+[velune session](session.md)

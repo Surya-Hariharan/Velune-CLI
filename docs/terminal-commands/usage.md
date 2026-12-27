@@ -34,4 +34,4 @@ velune usage --budget 20                  # compare with a $20 budget
 
 ## Related
 
-[/stats](../slash-commands/stats.md)
+[/usage](../slash-commands/usage.md)

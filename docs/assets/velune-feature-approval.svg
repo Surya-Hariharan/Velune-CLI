@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 176" role="img" aria-labelledby="title desc">
+  <title id="title">You approve</title>
+  <desc id="desc">Manual, Plan or Auto. Open the execution modes guide.</desc>
+  <defs>
+    <clipPath id="edge"><rect width="360" height="166" rx="20"/></clipPath>
+    <radialGradient id="a"><stop stop-color="#ffab74" stop-opacity="0.42"/><stop offset="1" stop-color="#ffab74" stop-opacity="0"/></radialGradient>
+    <radialGradient id="b"><stop stop-color="#ff86b0" stop-opacity="0.3"/><stop offset="1" stop-color="#ff86b0" stop-opacity="0"/></radialGradient>
+  </defs>
+  <g clip-path="url(#edge)">
+    <rect width="360" height="166" fill="#10101f"/>
+    <ellipse cx="50" cy="20" rx="230" ry="150" fill="url(#a)"><animateTransform attributeName="transform" type="translate" values="0 0;70 26;0 0" dur="9s" calcMode="spline" keyTimes="0;.5;1" keySplines=".45 0 .55 1;.45 0 .55 1" repeatCount="indefinite"/></ellipse>
+    <ellipse cx="330" cy="166" rx="200" ry="120" fill="url(#b)"><animateTransform attributeName="transform" type="translate" values="0 0;-80 -22;0 0" dur="11s" calcMode="spline" keyTimes="0;.5;1" keySplines=".45 0 .55 1;.45 0 .55 1" repeatCount="indefinite"/></ellipse>
+  </g>
+  <rect x="1" y="1" width="358" height="164" rx="19" fill="none" stroke="#ffab74" stroke-opacity=".55" stroke-width="1.5"/>
+  <g stroke="#ffab74" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" fill="none">
+    <g transform="translate(30 28)"><path d="M18 -1l16 6v11c0 10-7 17-16 21C9 33 2 26 2 16V5z"/><path d="M11 17l5 6 10-11" stroke-dasharray="26"><animate attributeName="stroke-dashoffset" values="0;0;26;0" keyTimes="0;.6;.62;1" dur="5s" begin="0s" repeatCount="indefinite"/></path></g>
+    <path d="M307 48l18-18m-17 0h17v17"><animateTransform attributeName="transform" type="translate" values="0 0;4 -4;0 0" dur="2.6s" repeatCount="indefinite"/></path>
+  </g>
+  <g font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif">
+    <text x="28" y="102" font-size="29" font-weight="700" fill="#fafaff">You approve</text>
+    <text x="28" y="137" font-size="22" fill="#d4d2e3">Manual, Plan or Auto.</text>
+  </g>
+</svg>

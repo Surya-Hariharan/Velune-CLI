@@ -16,7 +16,6 @@ Shows one overview: model, mode, context use, background jobs, alerts and provid
 
 ```text
 /status   # see the overview
-/dashboard   # compatibility alias
 ```
 
 ## Good to know

@@ -40,4 +40,4 @@ Has a team of agents check your changes for bugs, security problems and unclear 
 
 ## Related
 
-[/diff](diff.md) · [/jobs](jobs.md) · [/skills](skills.md)
+[/diff](diff.md) · [/tasks](tasks.md) · [/skills](skills.md)

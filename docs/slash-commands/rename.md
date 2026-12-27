@@ -10,4 +10,18 @@
 
 ## What it does
 
-Run `/rename Release checklist` to save the active conversation under that title. To change a different saved conversation, use `/session rename <id> <title>`.
+Gives the current conversation a new title and saves it.
+
+## Examples
+
+```text
+/rename Release checklist
+```
+
+## Good to know
+
+- To rename another conversation, use `/session rename <id> <title>`.
+
+## Related
+
+[/resume](resume.md) · [/new](new.md)

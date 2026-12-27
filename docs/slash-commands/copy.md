@@ -10,4 +10,19 @@
 
 ## What it does
 
-Use `/copy` for the most recent assistant response or `/copy code` for its last fenced code block. The terminal must allow OSC 52 clipboard writes.
+Copies the last answer to the clipboard, or only the last code block in it.
+
+## Examples
+
+```text
+/copy        # the whole answer
+/copy code   # only its last code block
+```
+
+## Good to know
+
+- The terminal must allow programs to write to the clipboard (OSC 52). Some terminals block this.
+
+## Related
+
+[/export](export.md) · [Interface and shortcuts](../user-guide/interface-and-shortcuts.md)

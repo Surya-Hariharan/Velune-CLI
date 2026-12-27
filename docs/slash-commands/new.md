@@ -10,7 +10,7 @@
 
 ## What it does
 
-Starts an empty conversation in the same project. The current conversation is saved first under its own id, so you can go back to it with `/session resume`.
+Starts an empty conversation in the same project. The current conversation is saved first under its own id, so you can go back to it with `/resume`.
 
 The task checklist, any plan that is waiting, and the token counters start again from zero. Memories, project instructions and the code index stay.
 
@@ -27,4 +27,4 @@ The task checklist, any plan that is waiting, and the token counters start again
 
 ## Related
 
-[/session](session.md) · [/fork](fork.md) · [/clear](clear.md)
+[/resume](resume.md) · [/fork](fork.md) · [/clear](clear.md)

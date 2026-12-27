@@ -45,7 +45,7 @@ Add a file to your question with `@`, for example `explain @src/auth.py`.
 add input validation to the signup form
 ```
 
-Velune reads the code and shows you the change. Nothing is written until you approve it.
+Velune reads the code and asks before it changes a file. For a single change you see the changed lines. When it wants to make several related changes, it lists the files and asks once for all of them. Nothing is written until you say yes.
 
 ## 5. Check or undo
 

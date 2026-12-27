@@ -1,49 +1,127 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 460" width="1200" height="460" role="img" aria-labelledby="t d">
-<title id="t">Velune CLI</title>
-<desc id="d">A faceted three-dimensional V symbol with five agent nodes (Explorer, Implementer, Tester, Reviewer, Planner) converging on it.</desc>
-<defs>
-  <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0a0c11"/><stop offset="1" stop-color="#17132a"/></linearGradient>
-  <radialGradient id="glow" cx="50%" cy="48%" r="45%"><stop offset="0" stop-color="#7c5cff" stop-opacity=".38"/><stop offset=".55" stop-color="#2f6bff" stop-opacity=".10"/><stop offset="1" stop-color="#2f6bff" stop-opacity="0"/></radialGradient>
-  <linearGradient id="top" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9ff0ff"/><stop offset="1" stop-color="#5a8bff"/></linearGradient>
-  <linearGradient id="left" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6d5cff"/><stop offset="1" stop-color="#2b1f7a"/></linearGradient>
-  <linearGradient id="right" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a7bff"/><stop offset="1" stop-color="#1a2a86"/></linearGradient>
-  <linearGradient id="flowg" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#7fd8ff" stop-opacity=".25"/><stop offset="1" stop-color="#b39bff" stop-opacity=".95"/></linearGradient>
-  <linearGradient id="word" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#9ff0ff"/><stop offset=".55" stop-color="#8aa2ff"/><stop offset="1" stop-color="#b79cff"/></linearGradient>
-  <pattern id="grid" width="48" height="48" patternUnits="userSpaceOnUse"><path d="M48 0H0V48" fill="none" stroke="#8b9bd6" stroke-opacity=".07"/></pattern>
-  <filter id="blur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="14"/></filter>
-  <filter id="soft" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="3"/></filter>
-</defs>
-<style>
-  .role{font:600 19px Inter, 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif;fill:#aeb8d8;letter-spacing:.04em}
-  .flow{fill:none;stroke-width:2;stroke-dasharray:4 9;animation:flow 2.4s linear infinite}
-  .node{transform-box:fill-box;transform-origin:center;animation:pulse 3.2s ease-in-out infinite}
-  .gem{animation:float 6s ease-in-out infinite}
-  .shadow{transform-box:fill-box;transform-origin:center;animation:shadow 6s ease-in-out infinite}
-  .spin{transform-box:fill-box;transform-origin:center;animation:spin 40s linear infinite}
-  @keyframes flow{to{stroke-dashoffset:-26}}
-  @keyframes pulse{0%,100%{opacity:.75}50%{opacity:1}}
-  @keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-9px)}}
-  @keyframes shadow{0%,100%{transform:scale(1);opacity:.55}50%{transform:scale(.88);opacity:.35}}
-  @keyframes spin{to{transform:rotate(360deg)}}
-  @media (prefers-reduced-motion: reduce){.flow,.node,.gem,.shadow,.spin{animation:none}}
-</style>
-<rect width="1200" height="460" rx="18" fill="url(#bg)"/>
-<rect width="1200" height="460" rx="18" fill="url(#grid)"/>
-<ellipse cx="600" cy="215" rx="520" ry="210" fill="url(#glow)"/>
-<g class="spin"><ellipse cx="600" cy="215" rx="330" ry="120" fill="none" stroke="#9aa8ff" stroke-opacity=".14" stroke-dasharray="2 10"/></g>
-<path class="flow" d="M190,150 Q355,222 520,215" stroke="url(#flowg)"/><path class="flow" d="M255,322 Q388,228 520,215" stroke="url(#flowg)"/><path class="flow" d="M1010,150 Q845,222 680,215" stroke="url(#flowg)"/><path class="flow" d="M945,322 Q812,228 680,215" stroke="url(#flowg)"/><path class="flow" d="M600,40 Q600,74 600,108" stroke="url(#flowg)"/>
-<ellipse class="shadow" cx="600" cy="372" rx="130" ry="16" fill="#6a55ff" filter="url(#blur)"/>
-<g class="gem">
-  <polygon points="600,95 704,155 600,215 496,155" fill="url(#top)"/>
-  <polygon points="496,155 600,215 600,335 496,275" fill="url(#left)"/>
-  <polygon points="704,155 600,215 600,335 704,275" fill="url(#right)"/>
-  <path d="M600,95 L704,155 L704,275 L600,335 L496,275 L496,155 Z" fill="none" stroke="#fff" stroke-opacity=".28" stroke-linejoin="round"/>
-  <path d="M496,155 L600,215 L704,155 M600,215 L600,335" fill="none" stroke="#fff" stroke-opacity=".22"/>
-  <polyline points="532,176 600,296 668,176" fill="none" stroke="#eaffff" stroke-width="15" stroke-linecap="round" stroke-linejoin="round" filter="url(#soft)" opacity=".55"/>
-  <polyline points="532,176 600,296 668,176" fill="none" stroke="#f4fdff" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
-  <polygon points="600,95 650,124 600,153 550,124" fill="#fff" opacity=".16"/>
-</g>
-<g class="node" style="animation-delay:0.0s"><circle cx="190" cy="150" r="16" fill="#8b7bff" opacity=".14"/><circle cx="190" cy="150" r="7" fill="#0b0d12" stroke="#7fd8ff" stroke-width="2"/></g><g class="node" style="animation-delay:0.7s"><circle cx="255" cy="322" r="16" fill="#8b7bff" opacity=".14"/><circle cx="255" cy="322" r="7" fill="#0b0d12" stroke="#7fd8ff" stroke-width="2"/></g><g class="node" style="animation-delay:1.4s"><circle cx="1010" cy="150" r="16" fill="#8b7bff" opacity=".14"/><circle cx="1010" cy="150" r="7" fill="#0b0d12" stroke="#7fd8ff" stroke-width="2"/></g><g class="node" style="animation-delay:2.0999999999999996s"><circle cx="945" cy="322" r="16" fill="#8b7bff" opacity=".14"/><circle cx="945" cy="322" r="7" fill="#0b0d12" stroke="#7fd8ff" stroke-width="2"/></g><g class="node" style="animation-delay:2.8s"><circle cx="600" cy="40" r="16" fill="#8b7bff" opacity=".14"/><circle cx="600" cy="40" r="7" fill="#0b0d12" stroke="#7fd8ff" stroke-width="2"/></g>
-<text x="164" y="157" text-anchor="end" class="role">Explorer</text><text x="229" y="329" text-anchor="end" class="role">Implementer</text><text x="1036" y="157" text-anchor="start" class="role">Tester</text><text x="971" y="329" text-anchor="start" class="role">Reviewer</text><text x="600" y="18" text-anchor="middle" class="role">Planner</text>
-<text x="600" y="432" text-anchor="middle" font-family="Inter, 'Segoe UI', system-ui, -apple-system, Helvetica, Arial, sans-serif" font-weight="700" font-size="38" fill="url(#word)" textLength="330" lengthAdjust="spacing">VELUNE CLI</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 424" role="img" aria-labelledby="title desc">
+  <title id="title">Velune CLI</title>
+  <desc id="desc">The orange Velune aperture between drifting violet and amber waves. A local-first coding agent for your terminal. 19 model providers, 35 slash commands, runs on Windows, macOS and Linux, 0 analytics.</desc>
+  <defs>
+    <clipPath id="edge"><rect width="1200" height="424" rx="28"/></clipPath>
+    <radialGradient id="violet"><stop stop-color="#7642ff" stop-opacity="0.6"/><stop offset="1" stop-color="#7642ff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="rose"><stop stop-color="#ed4457" stop-opacity="0.48"/><stop offset="1" stop-color="#ed4457" stop-opacity="0"/></radialGradient>
+    <radialGradient id="glow"><stop stop-color="#ff894e" stop-opacity="0.3"/><stop offset="1" stop-color="#ff894e" stop-opacity="0"/></radialGradient>
+    <radialGradient id="teal"><stop stop-color="#19b8d8" stop-opacity="0.34"/><stop offset="1" stop-color="#19b8d8" stop-opacity="0"/></radialGradient>
+    <radialGradient id="gold"><stop stop-color="#ffb14e" stop-opacity="0.3"/><stop offset="1" stop-color="#ffb14e" stop-opacity="0"/></radialGradient>
+    <linearGradient id="west"><stop stop-color="#52ddff"/><stop offset=".5" stop-color="#ab78ff"/><stop offset="1" stop-color="#c86aff" stop-opacity="0"/></linearGradient>
+    <linearGradient id="east"><stop stop-color="#ffcc72"/><stop offset=".5" stop-color="#ff765e"/><stop offset="1" stop-color="#ee42a2" stop-opacity="0"/></linearGradient>
+    <linearGradient id="shine"><stop stop-color="#fff"/><stop offset=".55" stop-color="#fff"/><stop offset=".92" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <linearGradient id="type"><stop stop-color="#fff"/><stop offset=".69" stop-color="#fff7f0"/><stop offset="1" stop-color="#ffb37f"/></linearGradient>
+  </defs>
+  <g clip-path="url(#edge)">
+    <rect width="1200" height="424" fill="#0b0b16"/>
+    <ellipse cx="95" cy="190" rx="405" ry="340" fill="url(#violet)"><animateTransform attributeName="transform" type="translate" values="0 0;60 -30;0 0" dur="11s" calcMode="spline" keyTimes="0;.5;1" keySplines=".45 0 .55 1;.45 0 .55 1" repeatCount="indefinite"/></ellipse>
+    <ellipse cx="1100" cy="250" rx="402" ry="335" fill="url(#rose)"><animateTransform attributeName="transform" type="translate" values="0 0;-60 28;0 0" dur="13s" calcMode="spline" keyTimes="0;.5;1" keySplines=".45 0 .55 1;.45 0 .55 1" repeatCount="indefinite"/></ellipse>
+    <ellipse cx="210" cy="400" rx="300" ry="170" fill="url(#teal)"><animateTransform attributeName="transform" type="translate" values="0 0;90 -26;0 0" dur="9s" calcMode="spline" keyTimes="0;.5;1" keySplines=".45 0 .55 1;.45 0 .55 1" repeatCount="indefinite"/></ellipse>
+    <ellipse cx="960" cy="20" rx="300" ry="160" fill="url(#gold)"><animateTransform attributeName="transform" type="translate" values="0 0;-90 24;0 0" dur="10s" calcMode="spline" keyTimes="0;.5;1" keySplines=".45 0 .55 1;.45 0 .55 1" repeatCount="indefinite"/></ellipse>
+    <ellipse cx="600" cy="84" rx="215" ry="165" fill="url(#glow)"><animateTransform attributeName="transform" type="translate" values="0 0;0 10;0 0" dur="7s" calcMode="spline" keyTimes="0;.5;1" keySplines=".45 0 .55 1;.45 0 .55 1" repeatCount="indefinite"/></ellipse>
+    <g><animateTransform attributeName="transform" type="translate" values="0 0;0 9;0 0" dur="8s" repeatCount="indefinite"/>
+    <g fill="none" stroke-width="1.5" stroke="url(#west)">
+      <path d="M-35 92 C125 -80 171 425 410 142" opacity="0.11"/>
+      <path d="M-35 105 C125 -58 171 413 410 148" opacity="0.22"/>
+      <path d="M-35 118 C125 -36 171 401 410 154" opacity="0.32"/>
+      <path d="M-35 131 C125 -14 171 389 410 160" opacity="0.42"/>
+      <path d="M-35 144 C125 8 171 377 410 166" opacity="0.51"/>
+      <path d="M-35 157 C125 30 171 365 410 172" opacity="0.58"/>
+      <path d="M-35 170 C125 52 171 353 410 178" opacity="0.63"/>
+      <path d="M-35 183 C125 74 171 341 410 184" opacity="0.66"/>
+      <path d="M-35 196 C125 96 171 329 410 190" opacity="0.67"/>
+      <path d="M-35 209 C125 118 171 317 410 196" opacity="0.66"/>
+      <path d="M-35 222 C125 140 171 305 410 202" opacity="0.63"/>
+      <path d="M-35 235 C125 162 171 293 410 208" opacity="0.58"/>
+      <path d="M-35 248 C125 184 171 281 410 214" opacity="0.51"/>
+      <path d="M-35 261 C125 206 171 269 410 220" opacity="0.42"/>
+      <path d="M-35 274 C125 228 171 257 410 226" opacity="0.32"/>
+      <path d="M-35 287 C125 250 171 245 410 232" opacity="0.22"/>
+      <path d="M-35 300 C125 272 171 233 410 238" opacity="0.11"/>
+      <path d="M-35 131 C125 -14 171 389 410 160" stroke="url(#shine)" stroke-dasharray="34 566" stroke-linecap="round" opacity=".85"><animate attributeName="stroke-dashoffset" from="0" to="-600" dur="7s" repeatCount="indefinite"/></path>
+      <path d="M-35 196 C125 96 171 329 410 190" stroke="url(#shine)" stroke-dasharray="34 566" stroke-linecap="round" opacity=".85"><animate attributeName="stroke-dashoffset" from="0" to="-600" dur="5s" repeatCount="indefinite"/></path>
+      <path d="M-35 261 C125 206 171 269 410 220" stroke="url(#shine)" stroke-dasharray="34 566" stroke-linecap="round" opacity=".85"><animate attributeName="stroke-dashoffset" from="0" to="-600" dur="9s" repeatCount="indefinite"/></path>
+    </g>
+    </g>
+    <g><animateTransform attributeName="transform" type="translate" values="0 0;0 -9;0 0" dur="9s" repeatCount="indefinite"/>
+    <g fill="none" stroke-width="1.5" stroke="url(#east)" transform="translate(1200 398) rotate(180)">
+      <path d="M-35 92 C125 -80 171 425 410 142" opacity="0.11"/>
+      <path d="M-35 105 C125 -58 171 413 410 148" opacity="0.22"/>
+      <path d="M-35 118 C125 -36 171 401 410 154" opacity="0.32"/>
+      <path d="M-35 131 C125 -14 171 389 410 160" opacity="0.42"/>
+      <path d="M-35 144 C125 8 171 377 410 166" opacity="0.51"/>
+      <path d="M-35 157 C125 30 171 365 410 172" opacity="0.58"/>
+      <path d="M-35 170 C125 52 171 353 410 178" opacity="0.63"/>
+      <path d="M-35 183 C125 74 171 341 410 184" opacity="0.66"/>
+      <path d="M-35 196 C125 96 171 329 410 190" opacity="0.67"/>
+      <path d="M-35 209 C125 118 171 317 410 196" opacity="0.66"/>
+      <path d="M-35 222 C125 140 171 305 410 202" opacity="0.63"/>
+      <path d="M-35 235 C125 162 171 293 410 208" opacity="0.58"/>
+      <path d="M-35 248 C125 184 171 281 410 214" opacity="0.51"/>
+      <path d="M-35 261 C125 206 171 269 410 220" opacity="0.42"/>
+      <path d="M-35 274 C125 228 171 257 410 226" opacity="0.32"/>
+      <path d="M-35 287 C125 250 171 245 410 232" opacity="0.22"/>
+      <path d="M-35 300 C125 272 171 233 410 238" opacity="0.11"/>
+      <path d="M-35 144 C125 8 171 377 410 166" stroke="url(#shine)" stroke-dasharray="34 566" stroke-linecap="round" opacity=".85"><animate attributeName="stroke-dashoffset" from="0" to="-600" dur="8s" repeatCount="indefinite"/></path>
+      <path d="M-35 196 C125 96 171 329 410 190" stroke="url(#shine)" stroke-dasharray="34 566" stroke-linecap="round" opacity=".85"><animate attributeName="stroke-dashoffset" from="0" to="-600" dur="6s" repeatCount="indefinite"/></path>
+      <path d="M-35 248 C125 184 171 281 410 214" stroke="url(#shine)" stroke-dasharray="34 566" stroke-linecap="round" opacity=".85"><animate attributeName="stroke-dashoffset" from="0" to="-600" dur="10s" repeatCount="indefinite"/></path>
+    </g>
+    </g>
+    <g fill="#fff">
+      <circle cx="78" cy="70" r="1" opacity=".3"><animate attributeName="opacity" values=".15;.9;.15" dur="3s" begin="0.0s" repeatCount="indefinite"/></circle>
+      <circle cx="1122" cy="302" r="1" opacity=".3"/>
+      <circle cx="132" cy="246" r="1.55" opacity=".4"/>
+      <circle cx="1068" cy="126" r="1.55" opacity=".4"/>
+      <circle cx="307" cy="80" r="2.1" opacity=".5"><animate attributeName="opacity" values=".15;.9;.15" dur="7s" begin="1.6s" repeatCount="indefinite"/></circle>
+      <circle cx="893" cy="292" r="2.1" opacity=".5"/>
+      <circle cx="353" cy="292" r="1" opacity=".6"/>
+      <circle cx="847" cy="80" r="1" opacity=".6"/>
+      <circle cx="220" cy="162" r="1.55" opacity=".7"><animate attributeName="opacity" values=".15;.9;.15" dur="6s" begin="0.4s" repeatCount="indefinite"/></circle>
+      <circle cx="980" cy="210" r="1.55" opacity=".7"/>
+      <circle cx="57" cy="184" r="2.1" opacity=".8"/>
+      <circle cx="1143" cy="188" r="2.1" opacity=".8"/>
+      <circle cx="275" cy="310" r="1" opacity=".3"><animate attributeName="opacity" values=".15;.9;.15" dur="5s" begin="2.0s" repeatCount="indefinite"/></circle>
+      <circle cx="925" cy="62" r="1" opacity=".3"/>
+      <circle cx="158" cy="98" r="1.55" opacity=".4"/>
+      <circle cx="1042" cy="274" r="1.55" opacity=".4"/>
+      <circle cx="377" cy="49" r="2.1" opacity=".5"><animate attributeName="opacity" values=".15;.9;.15" dur="4s" begin="0.8s" repeatCount="indefinite"/></circle>
+      <circle cx="823" cy="323" r="2.1" opacity=".5"/>
+      <circle cx="469" cy="74" r="1" opacity=".6"/>
+      <circle cx="731" cy="298" r="1" opacity=".6"/>
+      <circle cx="220" cy="49" r="1.55" opacity=".7"><animate attributeName="opacity" values=".15;.9;.15" dur="3s" begin="2.4s" repeatCount="indefinite"/></circle>
+      <circle cx="980" cy="323" r="1.55" opacity=".7"/>
+      <circle cx="459" cy="302" r="2.1" opacity=".8"/>
+      <circle cx="741" cy="70" r="2.1" opacity=".8"/>
+      <circle cx="55" cy="295" r="1" opacity=".3"><animate attributeName="opacity" values=".15;.9;.15" dur="7s" begin="1.2s" repeatCount="indefinite"/></circle>
+      <circle cx="1145" cy="77" r="1" opacity=".3"/>
+      <circle cx="343" cy="132" r="1.55" opacity=".4"/>
+      <circle cx="857" cy="240" r="1.55" opacity=".4"/>
+      <circle cx="160" cy="310" r="2.1" opacity=".5"><animate attributeName="opacity" values=".15;.9;.15" dur="6s" begin="0.0s" repeatCount="indefinite"/></circle>
+      <circle cx="1040" cy="62" r="2.1" opacity=".5"/>
+      <circle cx="255" cy="210" r="1" opacity=".6"/>
+      <circle cx="945" cy="162" r="1" opacity=".6"/>
+      <path d="M267 104l3 11 11 3-11 3-3 11-3-11-11-3 11-3zM974 296l3 11 11 3-11 3-3 11-3-11-11-3 11-3z"/>
+    </g>
+    <circle cx="600" cy="82" r="54" fill="none" stroke="#E89458" stroke-width="1.5" opacity="0"><animate attributeName="r" values="54;98" dur="4.5s" begin="0s" repeatCount="indefinite"/><animate attributeName="opacity" values=".7;0" dur="4.5s" begin="0s" repeatCount="indefinite"/></circle>
+    <circle cx="600" cy="82" r="54" fill="none" stroke="#E89458" stroke-width="1.5" opacity="0"><animate attributeName="r" values="54;98" dur="4.5s" begin="1.5s" repeatCount="indefinite"/><animate attributeName="opacity" values=".7;0" dur="4.5s" begin="1.5s" repeatCount="indefinite"/></circle>
+    <circle cx="600" cy="82" r="54" fill="none" stroke="#E89458" stroke-width="1.5" opacity="0"><animate attributeName="r" values="54;98" dur="4.5s" begin="3s" repeatCount="indefinite"/><animate attributeName="opacity" values=".7;0" dur="4.5s" begin="3s" repeatCount="indefinite"/></circle>
+    <g transform="translate(535 17) scale(.26)" fill="#E89458">
+      <path d="M53.643 288 A200 200 0 0 1 431.505 166 H292 L187 288 Z"/>
+      <path d="M446.357 212 A200 200 0 0 1 68.495 334 H208 L313 212 Z"/>
+    </g>
+    <g text-anchor="middle" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif">
+      <text x="600" y="224" fill="url(#type)" font-size="86" font-weight="750" letter-spacing="-4">Velune CLI</text>
+      <text x="600" y="270" font-size="31" fill="#e0deee">A local-first coding agent for your terminal</text>
+      <g font-size="23" font-weight="600">
+        <rect x="314" y="292" width="180" height="46" rx="23" fill="#181932" stroke="#54489f"/>
+        <text x="404" y="323" fill="#c6b6ff">Local models</text>
+        <rect x="508" y="292" width="184" height="46" rx="23" fill="#11202c" stroke="#275667"/>
+        <text x="600" y="323" fill="#8ee9ee">Cloud models</text>
+        <rect x="706" y="292" width="180" height="46" rx="23" fill="#2c1c1d" stroke="#804237"/>
+        <text x="796" y="323" fill="#ffbd8e">Your rules</text>
+      </g>
+      <text x="600" y="389" font-size="26"><tspan fill="#c6b6ff" data-fact="providers" data-value="19">19 model providers</tspan><tspan fill="#66638a" dx="14">|</tspan><tspan fill="#8ee9ee" dx="14" data-fact="slash_commands" data-value="35">35 slash commands</tspan><tspan fill="#66638a" dx="14">|</tspan><tspan fill="#ffbd8e" dx="14">Windows, macOS, Linux</tspan><tspan fill="#66638a" dx="14">|</tspan><tspan fill="#8df0c4" dx="14" data-fact="analytics" data-value="0">0 analytics</tspan></text>
+    </g>
+  </g>
 </svg>

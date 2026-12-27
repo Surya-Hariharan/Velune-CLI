@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 64" role="img" aria-labelledby="title desc">
+  <title id="title">Help build Velune</title>
+  <desc id="desc">Open the contributing guide.</desc>
+  <defs>
+    <clipPath id="pill"><rect width="360" height="64" rx="16"/></clipPath>
+    <radialGradient id="a"><stop stop-color="#7642ff" stop-opacity="0.75"/><stop offset="1" stop-color="#7642ff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="b"><stop stop-color="#ff5f8f" stop-opacity="0.7"/><stop offset="1" stop-color="#ff5f8f" stop-opacity="0"/></radialGradient>
+  </defs>
+  <g clip-path="url(#pill)">
+    <rect width="360" height="64" fill="#140d1f"/>
+    <ellipse cx="20" cy="60" rx="150" ry="80" fill="url(#a)"><animateTransform attributeName="transform" type="translate" values="0 0;60 -16;0 0" dur="7s" calcMode="spline" keyTimes="0;.5;1" keySplines=".45 0 .55 1;.45 0 .55 1" repeatCount="indefinite"/></ellipse>
+    <ellipse cx="340" cy="10" rx="150" ry="80" fill="url(#b)"><animateTransform attributeName="transform" type="translate" values="0 0;-60 16;0 0" dur="8s" calcMode="spline" keyTimes="0;.5;1" keySplines=".45 0 .55 1;.45 0 .55 1" repeatCount="indefinite"/></ellipse>
+    <circle cx="38" cy="32" r="5" fill="none" stroke="#E89458" stroke-width="2.5" opacity="0"><animate attributeName="r" values="5;28" dur="2.4s" begin="0s" repeatCount="indefinite"/><animate attributeName="opacity" values=".7;0" dur="2.4s" begin="0s" repeatCount="indefinite"/></circle>
+    <circle cx="38" cy="32" r="5" fill="none" stroke="#E89458" stroke-width="2.5" opacity="0"><animate attributeName="r" values="5;28" dur="2.4s" begin="0.8s" repeatCount="indefinite"/><animate attributeName="opacity" values=".7;0" dur="2.4s" begin="0.8s" repeatCount="indefinite"/></circle>
+    <circle cx="38" cy="32" r="5" fill="none" stroke="#E89458" stroke-width="2.5" opacity="0"><animate attributeName="r" values="5;28" dur="2.4s" begin="1.6s" repeatCount="indefinite"/><animate attributeName="opacity" values=".7;0" dur="2.4s" begin="1.6s" repeatCount="indefinite"/></circle>
+    <circle cx="38" cy="32" r="5" fill="#E89458"/>
+  </g>
+  <rect x="1" y="1" width="358" height="62" rx="15" fill="none" stroke="#c98bff" stroke-opacity=".55" stroke-width="1.5"/>
+  <text x="188" y="39" text-anchor="middle" font-family="Inter, Segoe UI, Helvetica, Arial, sans-serif" font-size="20" font-weight="700" fill="#fff">Help build Velune</text>
+  <path d="M318 39l14-14m-12 0h12v12" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

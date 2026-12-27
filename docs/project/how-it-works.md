@@ -2,7 +2,7 @@
 
 *The main parts, and what happens when you send a prompt.*
 
-Velune is one Python program that runs in your terminal. It has no server.
+Velune is a Python program that runs in your terminal. It has no server. An optional local engine, written in Rust, runs as a separate program.
 
 ## From prompt to answer
 
@@ -38,7 +38,7 @@ flowchart TD
 | Integrations | Docker, databases, HTTP, MCP | `velune/resources`, `velune/mcp` |
 | Extensions | Hooks and plugins | `velune/hooks`, `velune/plugins` |
 | Safety net | Backup, recovery, update, repair | `velune/recovery`, `velune/lifecycle` |
-| Local engine | Experimental program, written in Rust, that runs mixture-of-experts models with less memory | `engine` |
+| Local engine | Experimental program, written in Rust, that runs LFM2 mixture-of-experts models with less memory. Platform wheels include it | `engine` |
 
 ## Three ideas behind it
 

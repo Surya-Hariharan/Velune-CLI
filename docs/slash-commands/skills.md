@@ -10,8 +10,6 @@
 
 ## What it does
 
-Use the built-in Git actions with `/skills git issue 42`, `/skills git pr <title>` or `/skills git push`. The existing Git permission checks still apply.
-
 Shows and manages skills. A skill describes how to do one kind of work and which team of agents does it. The built-in skills are `coding`, `planning`, `review` and `research`.
 
 The list also shows permission profiles, which decide what a team may read, change or run.
@@ -24,6 +22,9 @@ The list also shows permission profiles, which decide what a team may read, chan
 | `/skills view` | Show one skill or permission profile |
 | `/skills delete` | Delete one of your skills (asks first) |
 | `/skills use <name> <task>` | Run a skill's team on a task |
+| `/skills git push [--force]` | Push the current branch to `origin` |
+| `/skills git pr <title> [--base <branch>] [--draft]` | Push the branch and open a pull request on GitHub or a merge request on GitLab. The target is `main` unless you give `--base` |
+| `/skills git issue <number>` | Read an issue from GitHub or GitLab into the conversation |
 
 ## Examples
 
@@ -41,7 +42,10 @@ The list also shows permission profiles, which decide what a team may read, chan
 - Your skills are saved in `~/.velune/skills/`. An existing one is never overwritten.
 - Built-in skills cannot be deleted.
 - One `/rewind` undoes all the changes a team made.
+- `/skills git push` sends commits only, so commit first. `--force` can delete other people's commits on that branch.
+- `/skills git pr` needs a GitHub or GitLab access token. If the push fails, it still tries to open the request.
+- Other people write the text of an issue. Read it before you let Velune act on it.
 
 ## Related
 
-[/review](review.md) · [/jobs](jobs.md) · [Writing skills](../extending/skills.md)
+[/review](review.md) · [/tasks](tasks.md) · [Writing skills](../extending/skills.md)

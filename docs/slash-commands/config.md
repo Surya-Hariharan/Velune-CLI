@@ -10,19 +10,31 @@
 
 ## What it does
 
-Use `/config vim on`, `/config websearch status` or `/config crashreports off` to manage individual preferences.
+Shows the settings in use: project folder, provider, model, mode, theme and which configuration file was read. The bare command is read-only. With a name after it, the command changes one preference.
 
-Shows the settings in use: project folder, provider, model, mode, theme and which configuration file was read. The bare command is read-only.
+## Options
+
+| Type | Result |
+| --- | --- |
+| `/config vim on\|off\|status` | Vi keys at the prompt. Esc goes to normal mode, `i` goes back to typing |
+| `/config websearch on\|off\|status` | Web search for the model. Off by default |
+| `/config websearch duckduckgo\|brave\|searxng` | Turn web search on with this service. `on` uses DuckDuckGo unless you picked another |
+| `/config crashreports on\|off` | Save a report on your computer when Velune crashes. Off by default |
 
 ## Examples
 
 ```text
-/config   # see the current settings
+/config                  # see the current settings
+/config vim on           # vi keys at the prompt
+/config websearch brave  # search the web with Brave
 ```
 
 ## Good to know
 
-- Change a setting with its own command, such as `/theme` or `/effort`, or with `velune config set` in the terminal.
+- Your search words are sent to the search service. In Manual mode, Velune asks before each search.
+- Brave needs a key in the `BRAVE_API_KEY` environment variable. SearXNG needs your server's address in `velune.toml`: `[web] searxng_url`.
+- Crash reports are saved in `~/.velune/crash_reports/` with secrets masked. They are never sent.
+- Change any other setting with its own command, such as `/theme` or `/effort`, or with `velune config set` in the terminal.
 
 ## Related
 

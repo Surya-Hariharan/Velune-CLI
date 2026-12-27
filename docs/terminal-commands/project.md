@@ -42,10 +42,9 @@ velune project explain                 # a plain summary
 
 ### velune project status
 
-Use `--freshness` to see index health and file counts without rebuilding the index. The earlier `velune project init` spelling for `velune project index` still works.
-
 | Option | Meaning |
 | --- | --- |
+| `--freshness` | Show how fresh the index is, how many files and symbols it has, and whether the project's data is healthy |
 | `--path <value>`, `-p` | The project folder (default: the current one) |
 
 ### velune project graph
@@ -88,4 +87,4 @@ Use `--freshness` to see index health and file counts without rebuilding the ind
 
 ## Related
 
-[velune status](status.md) · [/project](../slash-commands/project.md) · [/index](../slash-commands/index.md)
+[velune init](init.md) · [/project](../slash-commands/project.md)

@@ -12,7 +12,9 @@ When a model wants to read, change or run something, Velune looks at the action 
 
 When Velune asks, you see what will happen: the changed lines, the command or the request.
 
-You can allow one action, or allow the same kind for the rest of the session. "Always allow" never covers risky actions, secrets or anything outside the project. Those ask every time.
+There is one exception. When the model proposes several ordinary changes in one step, Velune lists the files and asks "Approve all?". The changed lines are not shown, so check them with `/diff` afterwards, or answer no and ask for one change at a time.
+
+You can allow one action, or allow the same tool for the rest of the session. "Always allow" never covers risky actions, secrets or anything outside the project. Those ask every time.
 
 ## What always needs you
 
@@ -63,6 +65,8 @@ docker_sandbox = true
 - A model can be wrong, or be misled by text in a file or web page. Velune looks for such tricks but cannot catch them all.
 - Velune cannot undo what a command did outside your files.
 - In Auto mode, changes are made before you see them. Use version control.
+
+![Manual, Plan and Auto permission rules for reads, edits and higher-risk actions.](../assets/velune-permissions.svg)
 
 ## Related
 

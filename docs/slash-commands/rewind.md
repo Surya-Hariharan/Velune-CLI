@@ -26,4 +26,4 @@ Undoes the file changes the agent made in its last turn. Edited and deleted file
 
 ## Related
 
-[/diff](diff.md) · [/retry](retry.md) · [/stop](stop.md)
+[/diff](diff.md) · [Checking and undoing changes](../user-guide/checking-changes.md)

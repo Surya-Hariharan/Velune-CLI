@@ -2,7 +2,7 @@
 
 *20 primary commands. Run `velune --help --all` for maintenance and older spellings.*
 
-`velune` on its own opens the interactive session. Every command also explains itself with `--help`. For commands inside a session, see [Slash commands](../slash-commands/overview.md).
+`velune` on its own opens the interactive session. `velune chat --session <id>` opens it with a saved conversation. Every command also explains itself with `--help`. For commands inside a session, see [Slash commands](../slash-commands/overview.md).
 
 ## Everyday use
 
@@ -63,17 +63,23 @@
 
 | Command | Purpose |
 | --- | --- |
-| [`velune chat`](chat.md) | Open the interactive session |
-| [`velune status`](status.md) | See how fresh the index is |
-| [`velune pipeline`](pipeline.md) | See how code search finds results |
 | [`velune repair`](repair.md) | Reinstall the same version |
 | [`velune purge-data`](purge-data.md) | Delete Velune's data |
+| `velune pipeline trace "<query>"` | Run one code search and show each step. Useful when Velune looks at the wrong files |
+| `velune chat` | The same session as plain `velune` |
 
-Use `velune project index` to rebuild an index, `velune project status --freshness` to check it and `velune logs --follow` to watch events. The previous spellings `project init` and `logs live` still work.
+These older spellings still work:
+
+| Earlier spelling | Use instead |
+| --- | --- |
+| `velune workspace` | [`velune project`](project.md) |
+| `velune project init` | [`velune project index`](project.md#velune-project-index) |
+| `velune status` | [`velune project status --freshness`](project.md#velune-project-status) |
+| `velune logs live` | [`velune logs --follow`](logs.md) |
 
 ## Options for every command
 
-Put these straight after `velune`, for example `velune --workspace ~/app status`.
+Put these straight after `velune`, for example `velune --workspace ~/app doctor`.
 
 | Option | Meaning |
 | --- | --- |

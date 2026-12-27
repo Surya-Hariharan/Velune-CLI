@@ -30,7 +30,7 @@ If the full screen view does not suit your terminal, start with `velune --plain`
 | Ctrl+G | Copy the last code block |
 | Ctrl+L | Redraw the screen |
 
-In lists: the arrow keys move, Enter chooses and Esc closes. `/vim` turns on vi keys for typing.
+In lists: the arrow keys move, Enter chooses and Esc closes. `/config vim on` turns on vi keys for typing.
 
 ## What you can type
 

@@ -41,7 +41,7 @@ A key saved in Velune is used first, unless you set `VELUNE_PREFER_ENV_KEYS=1`.
 | `OLLAMA_MODELS` | The folder Ollama keeps its models in |
 | `OLLAMA_CONTEXT_LENGTH` | A fixed context size for Ollama models |
 | `BRAVE_API_KEY` | Web search with Brave |
-| `VELUNE_GITHUB_TOKEN` | `/pr` and `/issue` on GitHub |
+| `VELUNE_GITHUB_TOKEN` | `/skills git pr` and `/skills git issue` on GitHub |
 | `VELUNE_GITLAB_TOKEN`, `VELUNE_GITLAB_URL` | The same on GitLab |
 | `MCP_SERVERS_JSON` | MCP servers, as JSON |
 
@@ -58,7 +58,9 @@ A key saved in Velune is used first, unless you set `VELUNE_PREFER_ENV_KEYS=1`.
 | `NO_COLOR` | No colors |
 | `VELUNE_SKIP_LANCEDB=1`, `VELUNE_SKIP_QDRANT=1` | Turn off search by meaning |
 | `VELUNE_PROFILE_STARTUP=1` | Show how long each part of the start takes |
-| `VELUNE_ENGINE_DIR` | Where the Velune engine is installed |
+| `VELUNE_NATIVE_ENGINE` | The full path of a `velune-engine` program to use instead of the bundled one |
+| `VELUNE_NATIVE_MODEL` | The full path of one more LFM2 MoE `.gguf` file for the Velune engine |
+| `VELUNE_ENGINE_DIR` | The folder of a separately installed Velune engine server. With this set, the bundled engine is not used |
 
 ## Two to be careful with
 

@@ -37,4 +37,4 @@ Themes: `velune` (default), `amber`, `emerald`, `crimson`, `azure`, `graphite`, 
 
 ## Related
 
-[/vim](vim.md) · [/config](config.md)
+[/config](config.md)

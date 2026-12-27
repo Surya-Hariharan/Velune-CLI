@@ -6,7 +6,7 @@
 
 | Mode | Command | What happens |
 | --- | --- | --- |
-| **Manual** (default) | `/permissions manual` | Reads freely and asks before every change. Related changes are shown together |
+| **Manual** (default) | `/permissions manual` | Reads freely and asks before every change. Related changes are listed together and approved with one answer |
 | **Plan** | `/plan [task]` | Writes a plan and changes none of your files. You decide what happens to the plan |
 | **Auto** | `/permissions auto` | Changes files and runs commands inside the project without asking, until the task is done |
 
@@ -45,7 +45,7 @@ Velune checks these rules in its own code, for every action. They do not depend 
 1. Type `/plan add rate limiting to the login endpoint`.
 2. Velune reads the code and saves a plan in `.velune/plans/`: goal, findings, changes, files, risks, how to undo it and the order of work.
 3. Choose to keep it, run it, revise it or discard it. You can ask for changes as often as you like.
-4. When you approve, Velune carries it out. Anything outside the plan's files asks again.
+4. When you approve, Velune carries it out. It changes the files the plan names and runs ordinary commands without asking. Other files and risky actions ask again.
 
 Later, reply "approve", "yes" or "go ahead" in Plan mode to run a plan you kept. Ctrl+C, an error or leaving Plan mode pauses a running plan, and it needs a new approval.
 

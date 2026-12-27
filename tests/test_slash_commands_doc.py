@@ -62,8 +62,14 @@ def test_header_command_count_matches(commands, doc_text):
     assert int(match.group(2)) == len({c.category for c in commands})
 
 
-def test_every_command_has_exactly_one_page():
-    commands = build_slash_registry(MagicMock()).all_unique()
+def test_every_listed_command_has_exactly_one_page(commands):
     pages = {p.stem for p in FOLDER.glob("*.md")} - {"overview"}
-    # The former primary names keep their published documentation URLs.
-    assert pages == {c.name for c in commands} | {"jobs", "stats", "dashboard"}
+    # Hidden commands are older names. The overview says what replaced them.
+    assert pages == {c.name for c in commands}
+
+
+def test_the_overview_names_every_hidden_command(doc_text):
+    section = doc_text.split("## Advanced and compatibility commands")[1].split("## Aliases")[0]
+    hidden = [c.name for c in build_slash_registry(MagicMock()).all_unique() if c.hidden]
+    missing = [name for name in hidden if not re.search(rf"`/{re.escape(name)}\b", section)]
+    assert not missing, f"docs/slash-commands/overview.md does not mention: {missing}"

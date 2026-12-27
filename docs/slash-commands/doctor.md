@@ -10,20 +10,29 @@
 
 ## What it does
 
-Use `/doctor hardware` for a hardware report or `/doctor trace 20` for recent events.
-
 Checks the installation, providers, storage, configuration and skills, and says what is wrong. It is the first thing to run when something does not work.
+
+## Options
+
+| Type | Result |
+| --- | --- |
+| `/doctor hardware` | Your processor, graphics cards, memory and disks, and the size of local model that suits them |
+| `/doctor trace [limit] [type-filter]` | Recent events in this project: model calls, tool calls, permission decisions and errors. Shows 20 unless you give a number |
 
 ## Examples
 
 ```text
-/doctor   # run all checks
+/doctor                 # run all checks
+/doctor hardware        # what can this computer run?
+/doctor trace 50 tool   # the last 50 tool events
 ```
 
 ## Good to know
 
 - `velune doctor` in the terminal runs the same checks and can also repair problems with `--fix`.
+- `/doctor hardware` leaves out the computer's name and serial numbers but shows disk names. Check the output before you share it.
+- `velune logs --follow` in the terminal shows events as they happen.
 
 ## Related
 
-[/rig](rig.md) · [/trace](trace.md) · [/dashboard](dashboard.md) · [velune doctor](../terminal-commands/doctor.md)
+[/status](status.md) · [velune doctor](../terminal-commands/doctor.md) · [velune logs](../terminal-commands/logs.md)

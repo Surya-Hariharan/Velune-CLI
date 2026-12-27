@@ -91,4 +91,4 @@ velune session export 3f2a -o notes.md   # save as Markdown
 
 ## Related
 
-[velune chat](chat.md) · [/session](../slash-commands/session.md)
+[velune recover](recover.md) · [/resume](../slash-commands/resume.md)

@@ -25,4 +25,4 @@ Shows how much of the model's context window this conversation uses, and which i
 
 ## Related
 
-[/compact](compact.md) · [/memory](memory.md) · [/stats](stats.md)
+[/compact](compact.md) · [/memory](memory.md) · [/usage](usage.md)

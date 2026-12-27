@@ -15,7 +15,8 @@ The normal install is small. Features that need large packages are separate. Whe
 | `api` | OpenAPI files written in YAML |
 | `gguf` | Details of GGUF model files |
 | `telemetry` | Sends measurements to your own OpenTelemetry collector |
-| `all` | Everything above except `postgres` and `mysql` |
+| `nvml` | Reads the memory and temperature of NVIDIA cards, for local models |
+| `all` | Everything above except `postgres`, `mysql` and `nvml` |
 
 `rag` is not available on musl Linux, Intel Macs or Windows on ARM64.
 
@@ -27,7 +28,7 @@ The normal install is small. Features that need large packages are separate. Whe
 | pipx | `pipx install --force 'velune-cli[rag]'` |
 | pip | `python -m pip install 'velune-cli[rag]'` |
 
-Name several at once like this: `velune-cli[rag,postgres]`. `/rig` shows which ones you have.
+Name several at once like this: `velune-cli[rag,postgres]`. `/doctor hardware` shows which ones you have.
 
 Close Velune before you run these commands.
 

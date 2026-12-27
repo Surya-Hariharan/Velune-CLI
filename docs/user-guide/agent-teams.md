@@ -50,7 +50,7 @@ velune run --skill coding --permission read-only "how would you add input valida
 velune run --dry-run "split utils.py into modules"
 ```
 
-`/review --bg` runs in the background and only reads. `/jobs` shows its progress.
+`/review --bg` runs in the background and only reads. `/tasks` shows its progress.
 
 ## Limits
 
@@ -68,6 +68,8 @@ parallel_local = 1      # agents at once on a local server
 reviewer = "anthropic/<model-id>"   # another model for one role
 lead = "ollama/<model-id>"          # or for whoever leads
 ```
+
+![Roles and execution order for coding, planning, review and research teams.](../assets/velune-swarm.svg)
 
 ## Related
 

@@ -25,9 +25,9 @@ Add a task to plan it straight away.
 
 - Plans are saved in `.velune/plans/`.
 - You can also reply "approve" or "go ahead" later to run the plan.
-- While a plan runs, anything outside its list of files asks again.
+- While a plan runs, Velune changes the files it names and runs ordinary commands without asking. Other files and risky actions ask again.
 - Ctrl+C, an error or leaving Plan mode pauses a running plan. It needs your approval to go on.
 
 ## Related
 
-[/manual](manual.md) · [/auto](auto.md) · [/todos](todos.md) · [Execution modes](../user-guide/execution-modes.md)
+[/permissions](permissions.md) · [/tasks](tasks.md) · [Execution modes](../user-guide/execution-modes.md)

@@ -4,7 +4,7 @@
 
 ## What size fits
 
-`/rig` looks at your computer and suggests a size. As a rough guide:
+`/doctor hardware` looks at your computer and suggests a size. As a rough guide:
 
 | Memory (RAM) | Graphics | Models that suit it |
 | --- | --- | --- |
@@ -54,6 +54,17 @@ If you unplug the drive, the model stays in the list as unavailable. Plug it in 
 
 A single `.gguf` file, or a folder of safetensors, can be added the same way. Ollama copies it, so Velune shows the size and asks first.
 
+## The Velune engine
+
+Velune includes an experimental engine for LFM2 mixture-of-experts models. It reads the model files Ollama already downloaded and spreads the model over graphics memory, RAM and the drive, so a model can run that does not fit on the graphics card. `/connect velune-engine` shows the models it can run. [Platform support](../getting-started/platform-support.md#bundled-rust-engine) lists the systems it works on.
+
+With the bundled engine, Velune currently refuses to switch to other mixture-of-experts models from Ollama, such as `qwen3:30b`. To keep all of them on Ollama, turn the engine off in `velune.toml`:
+
+```toml
+[providers]
+moe_engine = false
+```
+
 ## Related
 
-[/model](../slash-commands/model.md) · [/rig](../slash-commands/rig.md) · [velune models](../terminal-commands/models.md) · [Providers](providers.md)
+[/model](../slash-commands/model.md) · [/doctor](../slash-commands/doctor.md) · [velune models](../terminal-commands/models.md) · [Providers](providers.md)

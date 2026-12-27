@@ -32,4 +32,4 @@ velune init --no-index        # skip the index
 
 ## Related
 
-[velune setup](setup.md) · [/init](../slash-commands/init.md) · [/index](../slash-commands/index.md)
+[velune setup](setup.md) · [/init](../slash-commands/init.md) · [/project](../slash-commands/project.md)
