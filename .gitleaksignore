@@ -40,3 +40,7 @@ b22ee387dc13b55618d4670fe9fad0e0666cbc36:engine/service/models/src/custom_models
 b22ee387dc13b55618d4670fe9fad0e0666cbc36:engine/service/models/src/custom_models.rs:generic-api-key:7564
 b22ee387dc13b55618d4670fe9fad0e0666cbc36:engine/service/models/src/custom_models.rs:generic-api-key:7580
 b22ee387dc13b55618d4670fe9fad0e0666cbc36:engine/service/models/src/custom_models.rs:generic-api-key:8106
+#   test_local_tools.py:20 and test_postman_connector.py:19,20 - a made-up database password, Postman key and token that the tests check are never shown or saved
+fbc0ebb37a0ef96cd6b145948ba999e2d16f9bb9:tests/test_local_tools.py:generic-api-key:20
+fbc0ebb37a0ef96cd6b145948ba999e2d16f9bb9:tests/test_postman_connector.py:generic-api-key:19
+fbc0ebb37a0ef96cd6b145948ba999e2d16f9bb9:tests/test_postman_connector.py:generic-api-key:20
