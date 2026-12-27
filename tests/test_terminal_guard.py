@@ -76,9 +76,9 @@ async def test_stray_output_goes_to_the_log_and_everything_is_restored(_log, mon
     assert (sys.stdout, sys.stderr) == real
     assert not screen_owned()
     assert handler.level == logging.NOTSET
-    # A library that kept the stand-in stream writes to the real one afterwards.
-    kept.write("")
-    assert "after" not in _log.read_text(encoding="utf-8")
+    # A library retaining the old stream cannot bypass redaction after teardown.
+    kept.write("after teardown\n")
+    assert "after teardown" in _log.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("with_exception", [True, False])

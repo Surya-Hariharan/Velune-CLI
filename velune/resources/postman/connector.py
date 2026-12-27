@@ -23,6 +23,9 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+from cryptography.hazmat.primitives.ciphers.algorithms import AES
+from cryptography.hazmat.primitives.cmac import CMAC
+
 from velune.resources.base import (
     DiscoveryHint,
     ErrorCode,
@@ -113,7 +116,9 @@ class PostmanConnector(ResourceConnector):
 
     def _verification_tag(self, key: str) -> bytes:
         """Bind verification to this connector without retaining a reusable key fingerprint."""
-        return hmac.digest(self._verification_key, key.encode("utf-8"), "sha256")
+        tag = CMAC(AES(self._verification_key))
+        tag.update(key.encode("utf-8"))
+        return tag.finalize()
 
     def configuration_problem(self) -> str | None:
         return None if self._key() else _NO_KEY

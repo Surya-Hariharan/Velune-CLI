@@ -77,7 +77,6 @@ class _Capture(io.TextIOBase):
     def __init__(self, real: TextIO | None) -> None:
         self._real = real
         self._pending = ""
-        self.active = True
 
     @property
     def encoding(self) -> str:  # type: ignore[override]
@@ -95,9 +94,8 @@ class _Capture(io.TextIOBase):
         return self._real.fileno()
 
     def write(self, data: str) -> int:
-        # A library may keep a reference past the UI's life: pass it through then.
-        if not self.active:
-            return self._real.write(data) if self._real is not None else len(data)
+        # Libraries can retain this stream after the UI exits. Keep those writes
+        # on the redacted log path even after sys.stdout and sys.stderr are restored.
         self._pending += data
         head, newline, tail = self._pending.rpartition("\n")
         if newline:
@@ -106,10 +104,6 @@ class _Capture(io.TextIOBase):
         elif len(self._pending) > _LINE_LIMIT:
             self.drain()
         return len(data)
-
-    def flush(self) -> None:
-        if not self.active and self._real is not None:
-            self._real.flush()
 
     def drain(self) -> None:
         record(self._pending)
@@ -208,7 +202,6 @@ def guard_terminal(notify: Callable[[str], None]) -> Iterator[None]:
             loop.set_exception_handler(previous_handler)
             for capture in (out, err):
                 capture.drain()
-                capture.active = False
             if sys.stdout is out:
                 sys.stdout = real_out
             if sys.stderr is err:
