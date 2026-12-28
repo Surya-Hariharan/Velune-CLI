@@ -81,9 +81,6 @@ class HomeState:
     mcp_total: int = 0
     providers: tuple[str, ...] = field(default_factory=tuple)
     local_runtime: str | None = None  # e.g. "Ollama" when configured
-    # Docker, databases and Postman found on this computer: (id, name)
-    tools_connected: tuple[tuple[str, str], ...] = ()
-    tools_found: tuple[tuple[str, str], ...] = ()  # present, but not connected
 
 
 def display_path(workspace_path: str) -> str:
@@ -221,20 +218,6 @@ def _info_lines(state: HomeState, usable: int) -> list[list[tuple[str, str]]]:
                 dot(False),
                 ("class:home.warn", "no providers configured"),
                 ("class:home.meta", "  — /connect"),
-            ]
-        )
-
-    if state.tools_connected:
-        names = ", ".join(name for _id, name in state.tools_connected)
-        lines.append([dot(), ("class:home.value", f"{names} connected")])
-    if state.tools_found:
-        command = f"  — /resource connect {state.tools_found[0][0]}"
-        names = ", ".join(name for _id, name in state.tools_found)
-        lines.append(
-            [
-                dot(False),
-                ("class:home.warn", _clip(f"{names} not connected", usable - 4 - len(command))),
-                ("class:home.meta", command),
             ]
         )
 

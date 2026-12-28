@@ -96,16 +96,6 @@ def mark_alt_screen_notice_shown() -> None:
     _write_progress_file(data)
 
 
-def local_tools_changed(tools: list[str]) -> bool:
-    """Remember which local tools were found and their state; True when that is news."""
-    data = _read_progress_file()
-    if data.get("local_tools", []) == tools:
-        return False
-    data["local_tools"] = tools
-    _write_progress_file(data)
-    return True
-
-
 def claim_first_launch() -> bool:
     """Remember the first interactive launch even if setup is cancelled."""
     data = _read_progress_file()

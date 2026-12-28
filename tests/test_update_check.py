@@ -463,10 +463,11 @@ def test_local_file_install_warns_about_switching_source():
     assert result.manual_command.startswith("uv tool install --force")
 
 
-def test_windows_guidance_is_manual_only():
+@pytest.mark.parametrize("kind", [OwnershipKind.UV_TOOL, *PIP_KINDS])
+def test_windows_guidance_includes_upgrade_and_manual_fallback(kind):
     needs_packaging()
-    win, _ = run(releases=rel("0.9.10"), platform="win32")
-    assert "manual-only on Windows" in win.recovery and "fresh terminal" in win.recovery
+    win, _ = run(uv_report(kind=kind), rel("0.9.10"), platform="win32")
+    assert "velune upgrade" in win.recovery and win.manual_command
     other, _ = run(releases=rel("0.9.10"), platform="linux")
     assert "Windows" not in other.recovery
 
@@ -743,15 +744,18 @@ def test_cli_passes_pre_through(monkeypatch):
     assert seen == {"pre": True}
 
 
-def test_registered_in_the_command_table():
+@pytest.mark.parametrize("command", ["update", "upgrade"])
+def test_registered_in_the_command_table(command):
     from velune.cli.registry import COMMAND_SPECS
 
-    (spec,) = [s for s in COMMAND_SPECS if s.name == "update"]
+    (spec,) = [s for s in COMMAND_SPECS if s.name == command]
+    assert spec.attr == "update_cmd"
     assert spec.kind == "command" and spec.bootstrap == "light"
     assert callable(getattr(importlib.import_module(spec.module), spec.attr))
 
 
-def test_real_cli_wiring_help_and_usage_error():
+@pytest.mark.parametrize("command", ["update", "upgrade"])
+def test_real_cli_wiring_help_and_usage_error(command):
     """End to end through the lazy registry. Neither call can reach the network or uv."""
     base = [sys.executable, "-m", "velune"]
     env = _cli_env()
@@ -763,9 +767,9 @@ def test_real_cli_wiring_help_and_usage_error():
         "env": env,
         "timeout": 120,
     }
-    helped = subprocess.run(base + ["update", "--help"], **kwargs)
+    helped = subprocess.run(base + [command, "--help"], **kwargs)
     assert helped.returncode == 0 and "--check" in _plain(helped.stdout)
     # `--pre` without `--check` is a usage error that returns before any apply logic;
     # a bare `velune update` is deliberately NOT run here (it would update a real install).
-    bare = subprocess.run(base + ["update", "--pre"], **kwargs)
+    bare = subprocess.run(base + [command, "--pre"], **kwargs)
     assert bare.returncode == 2 and "--check" in _plain(bare.stdout + bare.stderr)

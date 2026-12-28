@@ -48,7 +48,7 @@
 
 | Command | Purpose |
 | --- | --- |
-| [`velune update`](update.md) | Get a newer version |
+| [`velune update` / `velune upgrade`](update.md) | Get a newer version |
 | [`velune uninstall`](uninstall.md) | Remove the program |
 
 ## Recovery

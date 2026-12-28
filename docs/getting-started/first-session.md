@@ -24,7 +24,7 @@ velune init     # optional: writes settings and builds the code index
 velune
 ```
 
-On a fresh profile, the guide opens on your first interactive launch. If you skip or cancel it, run `velune setup` to continue later. For a cloud provider, enter your key at the masked prompt.
+On a fresh profile, the guide opens on your first interactive launch. The full-screen home page appears on each launch. If you skip or cancel the guide, run `velune setup` in your shell to continue or `velune setup --restart` to start from the beginning. For a cloud provider, enter your key at the masked prompt.
 
 Velune keeps prompt history and project memory separate for each folder. Use `/resume` to pick a conversation saved in the current folder. To see sessions from other projects, run `velune session list --all` in your shell.
 

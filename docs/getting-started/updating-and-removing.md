@@ -6,15 +6,23 @@
 
 Velune looks for a new version at most once a day. When there is one, it asks you once: install it when you quit, skip this version or ask later.
 
-To update yourself, close every Velune window, then:
+Run this in your terminal. You can keep the existing installation and settings.
 
-| Installed with | Command |
+```sh
+velune upgrade
+```
+
+`velune-cli upgrade` and `velune update` do the same thing. Use `velune upgrade --check` to preview a release.
+
+On Windows, supported uv, pip user and pip virtual environment installs update after every Velune window closes. The next launch reports the result. On other platforms the command upgrades eligible uv tools directly.
+
+If your version predates the alias, use `velune update`. For a manual upgrade, use the package manager that installed Velune.
+
+| Installed with | Manual command |
 | --- | --- |
-| The installer or uv | `velune update`, or run the installer again |
+| The installer or uv | `uv tool upgrade velune-cli` |
 | pipx | `pipx upgrade velune-cli` |
 | pip | `python -m pip install --upgrade velune-cli` |
-
-`velune update --check` only looks, and shows the right command for your install.
 
 ### Turn off the check
 

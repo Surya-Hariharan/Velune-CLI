@@ -20,7 +20,7 @@ The automatic update after you quit covers two more cases: pip in a virtual envi
 | Command | What it does | Your data |
 | --- | --- | --- |
 | `velune update --check` | Asks PyPI for the newest version | Not touched |
-| `velune update` | Upgrades with uv | Not touched |
+| `velune update` or `velune upgrade` | Upgrades eligible uv tools and supported Windows pip installs | Not touched |
 | `velune repair` | Installs the same version again and checks every file | Not touched |
 | `velune uninstall` | Removes the program | Not touched |
 | `velune purge-data` | Deletes the categories you name | Deleted |

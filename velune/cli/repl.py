@@ -180,7 +180,6 @@ class VeluneREPL:
         self._mcp_watch_task: asyncio.Task | None = None
         self._auto_connect_task: asyncio.Task | None = None
         self._local_tools: list[LocalTool] = []
-        self._local_tools_notice: list[str] = []
         from velune.plugins.manager import PluginManager
 
         self._plugin_manager = PluginManager(
@@ -904,7 +903,6 @@ class VeluneREPL:
                 project_type = getattr(self._project_profile, "display_name", None)
 
         entries = list(self._mcp_registry._entries.values())
-        tools = [(t.state == "connected", (t.resource_id, t.name)) for t in self._local_tools]
 
         return HomeState(
             version=__version__,
@@ -919,8 +917,6 @@ class VeluneREPL:
             mcp_total=len(entries),
             providers=cloud,
             local_runtime=local,
-            tools_connected=tuple(tool for connected, tool in tools if connected),
-            tools_found=tuple(tool for connected, tool in tools if not connected),
         )
 
     def _indexed_file_count(self, workspace_path: str) -> int | None:
@@ -1021,7 +1017,6 @@ class VeluneREPL:
 
         self._start_background_checks()
         from velune.cli.handlers import updates
-        from velune.cli.handlers.resources import show_local_tools_notice
 
         self._interrupts.install()
         try:
@@ -1037,7 +1032,6 @@ class VeluneREPL:
                     # Asked here, between prompts, so the question never draws over the
                     # input line. No-op unless the background check found a new release.
                     await updates.maybe_ask(self)
-                    show_local_tools_notice(self)
                     seed = self._pending_prompt_text
                     self._pending_prompt_text = ""
                     if plain:

@@ -14,9 +14,7 @@ What this does, in order, stopping at the first problem:
 It never runs uv install/upgrade/uninstall, writes no journal or receipt,
 touches no configuration or user data, and downloads no package files. The only
 subprocess it may start is the read-only ``uv tool dir`` inside ownership
-detection. The command shown to the user is text for them to run; Velune does
-not run it, and it is only offered for a confirmed uv-managed tool. For every
-other installation the user is pointed at whatever owns it.
+detection. Any suggested command is a manual fallback for the user.
 """
 
 from __future__ import annotations
@@ -74,16 +72,34 @@ _NOT_UV_GUIDANCE = {
 def _next_action(report: OwnershipReport, latest: Any, platform: str) -> tuple[str | None, str]:
     """``(command, guidance)`` for moving to *latest*. Never executed by Velune.
 
-    The command is ``None`` unless the installation is a confirmed uv tool.
+    Confirmed pip and uv installations can include a manual command.
     """
     if report.uv_problem:
         return None, (
             f"Velune could not verify its uv installation ({report.uv_problem}), so no "
             "update command is suggested. Fix the problem above and run the check again."
         )
-    if report.kind in (OwnershipKind.PIP_USER, OwnershipKind.PIP_VENV):
+    pip_install = report.kind in (OwnershipKind.PIP_USER, OwnershipKind.PIP_VENV)
+    if (
+        platform == "win32"
+        and not latest.is_prerelease
+        and (
+            pip_install
+            or (
+                report.kind is OwnershipKind.UV_TOOL
+                and not report.specifier
+                and not report.installed_from_local_file
+            )
+        )
+    ):
+        fallback = pip_update_command(report) if pip_install else manual_command("update", report)
+        return fallback, (
+            "Run 'velune upgrade' and close all Velune windows to let the update finish. "
+            "For a manual upgrade, use the command below instead."
+        )
+    if pip_install:
         return pip_update_command(report), (
-            "Velune was installed with pip and does not update pip installs itself. "
+            "Velune was installed with pip. "
             "Close Velune, then run the command below in your terminal."
         )
     if report.kind is not OwnershipKind.UV_TOOL:
@@ -96,7 +112,7 @@ def _next_action(report: OwnershipReport, latest: Any, platform: str) -> tuple[s
         command = manual_command("update", report)
     if platform == "win32":
         guidance = (
-            "Updates are manual-only on Windows: close Velune, open a fresh terminal, "
+            "For a manual update on Windows, close Velune, open a fresh terminal, "
             "and run the command below."
         )
     else:

@@ -183,15 +183,15 @@ async def _stage_welcome(controller: WizardController) -> Any:
     widget = SelectWidget(
         title="How would you like to use Velune?",
         subtitle=(
-            "Connects to local AI (Ollama, LM Studio) and cloud providers"
-            " (Groq, Anthropic, OpenAI, and more).\n"
-            "Everything is stored locally — keys in your OS keychain, data on this computer."
+            "Welcome to Velune! Choose a provider and a model.\n"
+            '  Then try "Explain this project" or type /help.\n'
+            "  You can skip now and run velune setup later."
         ),
         options=[
             Option("hybrid", "Hybrid (Recommended)", meta="Local + Cloud"),
             Option("local", "Local AI", meta="Ollama or LM Studio — free, private"),
             Option("cloud", "Cloud AI", meta="Groq, Anthropic, OpenAI, Gemini, and more"),
-            Option("skip", "Skip Setup", meta="Enter the REPL now, configure later"),
+            Option("skip", "Skip Setup", meta="Go straight to the prompt"),
         ],
         initial_index=0,
     )

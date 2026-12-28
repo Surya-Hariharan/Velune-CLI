@@ -96,7 +96,7 @@ def test_setup_command_rejects_non_interactive(app):
     assert "interactive terminal" in result.output
 
 
-def test_cancelled_setup_and_home_do_not_repeat_in_another_folder(tmp_path, monkeypatch):
+def test_home_returns_in_another_folder_without_repeating_cancelled_setup(tmp_path, monkeypatch):
     from types import SimpleNamespace
     from unittest.mock import Mock
 
@@ -114,4 +114,4 @@ def test_cancelled_setup_and_home_do_not_repeat_in_another_folder(tmp_path, monk
     second = SimpleNamespace(show_home=False)
     _onboard(second, tmp_path / "b")
     wizard.assert_called_once_with(first)
-    assert first.show_home and not second.show_home
+    assert first.show_home and second.show_home

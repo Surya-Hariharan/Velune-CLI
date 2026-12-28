@@ -237,7 +237,17 @@ COMMAND_SPECS: tuple[CommandSpec, ...] = (
         "velune.cli.commands.update",
         "update_cmd",
         _DIAG,
-        "Update Velune. With --check, only look for a newer release.",
+        "Upgrade Velune (also: velune upgrade). Use --check to preview.",
+        bootstrap="light",
+    ),
+    CommandSpec(
+        "upgrade",
+        "command",
+        "velune.cli.commands.update",
+        "update_cmd",
+        _DIAG,
+        "Alias for velune update.",
+        hidden=True,
         bootstrap="light",
     ),
     CommandSpec(

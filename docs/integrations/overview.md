@@ -12,7 +12,7 @@
 
 ## What connects by itself
 
-When you start Velune, it looks for these on your computer and lists what it found on the welcome screen:
+Velune checks for local tools quietly at startup. Run `/resource status` to see their connection status.
 
 | Tool | Connects by itself |
 | --- | --- |

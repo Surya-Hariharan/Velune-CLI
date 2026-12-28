@@ -20,7 +20,6 @@ from velune.resources.base import ResourcePermission, ResourceState, canonical_r
 
 if TYPE_CHECKING:
     from velune.cli.repl import VeluneREPL
-    from velune.resources.manager import LocalTool
 
 _log = logging.getLogger("velune.cli.handlers.resources")
 
@@ -64,7 +63,7 @@ async def cmd_resource(repl: VeluneREPL, args: str) -> None:
 
 
 def _update_local_tools(repl: VeluneREPL) -> None:
-    """Keep the tools listed on the welcome screen true after one is opened or closed."""
+    """Refresh cached connection states after a manual change."""
     tools = []
     for tool in repl._local_tools:
         status = repl._resource_manager.status(tool.resource_id)
@@ -147,9 +146,7 @@ async def _discover(repl: VeluneREPL) -> None:
 
 
 async def connect_local_tools(repl: VeluneREPL, *, trusted: bool) -> None:
-    """Connect what can be connected at startup, then say once what was found."""
-    from velune.cli.onboarding.logic import local_tools_changed
-
+    """Connect and cache local tools silently in the background."""
     manager = repl._resource_manager
     repl._local_tools = []
     await manager.auto_connect(trusted=trusted)
@@ -157,46 +154,6 @@ async def connect_local_tools(repl: VeluneREPL, *, trusted: bool) -> None:
     if manager is not repl._resource_manager:  # the project was switched meanwhile
         return
     repl._local_tools = tools
-    ui = repl._fullscreen_ui
-    changed = local_tools_changed([f"{t.resource_id}:{t.state}" for t in tools])
-    if ui is not None and ui.showing_home:
-        ui.invalidate()  # the welcome screen lists them; writing a line would replace it
-    elif changed:
-        repl._local_tools_notice = local_tools_notice(tools)
-        # Never draw over a running answer or a plain input line: the prompt loop shows it then.
-        if ui is not None and not repl._interrupts.has_foreground:
-            show_local_tools_notice(repl)
-
-
-def show_local_tools_notice(repl: VeluneREPL) -> None:
-    lines, repl._local_tools_notice = repl._local_tools_notice, []
-    for line in lines:
-        repl.console.print(line)
-
-
-def local_tools_notice(tools: list[LocalTool]) -> list[str]:
-    """Rich markup lines for the tools found on this computer."""
-
-    lines = []
-    connected = [
-        t.name + (f" ({t.detail})" if t.detail and t.resource_id in _SQL_DEFAULT_PORT else "")
-        for t in tools
-        if t.state == "connected"
-    ]
-    if connected:
-        lines.append(f"[green]Connected:[/green] {escape(', '.join(connected))}")
-    for tool in tools:
-        command = f"[bold]/resource connect {tool.resource_id}[/bold]"
-        if tool.state == "needs_setup":
-            secret = "an API key" if tool.resource_id == "postman" else "its password"
-            details = f" ({escape(tool.detail)})" if tool.detail else ""
-            lines.append(
-                f"[yellow]Found {tool.name}{details}.[/yellow] Enter {secret} once: {command}"
-            )
-        elif tool.state == "not_connected":
-            reason = escape(tool.detail.rstrip("."))
-            lines.append(f"[yellow]{tool.name}: {reason}.[/yellow] Try again: {command}")
-    return lines
 
 
 _SQL_DEFAULT_PORT = {"postgres": 5432, "mysql": 3306}

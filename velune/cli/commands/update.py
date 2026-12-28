@@ -1,8 +1,7 @@
 """``velune update`` — check for, apply, or (on Windows) schedule a newer release.
 
-Thin CLI surface. ``--check`` is :mod:`velune.lifecycle.check` (read-only, any
-installation). Without it, :mod:`velune.lifecycle.apply` updates a confirmed
-uv-managed tool and refuses everything else before changing anything.
+Both update and upgrade share this handler. Windows schedules supported
+updates after exit. Other platforms apply updates to confirmed uv tools.
 """
 
 from __future__ import annotations
@@ -28,16 +27,15 @@ def update_cmd(
 ) -> None:
     """Check for, or apply, a newer Velune release.
 
-    With --check nothing is changed. Without it, a uv-managed installation is
-    updated with 'uv tool upgrade'. On Windows (and for pip --user / venv installs
-    there) the update is scheduled instead: it runs as soon as this command and
-    every other Velune window have exited, and the next start reports the result.
+    Run 'velune upgrade' or 'velune update'. Add --check to preview the release.
 
-    Exit codes: 0 up to date / updated, 10 update available (--check), 3 refused before any
-    change (not a confirmed uv tool, pinned, Windows, unfinished journal, uv missing), 4 the
-    package index could not be read, 8 another lifecycle command is running, 1 failed with
-    the installation verified unchanged, 9 outcome uncertain or partial (journal kept: stop
-    and read the recovery text), 2 bad usage, 130 cancelled.
+    Windows schedules upgrades for supported uv tools, pip --user installs and
+    virtual environments once all Velune windows close. The next launch reports
+    the result. Other platforms can upgrade eligible uv tools directly.
+
+    Exit codes: 0 current, scheduled or updated, 10 update available, 3 refused,
+    4 index unavailable, 8 busy, 1 failed, 9 uncertain or partial (read recovery
+    instructions), 2 bad usage, 130 cancelled.
     """
     if not check:
         if pre:

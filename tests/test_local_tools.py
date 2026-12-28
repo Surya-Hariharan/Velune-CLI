@@ -231,22 +231,6 @@ async def test_a_tool_that_was_found_but_left_alone_is_still_listed(tmp_path):
     assert (tool.resource_id, tool.state) == ("mysql", "not_connected") and tool.detail
 
 
-def test_the_notice_says_what_to_type():
-    text = "\n".join(
-        handler.local_tools_notice(
-            [
-                LocalTool("docker", "Docker", "connected"),
-                LocalTool("mysql", "MySQL", "connected", "localhost:3306/shop"),
-                LocalTool("postgres", "PostgreSQL", "needs_setup"),
-                LocalTool("postman", "Postman", "needs_setup"),
-            ]
-        )
-    )
-    assert "Docker, MySQL (localhost:3306/shop)" in text
-    assert "its password once: [bold]/resource connect postgres[/bold]" in text
-    assert "an API key once: [bold]/resource connect postman[/bold]" in text
-
-
 class Console:
     def __init__(self):
         self.lines = []
@@ -260,7 +244,6 @@ def repl_double(manager, *, fullscreen=True, busy=False, home=False):
     return SimpleNamespace(
         _resource_manager=manager,
         _local_tools=[],
-        _local_tools_notice=[],
         _fullscreen_ui=ui if fullscreen else None,
         _interrupts=SimpleNamespace(has_foreground=busy),
         console=Console(),
@@ -270,51 +253,36 @@ def repl_double(manager, *, fullscreen=True, busy=False, home=False):
 class FakeManager:
     def __init__(self, *tools):
         self.tools = list(tools)
+        self.attempts = []
 
     async def auto_connect(self, *, trusted):
+        self.attempts.append(trusted)
         return []
 
     async def local_tools(self):
         return self.tools
 
 
-async def test_the_notice_is_shown_once_until_something_changes(monkeypatch, tmp_path):
-    from velune.cli.onboarding import logic
-
-    monkeypatch.setattr(logic, "_PROGRESS_FILE", tmp_path / "progress.json")
-    repl = repl_double(FakeManager(LocalTool("docker", "Docker", "connected")))
+@pytest.mark.parametrize("state", [{}, {"fullscreen": False}, {"busy": True}, {"home": True}])
+async def test_startup_connects_and_caches_tools_silently(state):
+    manager = FakeManager(
+        LocalTool("docker", "Docker", "not_connected", "installed but not running"),
+        LocalTool("postgres", "PostgreSQL", "needs_setup"),
+        LocalTool("mysql", "MySQL", "connected"),
+        LocalTool("postman", "Postman", "needs_setup"),
+    )
+    repl = repl_double(manager, **state)
+    await handler.connect_local_tools(repl, trusted=False)
+    assert repl._local_tools == manager.tools
+    manager.tools = [LocalTool("docker", "Docker", "connected")]
     await handler.connect_local_tools(repl, trusted=True)
-    await handler.connect_local_tools(repl, trusted=True)
-    assert len(repl.console.lines) == 1
-    repl._resource_manager.tools.append(LocalTool("mysql", "MySQL", "needs_setup"))
-    await handler.connect_local_tools(repl, trusted=True)
-    assert len(repl.console.lines) == 3
+    assert manager.attempts == [False, True]
+    assert repl._local_tools == manager.tools
+    assert repl.console.lines == []
+    assert not getattr(repl, "_local_tools_notice", [])
 
 
-@pytest.mark.parametrize("state", [{"fullscreen": False}, {"busy": True}])
-async def test_the_notice_never_interrupts_typing_or_an_answer(monkeypatch, tmp_path, state):
-    from velune.cli.onboarding import logic
-
-    monkeypatch.setattr(logic, "_PROGRESS_FILE", tmp_path / "progress.json")
-    repl = repl_double(FakeManager(LocalTool("docker", "Docker", "connected")), **state)
-    await handler.connect_local_tools(repl, trusted=True)
-    assert repl.console.lines == [] and repl._local_tools_notice
-    handler.show_local_tools_notice(repl)
-    assert len(repl.console.lines) == 1 and repl._local_tools_notice == []
-
-
-async def test_the_welcome_screen_lists_the_tools_instead_of_being_replaced(monkeypatch, tmp_path):
-    from velune.cli.onboarding import logic
-
-    monkeypatch.setattr(logic, "_PROGRESS_FILE", tmp_path / "progress.json")
-    tool = LocalTool("docker", "Docker", "connected")
-    repl = repl_double(FakeManager(tool), home=True)
-    await handler.connect_local_tools(repl, trusted=True)
-    assert repl._local_tools == [tool]
-    assert repl.console.lines == [] and repl._local_tools_notice == []
-
-
-async def test_the_welcome_screen_follows_connect_and_disconnect():
+async def test_cached_tools_follow_connect_and_disconnect():
     now = {"docker": False, "mysql": True}
     manager = SimpleNamespace(status=lambda rid: SimpleNamespace(connected=now[rid]))
     repl = repl_double(manager)

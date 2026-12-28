@@ -3,12 +3,13 @@
 *Get a newer version.*
 
 ```text
+velune upgrade [options]
 velune update [options]
 ```
 
 ## What it does
 
-Checks for a new version and installs it. This works for copies installed with the installer or uv. For some other copies, Velune shows the command to run.
+Both commands use the same updater. Eligible uv tools can upgrade directly. Windows also supports pip user installs and pip virtual environments. Other installations may need a manual package manager command.
 
 ## Options
 

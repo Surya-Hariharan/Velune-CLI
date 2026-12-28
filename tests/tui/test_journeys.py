@@ -50,6 +50,8 @@ def test_first_run_wizard_then_home(launch):
     s = launch()
     s.wait_for("Velune Setup", flows.STARTUP_TIMEOUT)
     s.wait_for("How would you like to use Velune?", 10)
+    s.wait_for("Welcome to Velune!", 10)
+    assert "Explain this project" in s.text()
     s.snapshot("01_wizard_welcome")
 
     # Esc steps back: forward one step, then return to Welcome.
@@ -75,14 +77,30 @@ def test_first_run_wizard_then_home(launch):
     s.snapshot("02_home")
 
 
-def test_home_lists_the_tools_found_on_this_computer(launch, monkeypatch):
+def test_returning_user_sees_home_without_repeating_setup(launch, tmp_path):
+    profile = tmp_path / "sandbox" / "home" / ".velune"
+    profile.mkdir(parents=True, exist_ok=True)
+    (profile / "onboarding_progress.json").write_text(
+        '{"completed_stages":["welcome","detect_environment"],"alt_screen_notice_shown":true}',
+        encoding="utf-8",
+    )
+    s = launch()
+    s.wait_for(flows.COMPOSER, flows.STARTUP_TIMEOUT)
+    s.settle()
+    text = s.text()
+    assert "Local-first multi-model AI developer CLI" in text
+    assert "Velune Setup" not in text
+    assert_clean_frame(s)
+
+
+def test_home_keeps_local_tools_in_the_background(launch, monkeypatch):
     monkeypatch.setenv("VELUNE_TUI_LOCAL_TOOLS", "invented")
     s = launch()
     flows.skip_onboarding(s)
-    s.wait_for("/resource connect", 30)
+    s.wait_for(flows.COMPOSER, 30)
     t = s.text()
     assert "Local-first multi-model AI developer CLI" in t  # the welcome screen stays
-    assert "Docker connected" in t and "MySQL / MariaDB not connected" in t, t
+    assert "Docker" not in t and "MySQL" not in t and "/resource connect" not in t, t
     assert_clean_frame(s)
 
 
