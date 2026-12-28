@@ -17,10 +17,12 @@ from velune.permissions.gate import PermissionGate
 from velune.tools.base.tool import ToolCallContext
 
 
-def production_registry(workspace: Path):
+def production_registry(workspace: Path, *, job_registry=None):
     from velune.tools.subsystems import _create_tool_registry
 
     services = {"runtime.execution_executor": SimpleNamespace(sandbox=None)}
+    if job_registry is not None:
+        services["runtime.job_registry"] = job_registry
     container = SimpleNamespace(get=lambda k: services[k], has=lambda k: k in services)
     return _create_tool_registry(SimpleNamespace(workspace=workspace, container=container))
 

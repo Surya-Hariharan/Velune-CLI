@@ -7,6 +7,7 @@ never needs Docker. Everything it creates is labelled by Velune and removed agai
 from __future__ import annotations
 
 import os
+from uuid import uuid4
 
 import pytest
 
@@ -25,15 +26,24 @@ async def test_real_daemon_lifecycle(tmp_path):
     connected = await conn.connect()
     if not connected.ok:
         pytest.skip(f"no reachable Docker daemon: {connected.error}")
+    name = f"velune-live-{uuid4().hex}"
+    made = None
     try:
-        assert (await conn.execute("image_pull", {"image": "hello-world:latest"})).ok
-        made = await conn.execute(
-            "container_create", {"image": "hello-world:latest", "name": "velune-live-test"}
-        )
-        assert made.ok and made.data["ownership"] == "velune"
-        assert (await conn.execute("start", {"container": "velune-live-test"})).ok
+        pull = await conn.execute("image_pull", {"image": "hello-world:latest"})
+        assert pull.ok, pull.error
+        made = await conn.execute("container_create", {"image": "hello-world:latest", "name": name})
+        assert made.ok and made.data["ownership"] == "velune", made.error
+        assert (await conn.execute("start", {"container": name})).ok
         rows = (await conn.execute("ps", {"all": True})).data
-        assert any(r["name"] == "velune-live-test" and r["ownership"] == "velune" for r in rows)
+        assert any(r["name"] == name and r["ownership"] == "velune" for r in rows)
+        logs = await conn.execute("logs", {"container": name})
+        assert logs.ok and "Hello from Docker!" in logs.data["text"], logs.error
     finally:
-        await conn.execute("container_remove", {"container": "velune-live-test", "force": True})
-        await conn.disconnect()
+        try:
+            if made and made.ok:
+                removed = await conn.execute("container_remove", {"container": name, "force": True})
+                assert removed.ok, removed.error
+                after = await conn.execute("ps", {"all": True})
+                assert after.ok and all(row["name"] != name for row in after.data)
+        finally:
+            await conn.disconnect()

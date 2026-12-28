@@ -141,6 +141,29 @@ def clean_headers(headers: list[tuple[str, str]]) -> dict[str, str]:
     return shown
 
 
+def cookie_flags(headers: list[tuple[str, str]]) -> list[dict[str, Any]]:
+    """Report bounded Set-Cookie attributes without echoing names or values."""
+    flags = []
+    for header, raw in headers[:100]:
+        if header.lower() != "set-cookie":
+            continue
+        pair, _, attrs = raw.partition(";")
+        if "=" not in pair:
+            continue
+        parts = {part.strip().lower() for part in attrs.split(";")}
+        flags.append(
+            {
+                "secure": "secure" in parts,
+                "http_only": "httponly" in parts,
+                "same_site": next(
+                    (mode for mode in ("strict", "lax", "none") if f"samesite={mode}" in parts),
+                    None,
+                ),
+            }
+        )
+    return flags
+
+
 def status_outcome(status: int) -> str:
     """The category a status code falls in."""
     if status == 401:

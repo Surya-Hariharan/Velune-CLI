@@ -95,6 +95,17 @@ async def test_ready_when_a_local_port_accepts_connections():
         server.close()
 
 
+async def test_other_servers_cannot_make_a_job_ready(monkeypatch):
+    import velune.execution.processes as processes
+
+    reg = JobRegistry()
+    _running_job(reg)
+    monkeypatch.setattr(processes, "_port_open", lambda host, port: True)
+    monkeypatch.setattr(processes, "_job_listens", lambda job, port: False)
+    result = await wait_until_ready(reg, "job-1", port=8080, timeout=0)
+    assert not result.ready and "not owned by this job" in result.reason
+
+
 async def test_port_checks_are_limited_to_loopback():
     reg = JobRegistry()
     _running_job(reg)

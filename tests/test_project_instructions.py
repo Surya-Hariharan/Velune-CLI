@@ -144,6 +144,23 @@ def test_note_routing(text, expected):
     assert is_note_input(text) is expected
 
 
+@pytest.mark.parametrize(
+    ("declared", "lock", "manager"),
+    [
+        ("pnpm@10.1.0", "yarn.lock", "pnpm"),
+        ("", "bun.lock", "bun"),
+        ("other && command", "package-lock.json", "npm"),
+    ],
+)
+def test_init_uses_the_project_package_manager(tmp_path, declared, lock, manager):
+    import json
+
+    manifest = {"packageManager": declared, "scripts": {"build": "vite build"}}
+    (tmp_path / "package.json").write_text(json.dumps(manifest), encoding="utf-8")
+    (tmp_path / lock).touch()
+    assert ("Build", f"{manager} run build") in ins._commands_for(tmp_path)
+
+
 class _Console:
     def __init__(self):
         self.lines: list[str] = []

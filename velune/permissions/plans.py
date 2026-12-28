@@ -11,11 +11,14 @@ Status line (in the plan's ``## Approval`` section)::
 
 from __future__ import annotations
 
+import hashlib
 import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from velune.core.filelock import FileLock
+from velune.core.paths import workspace_storage_dir
 from velune.permissions.policy import ExecutionMode, PolicyState
 
 WAITING = "WAITING_FOR_USER_APPROVAL"
@@ -108,6 +111,22 @@ class PlanManager:
     files: list[tuple[str, str]] = field(default_factory=list)
     # Plan files and their versions when the turn began, to tell which one the turn wrote.
     _before: dict[Path, tuple[int, int]] = field(default_factory=dict)
+    _execution_lock: FileLock | None = field(default=None, init=False, repr=False, compare=False)
+
+    def execution_lock(self, path: Path) -> FileLock:
+        folder = workspace_storage_dir(self.workspace) / "plan-progress"
+        return FileLock(folder / path.name)
+
+    def _release(self) -> None:
+        if self._execution_lock is not None:
+            self._execution_lock.release()
+            self._execution_lock = None
+
+    @staticmethod
+    def replace_text(path: Path, before: bytes, text: str) -> None:
+        from velune.tools.filesystem.mutation import atomic_write
+
+        atomic_write(path, text.encode("utf8"), expected_sha256=hashlib.sha256(before).hexdigest())
 
     def __post_init__(self) -> None:
         self.workspace = Path(self.workspace).resolve()
@@ -160,6 +179,7 @@ class PlanManager:
 
     def forget(self) -> None:
         """Stop tracking the current plan. Its file is left alone."""
+        self._release()
         self.active, self.status, self.files = None, None, []
 
     def discard(self) -> None:
@@ -196,10 +216,12 @@ class PlanManager:
         assert self.active is not None
         self.status = WAITING  # first: write access ends even if the file cannot be updated
         try:
-            text = self.active.read_text(encoding="utf-8")
-            self.active.write_text(set_status(text, WAITING), encoding="utf-8")
-        except OSError:
+            raw = self.active.read_bytes()
+            self.replace_text(self.active, raw, set_status(raw.decode("utf8"), WAITING))
+        except (OSError, ValueError, RuntimeError):
             pass
+        finally:
+            self._release()
         return True
 
     def state_label(self) -> str | None:
@@ -210,19 +232,34 @@ class PlanManager:
             return "executing"
         return None
 
-    def approve(self) -> None:
+    def approve(self, expected_digest: str | None = None) -> None:
         assert self.active is not None
-        text = self.active.read_text(encoding="utf-8")
-        self.active.write_text(set_status(text, EXECUTING), encoding="utf-8")
-        self.record(self.active)
+        lock = self.execution_lock(self.active)
+        lock.acquire(timeout=0)
+        try:
+            raw = self.active.read_bytes()
+            text = raw.decode("utf8")
+            if parse_status(text) != WAITING or (
+                expected_digest is not None and hashlib.sha256(raw).hexdigest() != expected_digest
+            ):
+                raise ValueError("The reviewed plan changed.")
+            self.replace_text(self.active, raw, set_status(text, EXECUTING))
+            self.files = parse_files_affected(text)
+            self.status = EXECUTING
+            self._execution_lock = lock
+        except BaseException:
+            lock.release()
+            raise
 
     def finish(self, report: str) -> None:
         assert self.active is not None
-        text = set_status(self.active.read_text(encoding="utf-8"), DONE)
+        raw = self.active.read_bytes()
+        text = set_status(raw.decode("utf8"), DONE)
         stamp = time.strftime("%Y-%m-%d %H:%M")
         text = text.rstrip() + f"\n\n## Results ({stamp})\n\n{report.strip() or '(no report)'}\n"
-        self.active.write_text(text, encoding="utf-8")
-        self.record(self.active)
+        self.replace_text(self.active, raw, text)
+        self.status = DONE
+        self._release()
 
     def summary(self) -> dict[str, int]:
         counts = {"modify": 0, "create": 0, "delete": 0, "tests": 0}

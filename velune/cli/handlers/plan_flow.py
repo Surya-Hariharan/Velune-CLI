@@ -14,6 +14,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from velune.cli.handlers.plan_checkpoint import Checkpoint, fingerprint
+from velune.orchestration.progress import TurnProgress
 from velune.permissions import ExecutionMode
 from velune.permissions.plans import PLAN_TEMPLATE, PlanManager, is_approval
 
@@ -73,9 +75,43 @@ def before_turn(repl: VeluneREPL, text: str) -> str | None:
         return None
     pm = plan_manager(repl)
     pm.begin_turn()
+    repl._plan_calls = []
+    repl._plan_recorded = 0
     repl._plan_offer = False
     if pm.waiting and is_approval(text):
-        pm.approve()
+        checkpoint = getattr(repl, "_plan_checkpoint", None)
+        if checkpoint is not None:
+            try:
+                if (
+                    pm.active is None
+                    or checkpoint.name != pm.active.stem
+                    or checkpoint.digest != fingerprint(pm, pm.active)
+                ):
+                    raise ValueError
+            except (OSError, ValueError, RuntimeError):
+                pm.forget()
+                repl._plan_checkpoint = None
+                _sync(repl)
+                repl.console.print(
+                    "Plan changed since review. Approval cancelled. Request a new plan."
+                )
+                return "PLAN MODE. Approval cancelled because the plan changed. Stop and request a new review."
+        try:
+            pm.approve(checkpoint.digest if checkpoint else None)
+        except (OSError, RuntimeError, ValueError):
+            repl.console.print("Plan changed or is in use. Approval cancelled.")
+            return "PLAN MODE. Approval cancelled. Stop and request a new review."
+        continuation = ""
+        if checkpoint and (checkpoint.changes or checkpoint.unfinished()):
+            continuation = (
+                f" Earlier execution recorded {checkpoint.summary()}. Inspect current files and git diff "
+                "before editing. Skip completed steps. Recheck unresolved commands in their original "
+                "directories and update the checklist. Do not replay side effects blindly."
+            )
+            if checkpoint.in_flight:
+                continuation += (
+                    " Verify the interrupted operation before deciding whether to retry it."
+                )
         repl.console.print(
             f"[green]✓ Plan approved[/green] [dim]— executing {_rel(pm, pm.active)}. "
             "Changes outside the plan's files will ask first.[/dim]"
@@ -85,7 +121,7 @@ def before_turn(repl: VeluneREPL, text: str) -> str | None:
             "its Execution Order, make the changes with the tools, run its tests/validation, "
             "and fix failures. Only the files in its Files Affected table are pre-approved; "
             "anything else needs the user's approval. Finish with a short report of what "
-            "was done and the validation results."
+            "was done and the validation results." + continuation
         )
     if pm.waiting:
         return (
@@ -179,13 +215,44 @@ def _unfinished_reason(repl: VeluneREPL, outcome: Any) -> str | None:
         return "the turn reached its tool limit before the work was finished"
     if stop_reason == "repeated_failure":
         return "the same step kept failing"
-    if not _changed_something(repl, getattr(outcome, "invocations", None) or []):
+    calls = getattr(outcome, "invocations", None) or []
+    checkpoint = getattr(repl, "_plan_checkpoint", None)
+    unfinished = (
+        checkpoint.unfinished() if checkpoint else TurnProgress.from_calls(calls).unfinished()
+    )
+    if unfinished:
+        return unfinished
+    if not _changed_something(repl, calls):
         return "the model did not change or run anything"
     return None
 
 
+def _save_checkpoint(repl: VeluneREPL, pm: PlanManager) -> None:
+    checkpoint = getattr(repl, "_plan_checkpoint", None)
+    try:
+        if checkpoint is None:
+            checkpoint = Checkpoint.for_plan(pm)
+            repl._plan_checkpoint = checkpoint
+        if pm.active is None or fingerprint(pm, pm.active) != checkpoint.digest:
+            raise ValueError
+        checkpoint.save(pm)
+    except (OSError, ValueError, RuntimeError):
+        repl.console.print("Plan progress could not be saved for restart.")
+
+
+def _clear_checkpoint(repl: VeluneREPL, pm: PlanManager) -> None:
+    checkpoint = getattr(repl, "_plan_checkpoint", None)
+    if checkpoint is not None:
+        try:
+            checkpoint.remove(pm)
+        except OSError:
+            pass
+    repl._plan_checkpoint = None
+
+
 def _report_pause(repl: VeluneREPL, pm: PlanManager, reason: str) -> None:
     _sync(repl)
+    _save_checkpoint(repl, pm)
     repl.console.print(
         f"[yellow]Plan paused[/yellow] [dim]— {reason}. {_rel(pm, pm.active)} is waiting again: "
         "reply [bold]approve[/bold] to continue, or describe changes to revise.[/dim]"
@@ -203,6 +270,12 @@ def end_turn(repl: VeluneREPL) -> None:
     """Pause a plan that is still executing when its turn is over (Ctrl+C or an error)."""
     pm = getattr(repl, "_plan_manager", None)
     if pm is not None and pm.suspend():
+        checkpoint = getattr(repl, "_plan_checkpoint", None)
+        if checkpoint:
+            checkpoint.update(
+                getattr(repl, "_plan_calls", [])[getattr(repl, "_plan_recorded", 0) :]
+            )
+        repl._plan_calls = []
         _report_pause(repl, pm, "the turn was interrupted")
 
 
@@ -212,6 +285,8 @@ def reset_plan(repl: VeluneREPL) -> None:
     if pm is None:
         return
     pm.suspend()
+    repl._plan_checkpoint = None
+    repl._plan_calls = []
     repl._plan_manager = None
     repl._plan_offer = False
     _sync(repl)
@@ -244,6 +319,7 @@ async def offer_choices(repl: VeluneREPL) -> bool:
     elif choice == "discard":
         name = _rel(pm, pm.active)
         pm.discard()
+        _clear_checkpoint(repl, pm)
         _sync(repl)
         repl.console.print(f"[dim]Plan discarded. {name} is kept, marked DISCARDED.[/dim]")
     return False
@@ -255,12 +331,18 @@ def after_turn(repl: VeluneREPL, assistant_text: str, outcome: Any = None) -> No
         return
     pm = plan_manager(repl)
     if pm.executing:
+        checkpoint = getattr(repl, "_plan_checkpoint", None)
+        if checkpoint:
+            calls = getattr(outcome, "invocations", None) or getattr(repl, "_plan_calls", [])
+            checkpoint.update(calls[getattr(repl, "_plan_recorded", 0) :])
+            repl._plan_calls = []
         reason = _unfinished_reason(repl, outcome)
         if reason is not None:
             pm.suspend()
             _report_pause(repl, pm, reason)
             return
         pm.finish(assistant_text)
+        _clear_checkpoint(repl, pm)
         _sync(repl)
         repl.console.print(
             f"[green]Plan complete[/green] [dim]— results written to {_rel(pm, pm.active)} "
@@ -283,6 +365,8 @@ def after_turn(repl: VeluneREPL, assistant_text: str, outcome: Any = None) -> No
         return
     revised = pm.active is not None and written == pm.active
     pm.record_new(written)
+    repl._plan_checkpoint = None
+    _save_checkpoint(repl, pm)
     repl._plan_offer = True
     _sync(repl)
     counts = pm.summary()

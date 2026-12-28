@@ -15,6 +15,7 @@ import difflib
 import re
 from array import array
 from bisect import bisect_left
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -167,6 +168,9 @@ def plan_edit(
                 "change every occurrence."
             )
         count = total if replace_all else 1
+        replacement = new_lf if multiline else new_string
+        if len(text) + count * (len(replacement) - len(needle)) > mut.MAX_MUTATION_BYTES:
+            raise EditError("Replacement would exceed the edit size limit.")
         if not multiline:
             return text.replace(old_string, new_string, -1 if replace_all else 1), count
         if shifts is None:
@@ -186,6 +190,52 @@ def plan_edit(
     raise EditError(f"old_string was not found in the file.{_missing_hint(text, old_string)}")
 
 
+_MAX_EXTRA_EDITS = 15
+
+
+def _plan_changes(
+    current: mut.TextFile,
+    old_string: str,
+    new_string: str,
+    replace_all: bool,
+    additional_edits: list[dict[str, Any]] | None,
+) -> tuple[str, int, bytes]:
+    """Plan in order, using the same in-memory result for preview and commit."""
+    if additional_edits is not None and (
+        not isinstance(additional_edits, list) or len(additional_edits) > _MAX_EXTRA_EDITS
+    ):
+        raise EditError(f"additional_edits must be a list of at most {_MAX_EXTRA_EDITS} edits.")
+    if not isinstance(replace_all, bool):
+        raise EditError("replace_all must be a boolean.")
+    text, count = plan_edit(current, old_string, new_string, replace_all)
+    for index, item in enumerate(additional_edits or [], start=2):
+        if (
+            not isinstance(item, dict)
+            or set(item) - {"old_string", "new_string", "replace_all"}
+            or not {"old_string", "new_string"} <= item.keys()
+            or not isinstance(item.get("replace_all", False), bool)
+        ):
+            raise EditError(
+                f"Edit {index} needs old_string, new_string and optionally replace_all."
+            )
+        try:
+            text, changed = plan_edit(
+                replace(current, text=text),
+                item["old_string"],
+                item["new_string"],
+                item.get("replace_all", False),
+            )
+        except EditError as exc:
+            raise EditError(f"Edit {index} failed. No changes written. {exc}") from None
+        count += changed
+    if text == current.text:
+        raise EditError("The edits leave the file unchanged.")
+    data = mut.encode_text(text, current.encoding, current.bom)
+    if len(data) > mut.MAX_MUTATION_BYTES:
+        raise EditError("Edited file exceeds the edit size limit.")
+    return text, count, data
+
+
 class EditFile(BaseTool):
     """Replace an exact string in an existing file."""
 
@@ -200,11 +250,8 @@ class EditFile(BaseTool):
 
     def get_description(self) -> str:
         return (
-            "Change part of an existing file by replacing old_string with new_string. "
-            "old_string must match the file exactly, including indentation and whitespace "
-            "(copy it from read_file output without the line-number prefix), and must match "
-            "exactly one place unless replace_all=true. Prefer this to write_file for changes "
-            "to existing files. Returns a diff of the change."
+            "Edit an existing file once and return a diff. Match exact text without line numbers, "
+            "unique unless replace_all. Apply additional_edits in order before writing."
         )
 
     def get_required_permissions(self) -> set[ToolPermission]:
@@ -223,11 +270,12 @@ class EditFile(BaseTool):
         try:
             path = resolve_tool_path(args.get("file_path", ""), self.workspace, label="edit_file")
             current = mut.load_text(path)
-            new_text, _ = plan_edit(
+            new_text, _, _ = _plan_changes(
                 current,
                 args.get("old_string", ""),
                 args.get("new_string", ""),
-                bool(args.get("replace_all", False)),
+                args.get("replace_all", False),
+                args.get("additional_edits"),
             )
             return path, new_text
         except Exception:
@@ -240,6 +288,7 @@ class EditFile(BaseTool):
         new_string: str,
         replace_all: bool = False,
         expected_sha256: str | None = None,
+        additional_edits: list[dict[str, Any]] | None = None,
     ) -> str:
         path = resolve_tool_path(file_path, self.workspace, label="edit_file")
         label = mut.display_path(path, self.workspace)
@@ -249,11 +298,12 @@ class EditFile(BaseTool):
         self.tracker.check(path, current.sha256)
 
         try:
-            new_text, count = plan_edit(current, old_string, new_string, bool(replace_all))
+            new_text, count, data = _plan_changes(
+                current, old_string, new_string, replace_all, additional_edits
+            )
         except EditError as exc:
             raise EditError(f"{label}: {exc}") from None
 
-        data = mut.encode_text(new_text, current.encoding, current.bom)
         new_sha = mut.atomic_write(path, data, expected_sha256=current.sha256)
         mut.verify_written(path, new_sha)
         self.tracker.record(path, new_sha)
@@ -271,26 +321,36 @@ class EditFile(BaseTool):
             "properties": {
                 "file_path": {
                     "type": "string",
-                    "description": "Path to the file to edit (relative to the workspace)",
+                    "description": "Workspace path",
                 },
                 "old_string": {
                     "type": "string",
-                    "description": "Exact text to replace (must match the file exactly)",
+                    "description": "Exact match",
                 },
                 "new_string": {
                     "type": "string",
-                    "description": "Text to put in its place (may be empty to delete it)",
+                    "description": "Replacement, empty to delete",
                 },
                 "replace_all": {
                     "type": "boolean",
-                    "description": "Replace every occurrence instead of requiring exactly one",
+                    "description": "Replace all matches",
+                },
+                "additional_edits": {
+                    "type": "array",
+                    "description": "Up to 15 subsequent edits.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "old_string": {"type": "string"},
+                            "new_string": {"type": "string"},
+                            "replace_all": {"type": "boolean"},
+                        },
+                        "required": ["old_string", "new_string"],
+                    },
                 },
                 "expected_sha256": {
                     "type": "string",
-                    "description": (
-                        "Optional. The sha256 from your last read/write of this file; the edit "
-                        "is refused if the file has changed since."
-                    ),
+                    "description": "Refuse if the file hash changed.",
                 },
             },
             "required": ["file_path", "old_string", "new_string"],

@@ -94,6 +94,33 @@ def _port_open(host: str, port: int, timeout: float = 0.5) -> bool:
         return False
 
 
+def _job_listens(job: JobRecord, port: int) -> bool | None:
+    """Check a supervised process and its children when socket ownership is visible."""
+    if not job.pid:
+        # A supervised job may still be waiting for its process to spawn.
+        return False if job.task is not None else None
+    import psutil
+
+    try:
+        parent = psutil.Process(job.pid)
+        if job.pid_started is not None and abs(parent.create_time() - job.pid_started) >= 1.0:
+            return False
+        for process in [parent, *parent.children(recursive=True)]:
+            try:
+                if any(
+                    c.status == psutil.CONN_LISTEN and c.laddr.port == port
+                    for c in process.net_connections(kind="tcp")
+                ):
+                    return True
+            except psutil.NoSuchProcess:
+                continue
+    except psutil.NoSuchProcess:
+        return False
+    except (psutil.AccessDenied, OSError, NotImplementedError):
+        return None
+    return False
+
+
 async def wait_until_ready(
     registry: JobRegistry,
     job_id: str,
@@ -146,14 +173,20 @@ async def wait_until_ready(
             code = f", exit code {job.exit_code}" if job.exit_code is not None else ""
             return done(False, f"process is no longer running ({job.status.value}{code})")
         port_ok = port is None or await asyncio.to_thread(_port_open, host, int(port))
+        other_listener = False
+        if port_ok and port is not None:
+            other_listener = await asyncio.to_thread(_job_listens, job, int(port)) is False
+            port_ok = not other_listener
         log_ok = pattern is None or (
             job.log is not None and pattern.search(job.log.text()) is not None
         )
-        if port_ok and log_ok:
+        if port_ok and log_ok and job.status == JobStatus.RUNNING:
             return done(True, "ready")
         if time.monotonic() - started >= timeout:
             missing = []
-            if not port_ok:
+            if other_listener:
+                missing.append(f"port {port} is open but not owned by this job")
+            elif not port_ok:
                 missing.append(f"port {port} not accepting connections")
             if not log_ok:
                 missing.append("log pattern not seen")

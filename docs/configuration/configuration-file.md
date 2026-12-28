@@ -96,7 +96,7 @@ The two `retrieval` settings apply only when Velune can't tell what kind of ques
 | --- | --- | --- |
 | `update.auto` | `"ask"` | `ask`, `notify` or `off` |
 | `update.check_interval_hours` | `24` | Hours between checks |
-| `web.search` | `"off"` | `off`, `duckduckgo`, `brave` (needs `BRAVE_API_KEY`) or `searxng` |
+| `web.search` | `"off"` | `off`, `duckduckgo`, `mdn` (MDN Web Docs), `brave` (needs `BRAVE_API_KEY`) or `searxng` |
 | `web.searxng_url` | None | The address of your SearXNG server |
 | `telemetry.crash_reports_enabled` | `false` | Save a crash report on this computer |
 

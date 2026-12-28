@@ -342,7 +342,7 @@ async def test_a_stream_failure_does_not_mark_the_model_as_unable_to_use_tools(t
         await run_tool_chat(repl, model, provider, _request())
     assert isinstance(raised.value.original, StreamInterruptedError)
     assert raised.value.safe_to_retry_elsewhere is True  # nothing ran yet
-    assert "test-model" not in repl._tools_unsupported_models  # tools stay available
+    assert ("test", "test-model") not in repl._tools_unsupported_models  # tools stay available
 
 
 async def test_a_stream_failure_after_a_tool_ran_is_not_replayed_elsewhere(tmp_path):
@@ -360,7 +360,7 @@ async def test_a_stream_failure_after_a_tool_ran_is_not_replayed_elsewhere(tmp_p
     with pytest.raises(TurnProviderError) as raised:
         await run_tool_chat(repl, model, provider, _request())
     assert raised.value.safe_to_retry_elsewhere is False
-    assert "test-model" not in repl._tools_unsupported_models
+    assert ("test", "test-model") not in repl._tools_unsupported_models
 
 
 async def test_a_rejected_tool_payload_still_falls_back_to_plain_chat(tmp_path):
@@ -371,4 +371,4 @@ async def test_a_rejected_tool_payload_still_falls_back_to_plain_chat(tmp_path):
     repl, model = _tool_chat_fixtures(tmp_path)
     provider = ScriptedProvider([InferenceError("400: tools not supported")])
     assert await run_tool_chat(repl, model, provider, _request()) is None
-    assert "test-model" in repl._tools_unsupported_models
+    assert ("test", "test-model") in repl._tools_unsupported_models

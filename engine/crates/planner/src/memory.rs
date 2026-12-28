@@ -220,6 +220,7 @@ mod tests {
         assert_eq!(memory.laptop_limits(small).unwrap().most, small.most);
         memory.free = 4 << 30;
         assert_eq!(memory.laptop_limits(limits).unwrap().most, Some(576 << 20));
+        assert_eq!(memory.portable_limits(small).unwrap().most, Some(576 << 20));
         let strict = Limits {
             reserve_percent: Some(25),
             ..limits

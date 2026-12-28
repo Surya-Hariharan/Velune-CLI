@@ -252,16 +252,27 @@ def map_error(exc: BaseException, what: str = "the Docker request") -> EngineErr
     return EngineError(ErrorCode.ADAPTER_FAILURE, f"{what[:60]} failed ({type(exc).__name__}).")
 
 
-def _connect_error(exc: BaseException) -> EngineError:
+def _connect_error(exc: BaseException, endpoint: Endpoint) -> EngineError:
     """A failure while *reaching* the daemon is always "not reachable" (the SDK raises a
     bare ``DockerException`` for a missing socket or pipe)."""
     mapped = map_error(exc, "connecting")
     if mapped.code in (ErrorCode.AUTHORIZATION_DENIED, ErrorCode.AUTHENTICATION_FAILED):
         return mapped
+    if endpoint.remote:
+        hint = (
+            "Check your remote Docker endpoint and connection, then retry /resource connect docker."
+        )
+    elif endpoint.base_url.startswith("npipe:"):
+        hint = (
+            "Start Docker Desktop from the Start menu or run 'docker desktop start' "
+            "in a terminal, then retry /resource connect docker."
+        )
+    else:
+        hint = "Start Docker Desktop (or the docker service) and try again."
     return EngineError(
         ErrorCode.UNAVAILABLE,
         "The Docker daemon is not running or not reachable.",
-        "Start Docker Desktop (or the docker service) and try again.",
+        hint,
     )
 
 
@@ -375,7 +386,7 @@ class DockerEngine:
                         raise
                     continue
                 except Exception as exc:
-                    failures.append(_connect_error(exc))
+                    failures.append(_connect_error(exc, candidate))
                     _close_quietly(client)
                     continue
                 api = str(version.get("ApiVersion") or version.get("MinAPIVersion") or "")

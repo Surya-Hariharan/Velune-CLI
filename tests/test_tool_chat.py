@@ -24,6 +24,7 @@ from velune.cli.session_stats import SessionStats
 from velune.context.budget import ContextBudget
 from velune.core.errors.provider import (
     InferenceError,
+    InvalidRequestError,
     ProviderConnectionError,
     RateLimitError,
 )
@@ -174,7 +175,7 @@ def test_gate_respects_config_off(tmp_path):
 
 def test_gate_skips_models_marked_unsupported(tmp_path):
     repl = _fake_repl(tmp_path, registry=_reg())
-    repl._tools_unsupported_models.add("test-model")
+    repl._tools_unsupported_models.add(("test", "test-model"))
     assert not tool_loop_available(repl, _model(), ScriptedProvider([]))
 
 
@@ -230,7 +231,34 @@ async def test_run_tool_chat_falls_back_on_first_turn_rejection(tmp_path):
     request = InferenceRequest(model_id="test-model", messages=[{"role": "user", "content": "hi"}])
     result = await run_tool_chat(repl, _model(), provider, request)
     assert result is None  # caller falls back to legacy streaming
-    assert "test-model" in repl._tools_unsupported_models
+    assert ("test", "test-model") in repl._tools_unsupported_models
+
+
+async def test_cloud_tool_rejection_reports_chat_only_and_is_scoped(tmp_path):
+    provider = ScriptedProvider([InvalidRequestError("This model does not support tools")])
+    repl = _fake_repl(tmp_path, registry=_reg())
+    request = InferenceRequest(
+        model_id="test-model", messages=[{"role": "user", "content": "edit"}]
+    )
+    assert await run_tool_chat(repl, _model(), provider, request) is None
+    assert "/model" in repl.console.file.getvalue()
+    assert not tool_loop_available(repl, _model(), provider)
+    other = _model().model_copy(update={"provider_id": "another"})
+    assert tool_loop_available(repl, other, provider)
+
+
+@pytest.mark.parametrize(
+    "error", [InvalidRequestError("Invalid tool schema"), InferenceError("HTTP 502")]
+)
+async def test_other_provider_errors_do_not_disable_tools(tmp_path, error):
+    provider = ScriptedProvider([error])
+    repl = _fake_repl(tmp_path, registry=_reg())
+    request = InferenceRequest(
+        model_id="test-model", messages=[{"role": "user", "content": "edit"}]
+    )
+    with pytest.raises(type(error)):
+        await run_tool_chat(repl, _model(), provider, request)
+    assert tool_loop_available(repl, _model(), provider)
 
 
 async def test_run_tool_chat_raises_turn_provider_error_on_connection_failure(tmp_path):
@@ -246,7 +274,7 @@ async def test_run_tool_chat_raises_turn_provider_error_on_connection_failure(tm
         await run_tool_chat(repl, _model(), provider, request)
     assert caught.value.safe_to_retry_elsewhere is True
     assert isinstance(caught.value.original, ProviderConnectionError)
-    assert "test-model" not in repl._tools_unsupported_models
+    assert ("test", "test-model") not in repl._tools_unsupported_models
 
 
 async def test_run_tool_chat_rate_limit_is_safe_to_retry_elsewhere(tmp_path):

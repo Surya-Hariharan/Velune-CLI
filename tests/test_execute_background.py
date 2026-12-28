@@ -74,6 +74,19 @@ async def test_background_job_progresses_to_completed_with_a_result_preview(tmp_
     assert "background-hello" in (job.result_preview or "")
 
 
+async def test_a_crashed_server_is_failed_with_logs_and_exit_code(tmp_path):
+    registry = JobRegistry()
+    (tmp_path / "server.py").write_text(
+        "print('starting')\nraise RuntimeError('port in use')\n", encoding="utf-8"
+    )
+    result = await _make_tool(tmp_path, registry).execute("python server.py", background=True)
+    job = registry.get(result["job_id"])
+    await asyncio.wait_for(job.task, timeout=10)
+    assert job.status == JobStatus.FAILED and job.exit_code != 0
+    assert job.ready is False and "Traceback" in job.result_preview
+    assert "port in use" in job.log.text()
+
+
 @pytest.mark.timeout(20)
 async def test_background_job_appears_in_all_jobs(tmp_path):
     registry = JobRegistry()

@@ -11,6 +11,8 @@ call https://api.github.com/zen and show me the answer
 test the login on my local API
 ```
 
+Response headers mask credentials and cookie values. For each returned cookie, `cookie_flags` shows whether the server set Secure and HttpOnly and which SameSite mode it specified. Velune clears the request cookie jar on redirects to a different origin, including changes of port.
+
 ## Set up your API
 
 Name your API's address once, so that you can use short paths and saved credentials:

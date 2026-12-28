@@ -213,6 +213,10 @@ def _summarize_result(
     result = str(data.get("result") or "")
     first = result.splitlines()[0].strip() if result.strip() else ""
     if data.get("error"):
+        if name == "execute_command" and data.get("exit_code") is not None:
+            return [
+                ("class:conversation.tool.err", f"Command exited with code {data['exit_code']}")
+            ]
         return [("class:conversation.tool.err", (first or "failed")[:160])]
     integration_row = _summarize_integration(result)
     if integration_row is not None:
@@ -293,7 +297,7 @@ def tool_loop_available(repl: VeluneREPL, model: ModelDescriptor, provider: Any)
     execution = getattr(config, "execution", None)
     if execution is not None and not getattr(execution, "native_tools", True):
         return False
-    if model.model_id in repl._tools_unsupported_models:
+    if (model.provider_id, model.model_id) in repl._tools_unsupported_models:
         return False
     if 0 < int(model.context_length or 0) < _BASIC_TOOLS_WINDOW:
         return False
@@ -477,7 +481,7 @@ async def run_tool_chat(
 
     A provider/model that rejects the tool payload on the *first* turn (HTTP
     400 from servers without tool support) is remembered for the session and
-    the caller silently falls back. Errors after tools have already executed
+    the caller falls back to chat with a notice. Errors after tools have already executed
     are surfaced — silently rerunning the prompt could repeat side effects.
 
     *intent_confidence*, when given, lets the approver force a human check on
@@ -489,6 +493,7 @@ async def run_tool_chat(
     from velune._compat import uncancel_task
     from velune.core.errors.provider import (
         InferenceError,
+        InvalidRequestError,
         ModelNotFoundError,
         ProviderAuthenticationError,
         ProviderConnectionError,
@@ -543,6 +548,16 @@ async def run_tool_chat(
 
     delegated = UsageTally()
     registry = with_delegate(registry, provider, model.model_id, ctx, on_usage=delegated.merge)
+    plan = getattr(repl, "_plan_manager", None)
+    saved = getattr(repl, "_plan_checkpoint", None)
+
+    def record_progress(call, result):
+        if not plan.executing:
+            return
+        if result is not None:
+            repl._plan_recorded = getattr(repl, "_plan_recorded", 0) + 1
+        saved.observe(plan, call, result)
+
     runner = ToolLoopRunner(
         provider,
         registry,
@@ -552,6 +567,9 @@ async def run_tool_chat(
         max_turns=max_turns,
         max_result_chars=_max_result_chars(model),
         on_event=ui.on_event,
+        checkpoint=record_progress
+        if saved is not None and getattr(plan, "executing", False)
+        else None,
         dynamic_tools=_integration_source(repl, request, Path(workspace) if workspace else None),
         only=_offered_tools(model),
     )
@@ -570,6 +588,8 @@ async def run_tool_chat(
             try:
                 result = await runner.run(request)
             finally:
+                if getattr(getattr(repl, "_plan_manager", None), "executing", False):
+                    repl._plan_calls = runner.executed_invocations
                 runner.usage.merge(delegated)
                 gate.boundary.clear_grants()
                 reset_active_journal(journal_token)
@@ -622,14 +642,31 @@ async def run_tool_chat(
         raise TurnProviderError(
             exc, safe_to_retry_elsewhere=not executed, usage=runner.usage
         ) from exc
-    except InferenceError as exc:
+    except (InferenceError, InvalidRequestError) as exc:
         ui.close()
         if ui.any_tool_ran:
             # Tools already had side effects; do not silently replay the turn.
             raise
         if small_talk:
             return None  # no tools were sent, so this says nothing about tool support
-        repl._tools_unsupported_models.add(model.model_id)
+        # A bad schema, oversized prompt or temporary server error says nothing
+        # about support. Only a specific rejection warrants a chat-only retry.
+        if not re.search(
+            r"\b(?:does not support|doesn't support|unsupported)\s+"
+            r"(?:tools\b|tool (?:use|calling)|function calling)|"
+            r"(?:tools?|tool use|tool calling|function calling)\s+(?:(?:is|are) )?"
+            r"(?:unsupported|not supported|not available)|"
+            r"no endpoints?\b.{0,100}\bsupports? tools?",
+            str(exc),
+            re.IGNORECASE,
+        ):
+            raise
+        repl._tools_unsupported_models.add((model.provider_id, model.model_id))
+        repl.console.print(
+            "This model rejected tool calling. Continuing in chat only. "
+            "Use /model to choose a model that can work on files.",
+            markup=False,
+        )
         _log.info(
             "Provider rejected tool payload for %s; falling back to plain chat: %s",
             model.model_id,

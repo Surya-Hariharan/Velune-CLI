@@ -50,7 +50,14 @@ def test_process_connector_manifest():
     manager = ResourceManager(job_registry=JobRegistry())
     manager.register_defaults()
     m = build_manifest(manager.get("process"))
-    assert {o.action for o in m.operations} == {"list", "status", "logs", "wait_ready", "stop"}
+    assert {o.action for o in m.operations} == {
+        "list",
+        "status",
+        "logs",
+        "find_port",
+        "wait_ready",
+        "stop",
+    }
     assert m.operation("stop").permission == "write" and m.operation("logs").read_only
 
 
@@ -68,13 +75,31 @@ def test_docker_categories_group_its_operations():
     by = {c: {o.action for o in m.operations if o.category == c} for c in m.categories}
     assert by["inspect"] >= {"ps", "logs", "inspect"}
     assert by["containers"] == {
-        "container_create", "start", "stop", "restart", "pause", "unpause", "container_remove", "wait_ready", "exec"
+        "container_create",
+        "start",
+        "stop",
+        "restart",
+        "pause",
+        "unpause",
+        "container_remove",
+        "wait_ready",
+        "exec",
     }
     assert by["images"] == {"image_pull", "image_push", "image_tag", "image_remove", "build"}
     assert by["volumes"] == {"volume_create", "volume_remove"}
-    assert by["networks"] == {"network_create", "network_connect", "network_disconnect", "network_remove"}
+    assert by["networks"] == {
+        "network_create",
+        "network_connect",
+        "network_disconnect",
+        "network_remove",
+    }
     assert by["compose"] == {
-        "compose_config", "compose_ps", "compose_logs", "compose_up", "compose_stop", "compose_down"
+        "compose_config",
+        "compose_ps",
+        "compose_logs",
+        "compose_up",
+        "compose_stop",
+        "compose_down",
     }
 
 

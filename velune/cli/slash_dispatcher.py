@@ -109,6 +109,10 @@ _S = Subcommand
 # user can find e.g. "/connect ollama" without knowing it exists. Applied onto each command
 # in build_slash_registry. A test keeps these in step with each command's ``usage`` string.
 _BUILTIN_SUBCOMMANDS: dict[str, tuple[Subcommand, ...]] = {
+    "plan": (
+        _S("--status", "List saved plans and unresolved checks"),
+        _S("--resume", "Reopen a waiting plan for review", args_hint="[name]"),
+    ),
     "permissions": (
         _S("manual", "Ask before making changes"),
         _S("plan", "Plan before making changes"),
@@ -121,6 +125,10 @@ _BUILTIN_SUBCOMMANDS: dict[str, tuple[Subcommand, ...]] = {
         _S("normal", "Use balanced settings"),
         _S("max", "Use deeper context"),
         _S("status", "Show current settings"),
+    ),
+    "crashreports": (
+        _S("on", "Enable crash reporting"),
+        _S("off", "Disable crash reporting"),
     ),
     "copy": (_S("code", "Copy the last fenced code block"),),
     "doctor": (
@@ -197,6 +205,17 @@ _BUILTIN_SUBCOMMANDS: dict[str, tuple[Subcommand, ...]] = {
         _S("connect", "Connect to a server", args_hint="<name>"),
         _S("disconnect", "Disconnect a server", args_hint="<name>"),
         _S("refresh", "Reload a server's tools", args_hint="<name>"),
+        _S("catalog", "Browse available MCP presets"),
+        _S("search", "Find MCP presets", args_hint="[text]"),
+        _S("list", "List configured MCP servers"),
+        _S("add", "Set up a preset", args_hint="<name>"),
+        _S("login", "Renew a preset login", args_hint="<name>"),
+        _S("test", "Check a server connection", args_hint="<name>"),
+        _S("doctor", "Check enabled MCP servers"),
+        _S("enable", "Enable a server", args_hint="<name>"),
+        _S("disable", "Disable a server", args_hint="<name>"),
+        _S("restrict", "Limit the tools available from a preset", args_hint="<name> <tools>"),
+        _S("remove", "Remove a preset and its stored login", args_hint="<name>"),
     ),
     "resource": (
         _S("list", "List known local resources"),
@@ -263,6 +282,7 @@ _BUILTIN_SUBCOMMANDS: dict[str, tuple[Subcommand, ...]] = {
         _S("off", "Turn web search off"),
         _S("status", "Show whether web search is on"),
         _S("duckduckgo", "Use DuckDuckGo (no key)"),
+        _S("mdn", "Search MDN Web Docs (no key)"),
         _S("brave", "Use Brave Search (needs BRAVE_API_KEY)"),
         _S("searxng", "Use your own SearXNG server"),
     ),
@@ -1005,9 +1025,14 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
             name="plan",
             aliases=[],
             description="Plan mode: write a plan to .velune/plans/, change nothing until you approve",
-            usage="/plan [task]",
+            usage="/plan [task | --status | --resume [name]]",
             handler=repl._cmd_plan,
-            examples=("/plan", "/plan add rate limiting to the login endpoint"),
+            examples=(
+                "/plan",
+                "/plan add rate limiting to the login endpoint",
+                "/plan --status",
+                "/plan --resume",
+            ),
             search_terms=("execution mode", "planning", "plan first", "review before changes"),
         )
     )
@@ -1029,7 +1054,7 @@ def build_slash_registry(repl: VeluneREPL) -> SlashCommandRegistry:
             hidden=True,
             aliases=["web"],
             description="Let the model search the web (off by default; asks before each query in MANUAL)",
-            usage="/websearch [on|off|status|duckduckgo|brave|searxng]",
+            usage="/websearch [on|off|status|duckduckgo|mdn|brave|searxng]",
             handler=repl._cmd_websearch,
             examples=("/websearch", "/websearch on", "/websearch brave", "/websearch off"),
             search_terms=("internet", "search engine", "google", "online", "browse", "duckduckgo"),

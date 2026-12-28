@@ -18,7 +18,7 @@ Shows the settings in use: project folder, provider, model, mode, theme and whic
 | --- | --- |
 | `/config vim on\|off\|status` | Vi keys at the prompt. Esc goes to normal mode, `i` goes back to typing |
 | `/config websearch on\|off\|status` | Web search for the model. Off by default |
-| `/config websearch duckduckgo\|brave\|searxng` | Turn web search on with this service. `on` uses DuckDuckGo unless you picked another |
+| `/config websearch duckduckgo\|mdn\|brave\|searxng` | Turn web search on with this service. `on` uses DuckDuckGo unless you picked another |
 | `/config crashreports on\|off` | Save a report on your computer when Velune crashes. Off by default |
 
 ## Examples
@@ -26,6 +26,7 @@ Shows the settings in use: project folder, provider, model, mode, theme and whic
 ```text
 /config                  # see the current settings
 /config vim on           # vi keys at the prompt
+/config websearch mdn    # search MDN Web Docs for HTML, CSS and JavaScript without a key
 /config websearch brave  # search the web with Brave
 ```
 

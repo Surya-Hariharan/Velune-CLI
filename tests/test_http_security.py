@@ -161,7 +161,13 @@ async def test_a_public_site_cannot_redirect_the_client_to_a_local_service(tmp_p
 
 async def test_a_redirect_to_an_unrelated_local_origin_drops_every_credential(tmp_path):
     target = await start_server(lambda s: json_reply(json.dumps({"seen": dict(s.headers)})))
-    source = await start_server(lambda s: (302, {"Location": f"{target.base}/landed"}, b""))
+    source = await start_server(
+        lambda s: (
+            302,
+            {"Location": f"{target.base}/landed", "Set-Cookie": "sid=origin-A-secret; Path=/"},
+            b"",
+        )
+    )
     try:
         save_credential(
             "src-token", {"type": "bearer", "origin": source.base, "token": "tok-origin-A-secret"}

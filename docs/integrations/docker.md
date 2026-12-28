@@ -6,6 +6,8 @@
 
 Nothing to set up. When Docker runs on this computer, Velune connects at the start. If you start Docker later, it connects when needed, or with `/resource connect docker`.
 
+On Windows, open Docker Desktop or run `docker desktop start` in a terminal if the engine is stopped. Once it starts, run `/resource connect docker` in Velune.
+
 You need Docker 20.10 or newer.
 
 ## What you can ask

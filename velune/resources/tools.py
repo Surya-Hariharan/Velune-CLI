@@ -393,7 +393,17 @@ def task_operations(task: str, catalog: CapabilityCatalog) -> list[OperationMani
                 ops.add("lock_waits")
     if "postman" in task and ("collection" in task or "export" in task):
         wanted["http"] = {"collection_import", "collection_run", "collection_list"}
-    if re.search(r"https?://|\b(api request|http request)\b", task):
+    preview = re.search(
+        r"\b(?:dev(?:elopment)? server|local server|localhost|npm run dev|vite preview|"
+        r"local preview|preview server|serve locally|run locally|"
+        r"(?:run|serve|preview|launch|start) (?:this |the |my |a )?"
+        r"(?:web ?app|website|site|front[ -]?end|app|project|page)|"
+        r"(?:free|available|unused|allocate(?: a)?) port)\b",
+        task,
+    )
+    if preview:
+        wanted["process"] = {"find_port", "wait_ready", "logs", "status", "stop"}
+    if preview or re.search(r"https?://|\b(?:api request|http request|endpoints?)\b", task):
         wanted.setdefault("http", set()).add("request")
     if re.search(r"\b(github actions|ci logs?|ci runs?|workflow runs?)\b", task):
         wanted.setdefault("http", set()).add("github_actions")
@@ -462,8 +472,22 @@ class IntegrationToolSource:
                 steps.append(
                     f"For requested table creation call {db}__execute with connection and sql. Verify with {db}__describe_table."
                 )
+        if "process__find_port" in active and "execute_command" in offered:
+            steps.append(
+                "Inspect the project scripts and framework before starting a requested preview. "
+                "Use process__find_port if no port was specified, then execute_command with "
+                "background=true and bind the server to 127.0.0.1. The port is not reserved."
+            )
+            if "process__wait_ready" in active:
+                steps.append(
+                    "Check process__wait_ready with the returned job_id and port. "
+                    "Report the verified URL and job ID, or stop a temporary test server when done."
+                )
         if "http__request" in active:
-            steps.append("Call http__request with method and url for the requested API check.")
+            steps.append(
+                "For requested endpoint checks use http__request with method and url. "
+                "Check the HTTP status and response before claiming success."
+            )
         if not steps:
             return ""
         return (

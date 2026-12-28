@@ -444,6 +444,9 @@ class HttpExecutor:
                                 if n.lower() not in ("content-type", "content-length")
                             ]
                         if next_url.origin != url.origin:
+                            # The client's cookie jar can otherwise restore a cookie on
+                            # the next build_request, even across ports on one host.
+                            client.cookies.clear()
                             headers = [
                                 (n, v)
                                 for n, v in headers

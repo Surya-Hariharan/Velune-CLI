@@ -178,15 +178,25 @@ def _commands_for(workspace: Path) -> list[tuple[str, str]]:
         try:
             import json
 
-            scripts = json.loads(
+            manifest = json.loads(
                 (workspace / "package.json").read_text(encoding="utf-8", errors="replace")
-            ).get("scripts", {})
+            )
+            scripts = manifest.get("scripts", {})
+            declared = str(manifest.get("packageManager", "")).partition("@")[0]
         except (OSError, ValueError, AttributeError):
-            scripts = {}
+            scripts, declared = {}, ""
+        # Never interpolate an arbitrary manifest value into suggested commands.
+        locks = {
+            "pnpm-lock.yaml": "pnpm",
+            "yarn.lock": "yarn",
+            "bun.lock": "bun",
+            "bun.lockb": "bun",
+            "package-lock.json": "npm",
+        }
         manager = (
-            "pnpm"
-            if (workspace / "pnpm-lock.yaml").exists()
-            else ("yarn" if (workspace / "yarn.lock").exists() else "npm")
+            declared
+            if declared in locks.values()
+            else next((name for lock, name in locks.items() if (workspace / lock).is_file()), "npm")
         )
         for script in ("test", "lint", "build", "dev"):
             if isinstance(scripts, dict) and script in scripts:

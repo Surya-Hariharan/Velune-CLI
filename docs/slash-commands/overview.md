@@ -41,7 +41,7 @@ Decide what Velune may do without asking, and stop it.
 | Command | Aliases | Usage | Description |
 | --- | --- | --- | --- |
 | [`permissions`](permissions.md) | None | `/permissions [manual\|plan\|auto\|sandbox\|status]` | View permissions, change execution mode or inspect the sandbox |
-| [`plan`](plan.md) | None | `/plan [task]` | Plan mode: write a plan to .velune/plans/, change nothing until you approve |
+| [`plan`](plan.md) | None | `/plan [task \| --status \| --resume [name]]` | Plan mode: write a plan to .velune/plans/, change nothing until you approve |
 
 ## Providers
 

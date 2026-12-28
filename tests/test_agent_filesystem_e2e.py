@@ -13,6 +13,8 @@ error goes back to the model, then the corrected one) → verify → move → ve
 from __future__ import annotations
 
 import json
+import os
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -78,6 +80,91 @@ def call(name: str, **arguments: Any) -> list[ToolCall]:
             arguments=arguments,
         )
     ]
+
+
+async def test_agent_repairs_a_failing_test_and_reruns_the_same_command(repo, monkeypatch):
+    monkeypatch.setenv("PATH", str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"])
+    (repo / "app.py").write_text("def answer(): return 41\n", encoding="utf-8")
+    (repo / "check.py").write_text(
+        "from app import answer\nassert answer() == 42, 'wrong answer'\n", encoding="utf-8"
+    )
+    command = "python -B check.py"
+    prompts = []
+
+    async def approve(tool_name, decision):
+        prompts.append(tool_name)
+        return Approval.ALLOW_ONCE
+
+    async def gate_decides(*args):
+        return True
+
+    def inspect(failure):
+        result = json.loads(failure)
+        assert result["exit_code"] != 0 and "wrong answer" in result["stderr"]
+        assert result["source_locations"] == [{"file_path": "check.py", "line": 2}]
+        return call("read_file", file_path="app.py")
+
+    def fix(source):
+        assert "return 41" in source
+        return call("edit_file", file_path="app.py", old_string="return 41", new_string="return 42")
+
+    def finish(success):
+        assert json.loads(success)["exit_code"] == 0
+        return "verified"
+
+    model = ScriptedModel(
+        [
+            lambda _: call("execute_command", command=command),
+            inspect,
+            fix,
+            lambda _: call("execute_command", command=command),
+            finish,
+        ]
+    )
+    runner = ToolLoopRunner(
+        model,
+        production_registry(repo),
+        approver=gate_decides,
+        ctx=gated_ctx(repo, ExecutionMode.MANUAL, ask=approve),
+    )
+    result = await runner.run(InferenceRequest(model_id="scripted", messages=[]))
+    assert result.content == "verified"
+    assert [i.error for i in result.invocations] == [True, False, False, False]
+    assert prompts == ["execute_command", "edit_file", "execute_command"]
+
+
+async def test_denied_command_stays_denied_after_a_file_edit(repo, monkeypatch):
+    monkeypatch.setenv("PATH", str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"])
+    prompts = []
+
+    async def ask(name, decision):
+        prompts.append(name)
+        return Approval.DENY if name == "execute_command" else Approval.ALLOW_ONCE
+
+    async def gate_decides(*args):
+        return True
+
+    def command(_):
+        return call("execute_command", command="python check.py")
+
+    (repo / "check.py").write_text("raise AssertionError('must never run')", encoding="utf-8")
+    model = ScriptedModel(
+        [
+            command,
+            lambda _: call("write_file", file_path="new.py", content="x = 1"),
+            command,
+            lambda _: "done",
+        ]
+    )
+    runner = ToolLoopRunner(
+        model,
+        production_registry(repo),
+        approver=gate_decides,
+        ctx=gated_ctx(repo, ExecutionMode.MANUAL, ask=ask),
+    )
+    result = await runner.run(InferenceRequest(model_id="scripted", messages=[]))
+    assert prompts == ["execute_command", "write_file"]
+    assert "not retried" in result.invocations[-1].result
 
 
 def _workflow() -> list[Step]:
@@ -342,3 +429,51 @@ async def test_a_concurrent_user_edit_is_caught_and_the_agent_recovers(repo):
     result = await runner.run(InferenceRequest(model_id="s", messages=[]))
     assert result.content == "done"
     assert (repo / "conf.py").read_bytes() == b"DEBUG = True\nPORT = 8080\n"
+
+
+async def test_verification_guidance_clears_after_real_passing_rerun(repo, monkeypatch):
+    from velune.orchestration.progress import TurnProgress
+
+    monkeypatch.setenv("PATH", str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"])
+    (repo / "app.py").write_text("answer = 41\n")
+    (repo / "test_app.py").write_text(
+        "import unittest\nfrom app import answer\n"
+        "class Check(unittest.TestCase):\n    def test_answer(self): self.assertEqual(answer, 42)\n"
+    )
+    command = "python -m unittest test_app"
+
+    async def approve(*args):
+        return Approval.ALLOW_ONCE
+
+    async def gate_decides(*args):
+        return True
+
+    def repair(failure):
+        assert json.loads(failure)["exit_code"] == 1 and "41 != 42" in failure
+        return call("edit_file", file_path="app.py", old_string="41", new_string="6 * 7")
+
+    def finish(success):
+        assert json.loads(success)["exit_code"] == 0
+        return "verified"
+
+    model = ScriptedModel(
+        [
+            lambda _: call("execute_command", command=command),
+            repair,
+            lambda _: call("execute_command", command=command),
+            finish,
+        ]
+    )
+    runner = ToolLoopRunner(
+        model,
+        production_registry(repo),
+        approver=gate_decides,
+        ctx=gated_ctx(repo, ExecutionMode.MANUAL, ask=approve),
+        max_turns=4,
+    )
+    result = await runner.run(InferenceRequest(model_id="scripted", messages=[]))
+    assert "A check failed" in model.requests[1].messages[0]["content"]
+    assert "A check failed" not in model.requests[-1].messages[0]["content"]
+    progress = TurnProgress.from_calls(result.invocations)
+    assert progress.summary() == "1 workspace change, 1/1 checks passed"
+    assert not progress.unfinished()

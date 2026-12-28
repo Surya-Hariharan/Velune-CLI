@@ -42,6 +42,7 @@ from velune.core.types.inference import (
     ToolCall,
     UsageTally,
 )
+from velune.orchestration.progress import TurnProgress, check_label
 from velune.orchestration.result_fit import fit_result
 from velune.tools.base.tool import (
     BaseTool,
@@ -64,6 +65,21 @@ READONLY_PERMISSIONS: frozenset[ToolPermission] = frozenset(
         ToolPermission.FILESYSTEM_READ,
         ToolPermission.GIT_READ,
         ToolPermission.INTEGRATION_READ,
+    }
+)
+
+# Calls that can change the inputs to a previously failed build or test.
+_COMMAND_RETRY_AFTER = frozenset(
+    {
+        "create_file",
+        "write_file",
+        "edit_file",
+        "move_path",
+        "delete_file",
+        "create_directory",
+        "delete_directory",
+        "execute_command",
+        "git_checkout",
     }
 )
 
@@ -124,6 +140,7 @@ class ToolInvocation:
     error: bool = False
     duration_ms: float = 0.0
     source: str = "local"  # "local" | "mcp" | "integration"
+    exit_code: int | None = None
 
 
 @dataclass(slots=True)
@@ -168,27 +185,57 @@ def format_tool_activity(
     if not invocations:
         return ""
 
-    lines: list[str] = ["[Tool activity from the previous turn]"]
-    for inv in invocations:
+    from velune.core.redaction import redact_secrets
+
+    header = "[Tool activity from the previous turn]"
+    progress = TurnProgress.from_calls(invocations)
+    summary = progress.summary()
+    if summary:
+        header += "\n" + summary
+    if progress.changed_paths:
+        paths = [repr(redact_secrets(path)[:100]) for path in list(progress.changed_paths)[-5:]]
+        changed = "Recent changes to " + ", ".join(paths)
+        if len(changed) <= max_total_chars // 3:
+            header += "\n" + changed
+    rows = []
+    used = len(header)
+    # Prioritize the latest outcomes. Omit raw payloads, headers and credentials.
+    for inv in reversed(invocations):
         args = inv.call.arguments or {}
-        rendered_args = ", ".join(f"{k}={v!r}" for k, v in list(args.items())[:4])
-        if len(args) > 4:
-            rendered_args += ", …"
-
-        result = (inv.result or "").strip()
-        if len(result) > max_result_chars:
-            result = result[:max_result_chars] + f"… [{len(inv.result)} chars total]"
-        result = result.replace("\n", "\n    ")
-
+        targets = []
+        if inv.call.name == "execute_command" and isinstance(args.get("command"), str):
+            # Keep check names without saving arbitrary arguments or script bodies.
+            label = check_label(args["command"])
+            if label:
+                targets.append(label)
+        for key in (
+            "file_path",
+            "directory_path",
+            "path",
+            "source",
+            "destination",
+            "directory",
+            "job_id",
+        ):
+            value = args.get(key)
+            if isinstance(value, str) and value:
+                targets.append(f"{key}={redact_secrets(value)[:120]!r}")
         marker = "FAILED" if inv.error else "ok"
-        lines.append(f"- {inv.call.name}({rendered_args}) -> {marker}")
-        if result:
-            lines.append(f"    {result}")
-
-    text = "\n".join(lines)
-    if len(text) > max_total_chars:
-        text = text[:max_total_chars] + "\n… [tool activity truncated]"
-    return text
+        if getattr(inv, "exit_code", None) is not None:
+            marker += f" (exit {inv.exit_code})"
+        row = f"- {redact_secrets(inv.call.name)[:80]}({', '.join(targets)}) -> {marker}"
+        result = redact_secrets((inv.result or "").strip())
+        if result and max_result_chars > 0:
+            row += "\n    " + fit_result(result, max_result_chars).replace("\n", "\n    ")
+        if used + len(row) + 1 > max_total_chars:
+            if not rows:
+                rows.append(row[: max(0, max_total_chars - used - 1)])
+            elif used + 25 <= max_total_chars:
+                rows.append("[Earlier calls omitted]")
+            break
+        rows.append(row)
+        used += len(row) + 1
+    return "\n".join([header, *reversed(rows)])[: max(0, max_total_chars)]
 
 
 async def approve_readonly_only(
@@ -234,6 +281,7 @@ class ToolLoopRunner:
         max_turns: int = 10,
         max_result_chars: int = 16_000,
         on_event: EventHook | None = None,
+        checkpoint: Callable[[ToolCall, ToolInvocation | None], None] | None = None,
         dynamic_tools: DynamicToolSource | None = None,
         only: frozenset[str] | None = None,
     ) -> None:
@@ -248,6 +296,7 @@ class ToolLoopRunner:
         self._max_turns = max(1, max_turns)
         self._max_result_chars = max_result_chars
         self._on_event = on_event
+        self._checkpoint = checkpoint
         # Anthropic's prompt cache (cache_control on the system prompt + first
         # user message) previously only ran through the Council path — every
         # loop turn here re-sent that stable prefix uncached, even though a
@@ -392,7 +441,11 @@ class ToolLoopRunner:
         # Identical calls that already failed (→ the path they targeted), and how often
         # they were re-requested.
         failed_calls: dict[tuple[str, str], str | None] = {}
+        # A build can be retried after an edit. Keep process exits separate from
+        # denied or blocked commands, which an edit must never unlock.
+        failed_commands: set[tuple[str, str]] = set()
         repeated = 0
+        progress = TurnProgress()
         # Where the tools anchor relative paths; the same anchor keys the failure record.
         workspace = self._base_ctx.workspace if self._base_ctx else None
 
@@ -411,6 +464,12 @@ class ToolLoopRunner:
                     extra = mcp_guide(self._mcp_task, set(self._route), completed)
                     if isinstance(extra, str):
                         note = (note + "\n" + extra).strip()
+            if tools and invocations:
+                if progress.failures:
+                    note += "\nA check failed or was blocked. Respect denials. Inspect the failure, fix the cause and rerun the same check when appropriate. Report unresolved failures."
+                if turn == self._max_turns:
+                    note += "\nLast model turn available. Summarize completed work, unresolved checks and remaining steps accurately."
+                note = note.strip()
             if note:
                 if (
                     snapshot
@@ -469,7 +528,7 @@ class ToolLoopRunner:
             try:
                 for call in response.tool_calls:
                     key = _call_key(call)
-                    if key in failed_calls:
+                    if key in failed_calls or key in failed_commands:
                         repeated += 1
                         invocation = ToolInvocation(
                             call=call,
@@ -480,10 +539,17 @@ class ToolLoopRunner:
                             error=True,
                         )
                     else:
+                        if self._checkpoint:
+                            self._checkpoint(call, None)
                         invocation = await self._execute_call(call)
                         if invocation.error:
-                            failed_calls[key] = _call_target(call, workspace)
+                            if invocation.exit_code is not None:
+                                failed_commands.add(key)
+                            else:
+                                failed_calls[key] = _call_target(call, workspace)
                         else:
+                            if invocation.source == "local" and call.name in _COMMAND_RETRY_AFTER:
+                                failed_commands.clear()
                             # A successful call on a path (typically a re-read after a
                             # conflict) means its state has been looked at again: an
                             # identical call that failed on that path may now succeed.
@@ -494,6 +560,9 @@ class ToolLoopRunner:
                                 ]:
                                     del failed_calls[stale]
                     invocations.append(invocation)
+                    progress.record(invocation)
+                    if self._checkpoint:
+                        self._checkpoint(call, invocation)
                     messages.append(
                         {
                             "role": "tool",
@@ -677,6 +746,8 @@ class ToolLoopRunner:
             error = False
             if isinstance(result, dict) and "exit_code" in result:
                 exit_code = result.get("exit_code")
+                if kind == "local" and name == "execute_command" and isinstance(exit_code, int):
+                    error = exit_code != 0
         except (ToolBlockedError, PermissionError) as exc:
             text, error = f"Error: {exc}", True
         except asyncio.CancelledError:
@@ -706,7 +777,12 @@ class ToolLoopRunner:
             },
         )
         return ToolInvocation(
-            call=call, result=text, error=error, duration_ms=duration, source=kind
+            call=call,
+            result=text,
+            error=error,
+            duration_ms=duration,
+            source=kind,
+            exit_code=exit_code if kind == "local" and name == "execute_command" else None,
         )
 
     async def _preauthorize_batch(self, calls: list[ToolCall]) -> None:

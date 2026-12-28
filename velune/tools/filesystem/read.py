@@ -5,6 +5,7 @@ import codecs
 import hashlib
 import io
 import os
+import re
 from pathlib import Path
 from typing import Any, BinaryIO
 
@@ -174,6 +175,40 @@ def _plural(count: int, noun: str) -> str:
     return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
 
 
+def _env_keys(path: Path) -> str:
+    """List assignment names only. Reject ambiguous input rather than echoing value fragments."""
+    with open(path, "rb") as handle:
+        raw = _read_bounded(handle, _INLINE_MAX_BYTES + 1)
+    if len(raw) > _INLINE_MAX_BYTES:
+        raise ValueError("Environment file is too large to inspect safely.")
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise ValueError("Environment inspection requires UTF-8.") from None
+
+    keys: dict[str, None] = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        match = re.fullmatch(r"(?:export[ \t]+)?([A-Za-z_][A-Za-z_0-9]*)[ \t]*=(.*)", line)
+        if not match:
+            raise ValueError("Expected single-line environment assignments.")
+        value = match[2].strip()
+        if value.startswith(("'", '"', "`")):
+            quote = value[0]
+            pattern = rf"{quote}(?:\\.|[^\\{quote}])*{quote}\s*(?:#.*)?"
+            if not re.fullmatch(pattern, value):
+                raise ValueError("Multiline environment values are not supported.")
+        elif value.endswith("\\"):
+            raise ValueError("Multiline environment values are not supported.")
+        keys[match[1]] = None
+    result = "\n".join(keys)
+    if len(result) > READ_MAX_CHARS:
+        raise ValueError("Too many environment names to display.")
+    return result or "No environment assignments found."
+
+
 class ReadFile(BaseTool):
     """Tool for reading file contents."""
 
@@ -201,13 +236,18 @@ class ReadFile(BaseTool):
         from velune.permissions.actions import ActionType
         from velune.permissions.boundary import path_action
 
-        return [path_action(ActionType.READ, args.get("file_path", ""), boundary, "read file")]
+        purpose = (
+            "list environment names only" if args.get("env_keys_only") is True else "read file"
+        )
+        return [path_action(ActionType.READ, args.get("file_path", ""), boundary, purpose)]
 
     async def execute(
         self,
         file_path: str,
         start_line: Any = None,
         end_line: Any = None,
+        env_keys_only: bool = False,
+        structure_only: bool = False,
     ) -> str:
         """Read file contents, or the 1-based inclusive line range ``start_line``..``end_line``."""
         start = _coerce_line(start_line, "start_line")
@@ -224,6 +264,22 @@ class ReadFile(BaseTool):
             raise IsADirectoryError(f"'{file_path}' is a directory; use read_directory to list it")
         if not path.is_file():
             raise ValueError(f"'{file_path}' is not a regular file")
+
+        if not isinstance(structure_only, bool):
+            raise ValueError("structure_only must be a boolean.")
+        if structure_only:
+            if start is not None or end is not None or env_keys_only:
+                raise ValueError("Use structure_only without line ranges or env_keys_only.")
+            from velune.tools.filesystem.structure import describe_file
+
+            return await asyncio.to_thread(describe_file, path)
+
+        if not isinstance(env_keys_only, bool):
+            raise ValueError("env_keys_only must be a boolean.")
+        if env_keys_only:
+            if start is not None or end is not None:
+                raise ValueError("env_keys_only cannot be combined with line ranges.")
+            return await asyncio.to_thread(_env_keys, path)
 
         try:
             if start is None and path.stat().st_size <= _INLINE_MAX_BYTES:
@@ -400,16 +456,23 @@ class ReadFile(BaseTool):
                     "type": "string",
                     "description": "Path to the file to read",
                 },
+                "structure_only": {
+                    "type": "boolean",
+                    "description": "Summarize JSON/YAML/XML/CSV fields and counts (up to 256 KiB).",
+                },
+                "env_keys_only": {
+                    "type": "boolean",
+                    "description": "Use true for .env files to return only variable names, never values.",
+                },
                 "start_line": {
                     "type": "integer",
                     "minimum": 1,
-                    "description": "First line to return (1-based). Use with end_line to read "
-                    "a section of a large file.",
+                    "description": "First line (1-based).",
                 },
                 "end_line": {
                     "type": "integer",
                     "minimum": 1,
-                    "description": "Last line to return (1-based, inclusive).",
+                    "description": "Last line (inclusive).",
                 },
             },
             "required": ["file_path"],

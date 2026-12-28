@@ -16,6 +16,10 @@ There is one exception. When the model proposes several ordinary changes in one 
 
 You can allow one action, or allow the same tool for the rest of the session. "Always allow" never covers risky actions, secrets or anything outside the project. Those ask every time.
 
+## Checking environment configuration
+
+Ask Velune to list the variable names in a `.env` file without their values. The `read_file` tool supports `env_keys_only=true` for single-line UTF-8 assignments. This still requires approval for secret files. Check that the request says "list environment names only" before approving it. An ordinary file read can expose values to the model.
+
 ## What always needs you
 
 These ask even in Auto mode:

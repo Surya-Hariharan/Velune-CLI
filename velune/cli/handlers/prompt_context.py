@@ -532,7 +532,9 @@ def _execution_mode_instructions(repl: Any, workspace: Path) -> str:
         "(write_file, create_directory, delete_directory, move_path, delete_file) rather "
         "than shell commands; execute_command has no shell, so builtins such as mkdir, "
         "del or pipes are unavailable. For work with 3 or more steps, keep a checklist "
-        "with todo_write and update it as you go."
+        "with todo_write and update it as you go. For related edits in one file, use "
+        "edit_file with additional_edits. After changes, run relevant checks. Inspect "
+        "failures before retrying. Report which checks ran and any that remain unverified."
     )
     if mode is ExecutionMode.AUTO:
         common += (

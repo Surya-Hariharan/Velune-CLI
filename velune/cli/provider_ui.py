@@ -432,6 +432,11 @@ class ProviderPalette:
             # Keep the reason visible; the status frame is transient.
             self.console.print(f"[{design.MUTED}]{_fail(report)}[/{design.MUTED}]")
         self._register(report.models)
+        if report.models and pid not in report.failed:
+            self.console.print(
+                f"[{design.MUTED}]Use /model to select a model from {label}. "
+                f"For file edits and commands, pick one with tool calling.[/{design.MUTED}]"
+            )
 
     def _register(self, models) -> None:
         """Register discovered models *and* persist the catalog to disk.

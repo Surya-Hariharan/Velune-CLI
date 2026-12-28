@@ -227,6 +227,20 @@ def test_an_unreachable_daemon_is_a_clear_error_not_an_installed_cli_guess():
     assert daemon.clients_closed == daemon.clients_opened  # no half-open client is left behind
 
 
+@pytest.mark.parametrize(
+    ("host", "expected"),
+    [("npipe:////./pipe/docker_engine", "docker desktop start"), ("ssh://host", "remote Docker")],
+)
+def test_connection_hint_matches_endpoint(host, expected):
+    daemon = FakeDaemon()
+    daemon.down = True
+    engine = make_engine(daemon, platform="win32", environ={"DOCKER_HOST": host})
+    with pytest.raises(EngineError) as caught:
+        engine.connect_sync()
+    assert expected in caught.value.hint
+    assert "/resource connect docker" in caught.value.hint
+
+
 def test_an_engine_that_is_too_old_is_refused_with_a_version_message():
     daemon = FakeDaemon()
     daemon.api_version = "1.24"

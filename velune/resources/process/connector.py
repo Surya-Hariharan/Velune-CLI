@@ -26,6 +26,7 @@ Boundaries, all enforced here rather than by instruction to the model:
 from __future__ import annotations
 
 import re
+import socket
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -69,6 +70,8 @@ class ProcessConnector(ResourceConnector):
         "job",
         "jobs",
         "server",
+        "port",
+        "preview",
         "watcher",
         "logs",
         "readiness",
@@ -145,6 +148,14 @@ class ProcessConnector(ResourceConnector):
                     },
                     "required": ["job_id"],
                 },
+            ),
+            ResourceCapability(
+                "find_port",
+                read,
+                "Find an unused TCP port on 127.0.0.1 for a local dev server. "
+                "The port is released immediately, so retry if the server reports a conflict.",
+                scope="process.port.find",
+                category="jobs",
             ),
             ResourceCapability(
                 "wait_ready",
@@ -285,6 +296,20 @@ class ProcessConnector(ResourceConnector):
         if job.log is not None and job.log.dropped:
             data["older_lines_dropped"] = job.log.dropped
         return ResourceResult.success("logs", data)
+
+    async def _do_find_port(self, params: dict[str, Any]) -> ResourceResult:
+        # Ask the OS for one ephemeral port. Never probe a host or listen for traffic.
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+                sock.bind(("127.0.0.1", 0))
+                host, port = sock.getsockname()
+        except OSError:
+            return ResourceResult.failure(
+                "Could not find an available loopback port.",
+                action="find_port",
+                code=ErrorCode.UNAVAILABLE,
+            )
+        return ResourceResult.success("find_port", {"host": host, "port": port, "reserved": False})
 
     async def _do_wait_ready(self, params: dict[str, Any]) -> ResourceResult:
         from velune.execution.processes import wait_until_ready

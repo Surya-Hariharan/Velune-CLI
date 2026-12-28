@@ -204,7 +204,7 @@ class DisplayConfig(BaseModel):
 class WebConfig(BaseModel):
     """Web search for the model. Off by default: Velune is local-first."""
 
-    # "off" | "duckduckgo" (no key) | "brave" (BRAVE_API_KEY) | "searxng" (searxng_url).
+    # "off" | "duckduckgo" or "mdn" (no key) | "brave" (BRAVE_API_KEY) | "searxng" (searxng_url).
     # Toggle live with `/websearch`.
     search: str = "off"
     searxng_url: str = ""

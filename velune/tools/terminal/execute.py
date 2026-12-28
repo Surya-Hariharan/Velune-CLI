@@ -46,11 +46,8 @@ class ExecuteCommand(BaseTool):
         allowed = getattr(self._sandbox, "allowed_executables", None)
         programs = f"Only these programs can run: {', '.join(sorted(allowed))}. " if allowed else ""
         return (
-            "Execute one terminal command in the workspace (no shell: pipes, &&, and shell "
-            f"builtins such as cd/mkdir/del/dir are not available). {programs}To run it in another "
-            "folder, set `directory`. Use the filesystem tools "
-            "(create_directory, delete_directory, move_path, write_file, delete_file) for "
-            "file and folder operations."
+            f"Run one command without a shell (no pipes, && or builtins). {programs}"
+            "Use filesystem tools for file operations. On failure inspect source_locations with read_file."
         )
 
     def _sandbox_for(self, directory: Path):
@@ -202,12 +199,20 @@ class ExecuteCommand(BaseTool):
             result = await asyncio.to_thread(sandbox.execute, spec, cancel_event)
         finally:
             cancellation.unregister(cancel_event)
-        return {
+        output = {
             "exit_code": result.exit_code,
             "stdout": result.stdout,
             "stderr": result.stderr,
             "duration_ms": result.duration_ms,
         }
+
+        if result.exit_code:
+            from velune.tools.terminal.diagnostics import source_locations
+
+            locations = source_locations(base, workspace, result.stderr or "", result.stdout or "")
+            if locations:
+                output["source_locations"] = locations
+        return output
 
     async def _execute_background(self, command: str, sandbox, spec) -> dict:
         """Register a JobRecord, launch the sandbox call detached, and return
@@ -256,10 +261,19 @@ class ExecuteCommand(BaseTool):
             job = self._job_registry.get(job_id)
             try:
                 result = await asyncio.to_thread(sandbox.execute, spec, cancel_event, observer)
-                preview = (result.stdout or result.stderr or "").strip()[:200]
+                failed = result.exit_code != 0
+                status = JobStatus.FAILED if failed else JobStatus.COMPLETED
+                if cancel_event.is_set():
+                    status = JobStatus.CANCELLED
+                output = (
+                    (result.stderr or result.stdout) if failed else (result.stdout or result.stderr)
+                )
+                preview = (output or "").strip()[:200]
                 self._job_registry.update(
                     job_id,
-                    status=JobStatus.COMPLETED,
+                    status=status,
+                    error=f"exit code {result.exit_code}" if status == JobStatus.FAILED else None,
+                    ready=False,
                     result_preview=preview or f"exit code {result.exit_code}",
                     exit_code=result.exit_code,
                     completed_at=time.monotonic(),
@@ -289,7 +303,7 @@ class ExecuteCommand(BaseTool):
         return {
             "job_id": job_id,
             "status": "started",
-            "hint": f"Running detached — check progress with /jobs (job id: {job_id}).",
+            "hint": "Started, not yet verified. Enable the process integration for readiness, logs and stop.",
         }
 
     def get_schema(self) -> dict:
@@ -313,11 +327,7 @@ class ExecuteCommand(BaseTool):
                 },
                 "background": {
                     "type": "boolean",
-                    "description": (
-                        "Run detached; returns immediately with a job id instead of "
-                        "waiting for the command to finish. Use for servers, watchers, "
-                        "or anything long-running — poll with /jobs."
-                    ),
+                    "description": "Start a job, e.g. a server. Check readiness with the process integration.",
                 },
             },
             "required": ["command"],

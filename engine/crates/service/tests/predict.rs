@@ -195,7 +195,9 @@ fn guarded_cpu_streaming_matches_default_and_respects_budget() {
         assert_eq!(reply["generated"], baseline["generated"]);
         assert_eq!(reply["resources"]["profile"], "cpu");
         assert_eq!(reply["resources"]["load_guard"], true);
-        assert_eq!(reply["resources"]["process_budget_bytes"], 900 << 20);
+        // Host headroom can tighten the requested ceiling during the run.
+        let budget = reply["resources"]["process_budget_bytes"].as_u64().unwrap();
+        assert!((1..=900 << 20).contains(&budget));
         assert!(reply["device_memory"].is_null());
     }
 }

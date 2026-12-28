@@ -106,7 +106,7 @@ class VeluneREPL:
         # Native tool-loop session state: models whose provider rejected the
         # tool payload (skip retrying every turn), and tools the user granted
         # "always allow" for this session.
-        self._tools_unsupported_models: set[str] = set()
+        self._tools_unsupported_models: set[tuple[str, str]] = set()
         self._tool_session_grants: set[str] = set()
         # File changes made by the last agent turn, for /rewind.
         self._last_turn_journal = None
@@ -2081,13 +2081,20 @@ class VeluneREPL:
             if activity:
                 self._conversation.append({"role": "tool", "content": activity})
 
+        from velune.orchestration.progress import TurnProgress
+
+        progress = TurnProgress.from_calls(loop_result.invocations)
         if loop_result.stop_reason == "max_turns" and not assistant_text.strip():
+            summary = progress.summary() or f"{len(loop_result.invocations)} tool calls recorded"
             assistant_text = (
-                "[Velune] The tool loop reached its turn limit before the model "
-                "produced a final answer. Partial work may have been applied — "
-                "see the tool activity above."
+                f"[Velune] Reached the tool turn limit. Partial work only. {summary}. "
+                "Review the last results before continuing."
             )
-            self.console.print(f"[yellow]{assistant_text}[/yellow]")
+            self.console.print(assistant_text, style="yellow", markup=False)
+        elif progress.unfinished():
+            warning = f"[Velune] {progress.unfinished()}."
+            self.console.print(warning, style="yellow", markup=False)
+            assistant_text = f"{assistant_text.rstrip()}\n\n{warning}".strip()
         elif not assistant_text.strip():
             # A turn can legitimately finish with no text at all —
             # e.g. the provider's last turn was tool-calls only,
@@ -2209,6 +2216,12 @@ class VeluneREPL:
         from velune.cli.handlers.execution_mode import cmd_set_mode
         from velune.permissions import ExecutionMode
 
+        if args.split()[:1] in (["--status"], ["--resume"]):
+            from velune.cli.handlers.plan_checkpoint import handle_command
+            from velune.cli.handlers.plan_flow import plan_manager
+
+            handle_command(self, plan_manager(self), args)
+            return
         await cmd_set_mode(self, ExecutionMode.PLAN, args)
 
     async def _cmd_auto(self, args: str) -> None:

@@ -192,8 +192,19 @@ async def test_exit_code_reaches_the_event_stream():
         provider, _reg(_Cmd()), approver=_yes, on_event=lambda e, d: events.append((e, d))
     ).run(InferenceRequest(model_id="m", messages=[]))
     end = next(d for e, d in events if e == "tool_end")
-    assert end["exit_code"] == 3
+    assert end["exit_code"] == 3 and end["error"]
+    assert provider.seen[-1][-1]["is_error"]
+    assert "boom" in provider.seen[-1][-1]["content"]
     assert end["arguments"] == {"command": "pytest"}
+
+
+async def test_failed_command_is_not_repeated_without_a_change():
+    provider = _Provider([[_call(i, "execute_command", command="pytest")] for i in range(2)])
+    result = await ToolLoopRunner(provider, _reg(_Cmd()), approver=_yes).run(
+        InferenceRequest(model_id="m", messages=[])
+    )
+    assert result.invocations[0].exit_code == 3
+    assert "not retried" in result.invocations[1].result
 
 
 async def test_every_permission_decision_is_audited(tmp_path: Path):
@@ -209,3 +220,68 @@ async def test_every_permission_decision_is_audited(tmp_path: Path):
     assert record["decision"] == "allow"
     assert record["actions"][0]["type"] == "MODIFY_FILE"
     assert record["tool"] == "write_file"
+
+
+async def test_failure_and_turn_budget_guidance_is_transient():
+    provider = _Provider([[_call(1, "execute_command", command="pytest")]])
+    result = await ToolLoopRunner(provider, _reg(_Cmd()), approver=_yes, max_turns=2).run(
+        InferenceRequest(model_id="m", messages=[{"role": "system", "content": "Original"}])
+    )
+    assert len(provider.seen) == 2
+    guidance = provider.seen[-1][0]["content"]
+    assert "A check failed" in guidance and "Last model turn" in guidance
+    assert provider.seen[0][0]["content"] == result.messages[0]["content"] == "Original"
+
+
+def test_history_keeps_latest_evidence_without_replaying_payloads():
+    from velune.orchestration.tool_loop import ToolInvocation, format_tool_activity
+
+    calls = [
+        ToolInvocation(
+            _call(1, "write_file", file_path="app.js", content="private" * 2000), "written"
+        ),
+        ToolInvocation(
+            _call(2, "execute_command", command="npm test", headers="confidential"),
+            "ok",
+            exit_code=0,
+        ),
+    ]
+    text = format_tool_activity(calls)
+    assert "app.js" in text and "1/1 checks passed" in text
+    assert "private" not in text and "confidential" not in text
+    calls.extend([ToolInvocation(_call(3, "read_file", file_path="a"), "x" * 500)] * 20)
+    calls.append(
+        ToolInvocation(
+            _call(4, "execute_command", command="pytest"),
+            "broken test " + _FAKE_KEY,
+            exit_code=1,
+            error=True,
+        )
+    )
+    text = format_tool_activity(calls, max_total_chars=700)
+    assert len(text) <= 700 and "broken test" in text and "exit 1" in text
+    assert _FAKE_KEY not in text and "1/2 checks passed" in text
+    assert "app.js" in text and "execute_command(pytest)" in text
+
+
+def test_probes_background_and_mcp_are_not_verification():
+    from velune.orchestration.progress import TurnProgress
+    from velune.orchestration.tool_loop import ToolInvocation
+
+    progress = TurnProgress.from_calls(
+        [
+            ToolInvocation(
+                _call(1, "execute_command", command="grep missing file"),
+                "",
+                error=True,
+                exit_code=1,
+            ),
+            ToolInvocation(
+                _call(2, "execute_command", command="npm test", background=True), "job started"
+            ),
+            ToolInvocation(
+                _call(3, "execute_command", command="pytest"), "", error=True, source="mcp"
+            ),
+        ]
+    )
+    assert not progress.checks and not progress.unfinished()

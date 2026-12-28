@@ -355,3 +355,145 @@ def test_openai_key_never_reaches_another_vendor(monkeypatch, tmp_path, module, 
     provider_class = getattr(importlib.import_module(f"velune.providers.adapters.{module}"), cls)
 
     assert provider_class()._api_key != "sk-openai-only"
+
+
+async def test_cloud_web_preview(monkeypatch, tmp_path):
+    """Fake only the cloud model. Its tools edit and serve a real site over loopback."""
+    import os
+    import sys
+    from pathlib import Path
+
+    from tests.integration_fakes import make_env
+    from velune.core.task_registry import JobRegistry
+    from velune.execution.processes import cleanup_background_jobs
+    from velune.permissions.gate import Approval
+    from velune.providers.adapters.openai import OpenAIProvider
+    from velune.resources.http.connector import HttpConnector
+
+    isolate_keystore(monkeypatch, tmp_path / "keys")
+    monkeypatch.setenv("PATH", str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"])
+    workspace = tmp_path / "site"
+    workspace.mkdir()
+    page = workspace / "index.html"
+    link = '<link rel="stylesheet" href="style.css">'
+    page.write_text(link + "<title>Demo</title><h1>Draft</h1>", encoding="utf-8")
+    css = "h1 { font-size: clamp(1rem, 4vw, 3rem); }"
+    jobs = JobRegistry()
+
+    async def approve(tool, decision):
+        return Approval.ALLOW_ONCE
+
+    env = make_env(
+        workspace,
+        job_registry=jobs,
+        ask=approve,
+        connectors={"http": lambda: HttpConnector(workspace=workspace)},
+    )
+    registry = production_registry(workspace, job_registry=jobs)
+    task = "Edit the title and heading, add responsive CSS, start a local preview, check both endpoints, then stop the server."
+    env.source.begin_run(task)
+    provider = OpenAIProvider(api_key="test-preview-key", base_url="https://cloud.invalid/v1")
+    send = httpx.AsyncClient.send
+    port = None
+    job_id = None
+    seen = []
+
+    async def respond(client, request, **kwargs):
+        nonlocal port, job_id
+        if request.url.host == "127.0.0.1":
+            assert request.url.port == port and "authorization" not in request.headers
+            seen.append(str(request.url))
+            return await send(client, request, **kwargs)
+        assert request.url.host == "cloud.invalid"
+        assert request.headers["authorization"] == "Bearer test-preview-key"
+        body = json.loads(request.content)
+        offered = {tool["function"]["name"] for tool in body["tools"]}
+        messages = body["messages"]
+        step = sum(m["role"] == "tool" for m in messages)
+        previous = messages[-1]["content"]
+        if step == 0:
+            assert "process__find_port" in messages[0]["content"]
+            name, args = "read_directory", {"directory_path": "."}
+        elif step == 1:
+            assert "index.html" in previous
+            name, args = "find_files", {"pattern": "*.html"}
+        elif step == 2:
+            assert "index.html" in previous
+            name, args = "read_file", {"file_path": "index.html"}
+        elif step == 3:
+            assert "Draft" in previous
+            definition = next(
+                t["function"] for t in body["tools"] if t["function"]["name"] == "edit_file"
+            )
+            assert "additional_edits" in definition["parameters"]["properties"]
+            name, args = (
+                "edit_file",
+                {
+                    "file_path": "index.html",
+                    "old_string": "Draft",
+                    "new_string": "Published",
+                    "additional_edits": [{"old_string": "Demo", "new_string": "Home"}],
+                },
+            )
+        elif step == 5:
+            assert page.read_text() == link + "<title>Home</title><h1>Published</h1>", previous
+            assert (workspace / "style.css").read_text() == css
+            name, args = "process__find_port", {}
+        elif step == 6:
+            data = json.loads(previous)["data"]
+            assert data["host"] == "127.0.0.1" and not data["reserved"]
+            port = data["port"]
+            name, args = (
+                "execute_command",
+                {
+                    "command": f"python -m http.server {port} --bind 127.0.0.1",
+                    "background": True,
+                    "timeout": 45,
+                },
+            )
+        elif step == 7:
+            job_id = json.loads(previous)["job_id"]
+            name, args = "process__wait_ready", {"job_id": job_id, "port": port}
+        elif step == 8:
+            assert json.loads(previous)["data"]["ready"], previous
+            name, args = "http__request", {"method": "GET", "url": f"http://127.0.0.1:{port}/"}
+        elif step == 10:
+            html = messages[-2]["content"]
+            assert json.loads(html)["data"]["status"] == 200
+            assert "Published" in html and "Home" in html
+            assert json.loads(previous)["data"]["status"] == 200 and css in previous
+            name, args = "process__stop", {"job_id": job_id}
+        else:
+            assert json.loads(previous)["data"]["stopped"], previous
+            return httpx.Response(200, request=request, text=_chat_completions(body, True).text)
+        batch = [(name, args)]
+        if step == 3:
+            batch.append(("write_file", {"file_path": "style.css", "content": css}))
+        elif step == 8:
+            batch.append(
+                ("http__request", {"method": "GET", "url": f"http://127.0.0.1:{port}/style.css"})
+            )
+        calls = []
+        for index, (tool, arguments) in enumerate(batch):
+            assert tool in offered
+            calls.append(
+                {
+                    "index": index,
+                    "id": f"call_{step + index}",
+                    "function": {"name": tool, "arguments": json.dumps(arguments)},
+                }
+            )
+        response = _sse({"choices": [{"delta": {"tool_calls": calls}}]}, "[DONE]")
+        response.request = request
+        return response
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", respond)
+    try:
+        result = await env.runner(provider, registry=registry).run(
+            InferenceRequest(model_id="gpt-4o-mini", messages=[{"role": "user", "content": task}])
+        )
+        assert result.content == "done" and len(result.invocations) == 11
+        assert seen == [f"http://127.0.0.1:{port}/", f"http://127.0.0.1:{port}/style.css"]
+    finally:
+        cleanup_background_jobs(jobs)
+        await provider.shutdown()

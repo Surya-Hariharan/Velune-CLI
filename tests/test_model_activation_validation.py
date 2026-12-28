@@ -124,3 +124,28 @@ async def test_activate_model_succeeds_when_credential_is_verified(
 
     assert repl.active_model is model
     assert any("Active model" in str(a) for call in printed for a in call)
+
+
+async def test_switch_resizes_context_and_failed_switch_preserves_selection(
+    mock_config_dir, mock_keyring, monkeypatch
+):
+    save_key("groq", "test-key", verified=True)
+    saved = []
+    monkeypatch.setattr(
+        "velune.cli.model_prefs.save_active_model",
+        lambda provider, model, **kw: saved.append((provider, model)),
+    )
+    monkeypatch.setattr("velune.cli.model_prefs.add_recent", lambda *a, **k: None)
+    monkeypatch.setattr("velune.cli.handlers.model._persist_default_provider", lambda *a, **k: None)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    repl, _ = _repl()
+    repl._context_tracker = SimpleNamespace(max_tokens=0)
+    large = _model()
+    small = _model("small", context_length=4096)
+    for model in [large, small]:
+        await activate_model(repl, model)
+        assert repl.active_model is model
+        assert repl._context_tracker.max_tokens == model.context_length
+    await activate_model(repl, _model("missing", provider_id="openai"))
+    assert repl.active_model is small and repl._context_tracker.max_tokens == 4096
+    assert saved == [("groq", large.model_id), ("groq", small.model_id)]

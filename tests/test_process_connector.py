@@ -404,3 +404,31 @@ async def test_only_the_integrations_the_model_asked_for_are_exposed(tmp_path):
     assert provider.tool_names[0] == ["integrations_list", "integrations_enable"]
     desc = {t["function"]["name"]: t["function"]["description"] for t in provider.requests[0].tools}
     assert "process" in desc["integrations_enable"]
+
+
+async def test_preview_tools_are_scoped_to_the_task_and_available_connectors(tmp_path, registry):
+    from velune.resources.http.connector import HttpConnector
+
+    env = make_env(tmp_path, connectors={"http": HttpConnector}, job_registry=registry)
+    env.source.begin_run("Run the web app locally and check the endpoint")
+    names = {tool.get_name() for tool in env.source.tools()}
+    assert {"process__find_port", "process__wait_ready", "http__request"} <= names
+    assert not registry.all_jobs()
+    env.source.begin_run("Summarize the README")
+    assert not any(t.get_name().startswith(("process__", "http__")) for t in env.source.tools())
+
+    limited = make_env(tmp_path, connectors={})
+    limited.source.begin_run("Preview the website on a free port")
+    assert not any(t.get_name().startswith(("process__", "http__")) for t in limited.source.tools())
+
+
+async def test_find_port_handles_an_unavailable_loopback(env, monkeypatch):
+    import socket
+
+    def unavailable(sock, address):
+        assert address == ("127.0.0.1", 0)
+        raise OSError("bind failed")
+
+    monkeypatch.setattr(socket.socket, "bind", unavailable)
+    result = await run(env, "find_port")
+    assert not result.ok and "loopback" in result.error

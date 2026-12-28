@@ -35,7 +35,9 @@ def _repl(tmp_path):
 
 
 def _model(window):
-    return SimpleNamespace(model_id="m", context_length=window, metadata={}, is_local=True)
+    return SimpleNamespace(
+        provider_id="test", model_id="m", context_length=window, metadata={}, is_local=True
+    )
 
 
 PROVIDER = SimpleNamespace(

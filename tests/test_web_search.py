@@ -122,6 +122,37 @@ def test_unreadable_page(monkeypatch):
         asyncio.run(ws.WebSearch().execute(query="x"))
 
 
+def test_mdn_search(monkeypatch):
+    def handler(request):
+        assert request.url.host == "developer.mozilla.org"
+        assert request.url.params["q"] == "fetch & cache"
+        assert request.url.params["locale"] == "en-US"
+        return httpx.Response(
+            200,
+            json={
+                "documents": [
+                    {"title": "external", "mdn_url": "//example.com"},
+                    {
+                        "title": "Fetch API",
+                        "mdn_url": "/en-US/docs/Web/API/Fetch_API",
+                        "summary": "<b>Intro</b>",
+                    },
+                    {"title": "extra", "mdn_url": "/en-US/docs/Web"},
+                ]
+            },
+        )
+
+    _mock_client(monkeypatch, handler)
+    tool = ws.WebSearch("mdn")
+    assert "MDN" in tool.get_description()
+    output = asyncio.run(tool.execute("fetch & cache", 1))
+    assert "https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API" in output
+    assert "Intro" in output and "<b>" not in output and "extra" not in output
+    assert ws.parse_mdn({"documents": []}) == []
+    with pytest.raises(ws.SearchError):
+        ws.parse_mdn({"error": "unavailable"})
+
+
 def test_http_error(monkeypatch):
     _mock_client(monkeypatch, lambda request: httpx.Response(503, text="busy"))
     with pytest.raises(ws.SearchError):
@@ -165,6 +196,8 @@ def test_websearch_command_toggles_registry(monkeypatch):
     )
     asyncio.run(web.cmd_websearch(repl, "on"))
     assert config.web.search == "duckduckgo" and registry.has("web_search")
+    asyncio.run(web.cmd_websearch(repl, "mdn"))
+    assert registry.get("web_search").backend == "mdn"
     asyncio.run(web.cmd_websearch(repl, "brave"))
     assert registry.get("web_search").backend == "brave"
     asyncio.run(web.cmd_websearch(repl, "off"))

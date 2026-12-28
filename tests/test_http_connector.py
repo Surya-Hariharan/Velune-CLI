@@ -45,7 +45,7 @@ async def api():
                 200,
                 {
                     "Content-Type": "text/plain",
-                    "Set-Cookie": "session=abc123supersecret; HttpOnly",
+                    "Set-Cookie": "session=abc123supersecret; HttpOnly; Secure; SameSite=Lax",
                     "X-Env": "staging",
                 },
                 b"ok",
@@ -158,6 +158,7 @@ async def test_response_headers_are_filtered_and_secrets_masked(tmp_path, api):
     result = await call(connector(tmp_path, api), url=f"{api.base}/set-cookie")
     assert result.data["headers"]["set-cookie"] == "***REDACTED***"
     assert result.data["headers"]["x-env"] == "staging"
+    assert result.data["cookie_flags"] == [{"secure": True, "http_only": True, "same_site": "lax"}]
     assert "supersecret" not in json.dumps(result.to_dict())
 
 

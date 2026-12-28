@@ -8,6 +8,7 @@ binary or non-UTF-8 file.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -123,6 +124,94 @@ async def test_the_workspace_boundary_still_applies(tool, tmp_path):
             await tool.execute(str(outside))
     finally:
         outside.unlink()
+
+
+async def test_env_names_only_does_not_return_values_or_comments(tool, tmp_path):
+    from velune.permissions.boundary import Boundary
+
+    (tmp_path / ".env").write_text(
+        '# private\nexport API_KEY="placeholder=private" # notes\nPORT=8080\nEMPTY=\nPORT=9000\n',
+        encoding="utf-8-sig",
+    )
+    args = {"file_path": ".env", "env_keys_only": True}
+    assert tool.describe_actions(args, Boundary(tmp_path))[0].secret
+    assert await tool.execute(**args) == "API_KEY\nPORT\nEMPTY"
+    with pytest.raises(ValueError, match="line ranges"):
+        await tool.execute(**args, start_line=1)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        'KEY="hidden\nSECRET_PART=value\n"\n',
+        "KEY=hidden\\\nSECRET_PART=value",
+        "not a name=hidden",
+        pytest.param("KEY=" + "x" * 300_000, id="oversized"),
+    ],
+)
+async def test_environment_inspection_fails_closed(tool, tmp_path, data):
+    (tmp_path / ".env.local").write_text(data, encoding="utf-8")
+    with pytest.raises(ValueError) as err:
+        await tool.execute(".env.local", env_keys_only=True)
+    assert "hidden" not in str(err.value) and "SECRET_PART" not in str(err.value)
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "expected"),
+    [
+        (
+            "data.json",
+            '[{"name":"hidden"},{"name":"second"}]',
+            {"count": 2, "first_item_fields": ["name"]},
+        ),
+        (
+            "config.yaml",
+            "service:\n  url: hidden\nport: 4000",
+            {"count": 2, "fields": ["service", "port"]},
+        ),
+        (
+            "rows.csv",
+            'name,year\n"hidden, too",2026\n"multi\nline",2027',
+            {"row_count": 2, "columns": ["name", "year"]},
+        ),
+        (
+            "index.xml",
+            '<site id="hidden"><page>hidden</page><page/></site>',
+            {"root": "site", "children": ["page"], "count": 2},
+        ),
+    ],
+)
+async def test_structural_reads_are_bounded_and_omit_values(tool, tmp_path, name, text, expected):
+    (tmp_path / name).write_text(text, encoding="utf-8")
+    result = await tool.execute(name, structure_only=True)
+    assert "hidden" not in result
+    assert json.loads(result).items() >= expected.items()
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("data.json", '{"hidden":'),
+        ("config.yaml", "!!python/object:unknown hidden"),
+        ("rows.csv", 'name\n"hidden'),
+        ("index.xml", '<!DOCTYPE site [<!ENTITY msg "hidden">]><site>&msg;</site>'),
+        ("wrong.txt", "hidden"),
+    ],
+)
+async def test_structural_reads_reject_invalid_input_without_echo(tool, tmp_path, name, text):
+    (tmp_path / name).write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError) as exc:
+        await tool.execute(name, structure_only=True)
+    assert "hidden" not in str(exc.value)
+
+
+async def test_structure_only_limits_size_and_rejects_conflicting_modes(tool, tmp_path):
+    (tmp_path / "data.json").write_bytes(b" " * 300_000)
+    with pytest.raises(ValueError, match="256 KiB"):
+        await tool.execute("data.json", structure_only=True)
+    for other in ({"env_keys_only": True}, {"start_line": 3}):
+        with pytest.raises(ValueError, match="structure_only"):
+            await tool.execute("data.json", structure_only=True, **other)
 
 
 def test_the_schema_advertises_the_range_arguments(tool):

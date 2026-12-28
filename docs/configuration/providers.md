@@ -45,6 +45,20 @@ For local inference, choose a model that fits [your hardware](local-models.md). 
 
 Prices and free tiers are set by each provider.
 
+### Working on a web project
+
+Open Velune in the project folder. Run `/connect` with the provider name and paste your API key only into the hidden prompt. Open `/model` and select a model that supports tool calling. The cloud provider receives your prompt and any tool results included in the conversation, such as source code and API responses.
+
+Try asking for a specific change and a way to verify it.
+
+> Inspect the project folders, package scripts and existing styles. Update the homepage heading using the current framework. Preview the site on a free local port, check the homepage endpoint and tell me the URL and job ID.
+
+Velune can search the workspace, read and edit files, run approved commands and check HTTP responses. In Manual mode, review the proposed changes and commands before approving them. Plan mode keeps the project read-only.
+
+For a local preview, the model can ask the operating system for a free loopback port, start a background server and check its readiness. The port is released before startup, so another program could claim it. A successful HTTP response confirms the page was served. Inspect the layout in a browser. Ask Velune to stop the preview when finished.
+
+For a quick overview of a data file, ask the model to use `read_file` with `structure_only=true`. It lists field names and counts for UTF-8 JSON, YAML, XML and CSV files up to 256 KiB. CSV inspection treats the first row as a header. YAML aliases and XML document types are unsupported.
+
 ### NVIDIA Build hosted chat
 
 1. Sign in to [NVIDIA Build](https://build.nvidia.com/explore/discover). Choose a hosted chat model. Look for **Free Endpoint** if you want to try a free option. Check your account’s rate limit and the model’s terms.
@@ -71,6 +85,14 @@ If the provider cannot be reached while you add a key, the key is saved and chec
 Keys are encrypted in your user settings folder, never in `velune.toml` and never in your project. The key that unlocks them is in your system's password store. Without one, set `VELUNE_MASTER_PASSPHRASE`. If you do neither, it is in a private file next to the keys, which protects them less.
 
 A key you saved in Velune is used before one in an environment variable. Set `VELUNE_PREFER_ENV_KEYS=1` to reverse that.
+
+## Verify a web change
+
+With a tool-capable model selected, connect [Playwright](../integrations/mcp.md) through `/mcp catalog` for browser checks. Try this prompt in a trusted project.
+
+> Update the page title, heading and responsive styles. Run the project checks and fix any failures. Start a local preview, test the navigation at 390 and 1280 pixels wide, check console errors and stop the preview when done. Tell me which checks passed.
+
+Velune can apply up to 16 ordered replacements per `edit_file` call. Review the combined diff in Manual mode. If a match fails, the call leaves that file untouched. Separate files are written independently. Failed foreground commands can include workspace-relative source locations for the model to inspect before retrying.
 
 ## Where your prompts go
 

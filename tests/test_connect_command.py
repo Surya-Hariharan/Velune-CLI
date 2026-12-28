@@ -84,3 +84,35 @@ async def test_connect_never_calls_the_inference_layer_directly():
     src = inspect.getsource(handler)
     for forbidden in ("provider.chat(", "provider.stream(", "InferenceRequest("):
         assert forbidden not in src, f"providers handler module must never call {forbidden}"
+
+
+async def test_discovered_cloud_models_are_registered_before_selection_hint(monkeypatch):
+    from unittest.mock import Mock
+
+    from velune.cli import provider_ui
+    from velune.core.types.model import ModelDescriptor
+
+    model = ModelDescriptor(
+        model_id="demo",
+        provider_id="openai",
+        display_name="Demo",
+        context_length=32768,
+        capabilities={},
+    )
+    registry = Mock()
+    console = Mock()
+
+    async def status(work, **kwargs):
+        return await work
+
+    monkeypatch.setattr(provider_ui, "run_with_status", status)
+    monkeypatch.setattr(
+        provider_ui.ModelDiscoveryScanner,
+        "scan_provider_detailed",
+        AsyncMock(return_value=provider_ui.ScanReport(models=[model])),
+    )
+    palette = provider_ui.ProviderPalette(console, SimpleNamespace(get=lambda name: registry))
+    await palette._discover_one("openai")
+    registry.register.assert_called_once_with(model)
+    registry.persist.assert_called_once()
+    assert "/model" in console.print.call_args.args[0]

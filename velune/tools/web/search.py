@@ -7,6 +7,7 @@ is not even offered to the model while search is off.
 Backends:
 
 * ``duckduckgo`` — DuckDuckGo's HTML endpoint, no key needed
+* ``mdn``        - MDN Web Docs, no key needed
 * ``brave``      — Brave Search API, key in ``BRAVE_API_KEY``
 * ``searxng``    — your own SearXNG instance (``[web] searxng_url``)
 
@@ -27,7 +28,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from velune.tools.base.tool import BaseTool, ToolPermission
 
-BACKENDS = ("duckduckgo", "brave", "searxng")
+BACKENDS = ("duckduckgo", "mdn", "brave", "searxng")
 DEFAULT_RESULTS = 5
 MAX_RESULTS = 10
 _SNIPPET_CHARS = 300
@@ -105,6 +106,30 @@ def parse_duckduckgo(page: str) -> list[SearchResult]:
     ]
 
 
+def parse_mdn(data: Any) -> list[SearchResult]:
+    if not isinstance(data, dict) or not isinstance(data.get("documents"), list):
+        raise SearchError("MDN returned an unexpected search response.")
+    results = []
+    for item in data["documents"]:
+        if not isinstance(item, dict):
+            continue
+        path = item.get("mdn_url")
+        title = item.get("title")
+        if not isinstance(path, str) or not path.startswith("/en-US/docs/"):
+            continue
+        if not isinstance(title, str) or not title.strip():
+            continue
+        summary = item.get("summary")
+        results.append(
+            SearchResult(
+                title.strip(),
+                "https://developer.mozilla.org" + path,
+                _clean(summary) if isinstance(summary, str) else "",
+            )
+        )
+    return results
+
+
 def parse_brave(data: Any) -> list[SearchResult]:
     items = ((data or {}).get("web") or {}).get("results") or []
     return [
@@ -155,6 +180,8 @@ class WebSearch(BaseTool):
         return "web_search"
 
     def get_description(self) -> str:
+        if self.backend == "mdn":
+            return "Search MDN Web Docs for HTML, CSS, JavaScript and browser APIs. Read a result with web_fetch."
         return (
             "Search the web and get titles, URLs and snippets. Use it for current information, "
             "documentation or error messages you do not know; then read a result with web_fetch."
@@ -203,6 +230,19 @@ class WebSearch(BaseTool):
         import httpx
 
         headers = {"User-Agent": _USER_AGENT, "Accept-Language": "en"}
+        if self.backend == "mdn":
+            from velune.tools.web.fetch import _pinned_client_options
+
+            async with httpx.AsyncClient(
+                timeout=self.timeout, **_pinned_client_options()
+            ) as client:
+                response = await client.get(
+                    "https://developer.mozilla.org/api/v1/search",
+                    params={"q": query, "locale": "en-US"},
+                    headers={**headers, "Accept": "application/json"},
+                )
+                response.raise_for_status()
+                return parse_mdn(response.json())
         if self.backend == "brave":
             key = os.environ.get("BRAVE_API_KEY", "").strip()
             if not key:
@@ -251,7 +291,8 @@ class WebSearch(BaseTool):
                 and "No results" not in response.text
             ):
                 raise SearchError(
-                    "DuckDuckGo returned a page Velune could not read (it may be rate limiting)."
+                    "DuckDuckGo returned a page Velune could not read (it may be rate limiting). "
+                    "For web development docs, try /config websearch mdn."
                 )
             return results
 

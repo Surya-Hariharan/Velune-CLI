@@ -105,6 +105,7 @@ from velune.resources.http.netpolicy import (
 )
 from velune.resources.http.present import (
     clean_headers,
+    cookie_flags,
     present_body,
     redact_url,
     redirect_entries,
@@ -1396,6 +1397,8 @@ class HttpConnector(ResourceConnector):
             "headers": clean_headers(outcome.headers),
             **fields,
         }
+        if flags := cookie_flags(outcome.headers):
+            data["cookie_flags"] = flags
         if outcome.redirects:
             data["redirects"] = redirect_entries(outcome.redirects)
         if inp.select and document is not None:
