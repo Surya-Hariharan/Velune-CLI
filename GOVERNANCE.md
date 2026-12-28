@@ -46,4 +46,4 @@ one listed above.
 Forks and derivative works are permitted under the Apache-2.0 license. A fork
 is a separate project: it is not the canonical Velune CLI and should not
 present itself as such. The project name and branding are not licensed by
-Apache-2.0 (see [NOTICE](NOTICE)).
+Apache-2.0 (see [License](docs/project/overview.md#license)).

@@ -39,7 +39,7 @@ Claude models. These changes were merged into the repository by the maintainer.
 
 The Apache-2.0 license gives everyone the freedom to use, modify, fork, and
 redistribute the source code, subject to its terms (including preserving
-copyright and license notices; see [NOTICE](NOTICE)). It does not change who
+copyright and license notices; see [LICENSE](LICENSE)). It does not change who
 wrote the original software or who maintains the canonical project. Forks and
 derivative works are welcome; they are simply not the canonical Velune CLI
 project.

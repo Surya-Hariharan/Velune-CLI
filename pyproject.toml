@@ -7,7 +7,7 @@ name = "velune-cli"
 dynamic = ["version", "readme"]
 description = "Local-first, multi-model AI developer CLI with agent teams, persistent memory, and repository cognition"
 license = "Apache-2.0"
-license-files = ["LICENSE", "NOTICE"]
+license-files = ["LICENSE"]
 requires-python = ">=3.10"
 authors = [
   { name = "Surya HA", email = "suryahariharan2006@gmail.com" }
@@ -257,7 +257,6 @@ include = [
   "/scripts/pypi_readme.py",
   "/README.md",
   "/LICENSE",
-  "/NOTICE",
   "/AUTHORS.md",
   "/GOVERNANCE.md",
   "/CHANGELOG.md",

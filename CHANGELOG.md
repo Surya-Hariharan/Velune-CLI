@@ -171,7 +171,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Git and Docker are found in their standard install folders when they are not on `PATH`.
 - `velune doctor` reports whether Docker is running, stopped or missing.
 - **Velune engine (experimental, Windows x64, no download yet).** `/connect velune-engine` runs mixture-of-experts models
-  larger than the GPU by streaming them from RAM and SSD. See [NOTICE](NOTICE) for engine attribution.
+  larger than the GPU by streaming them from RAM and SSD. See `NOTICE` in that release for engine attribution.
   Its source is not part of this repository, so there
   is nothing to build from a checkout. Velune starts it on
   loopback with a random token and stops it on exit. Only `inkling-2-mini` has been tested end to end.

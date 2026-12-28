@@ -25,7 +25,7 @@ More limits are listed in [SECURITY.md](../../SECURITY.md).
 
 ## License
 
-Velune is licensed under the [Apache License 2.0](../../LICENSE). Copyright 2026 Surya HA. If you pass it on, or something made from it, keep the copyright and the notices in [NOTICE](../../NOTICE).
+Velune is licensed under the [Apache License 2.0](../../LICENSE). Copyright 2026 Surya HA. If you pass it on, or something made from it, keep the copyright and license notices.
 
 The license covers the code and the images in `docs/assets`. It does not allow using the names "Velune" and "Velune CLI" or the logo, except to say where the work comes from. Forks are welcome, but should not present themselves as the original.
 

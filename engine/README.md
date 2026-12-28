@@ -42,7 +42,6 @@ The raw Rust protocol remains text-only.
 | Provider ID | `velune-engine` |
 | Previously reported end-to-end test | `inkling-2-mini` only |
 | Speed against Ollama | Installed engine: not measured. New source: slower, with less RAM. See [Measured against Ollama](#measured-against-ollama) |
-| Attribution | See [NOTICE](../NOTICE) |
 
 **Contents:** [Scope](#1-scope-local-ollama-moe-models-only) · [Requirements](#2-requirements) ·
 [How it works](#3-how-it-works) · [Selecting a model](#4-what-happens-when-a-model-is-selected) ·
@@ -379,7 +378,7 @@ python -m pytest -s tests/test_engine_native.py
 6. Keep the engine on loopback, with a token, and without API keys.
 7. Always tell the user which server was chosen, and why.
 8. Do not claim a speed or memory gain without a measurement.
-9. Preserve applicable license and attribution notices. See [NOTICE](../NOTICE).
+9. Preserve applicable license and attribution notices.
 
 ## 12. Source code
 
