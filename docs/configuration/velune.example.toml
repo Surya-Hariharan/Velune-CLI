@@ -156,8 +156,8 @@
 #auto_connect = false
 
 #[web]
-# Web search for the model: "off", "duckduckgo", "brave" (needs the BRAVE_API_KEY
-# environment variable) or "searxng" (needs your server's address).
+# Web search for the model: "off", "duckduckgo", "mdn" (MDN Web Docs), "brave" (needs
+# the BRAVE_API_KEY environment variable) or "searxng" (needs your server's address).
 #search = "off"
 #searxng_url = ""
 

@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "velune-cli"
 dynamic = ["version", "readme"]
-description = "Local-first, multi-model AI developer CLI with council-based agents, persistent memory, and repository cognition"
+description = "Local-first, multi-model AI developer CLI with agent teams, persistent memory, and repository cognition"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.10"
@@ -177,8 +177,8 @@ docker = []
 # The database drivers are core dependencies now; empty and retained for compatibility.
 postgres = []
 mysql = []
-# YAML OpenAPI specifications for the HTTP integration (JSON specifications and every
-# other HTTP feature work without it). Parsed with yaml.safe_load only.
+# PyYAML, which reads YAML OpenAPI specifications, is a core dependency now; this adds
+# nothing and is retained for compatibility.
 api = ["pyyaml>=6.0.1"]
 # NOTE: the former [llamacpp] extra (llama-cpp-python) has been permanently
 # removed. llama-cpp-python transitively depends on diskcache<=5.6.3, which

@@ -37,8 +37,8 @@ The raw Rust protocol remains text-only.
 | | |
 |---|---|
 | Status | Experimental |
-| Platform | Windows x64 |
-| Download | None yet. Velune only uses an engine that is already installed |
+| Bundled Rust worker | In the Velune packages for Windows x64, Linux x64 and Apple Silicon since 0.9.14 |
+| Separate server | Windows x64 only. No download. Velune uses one that is already installed |
 | Provider ID | `velune-engine` |
 | Previously reported end-to-end test | `inkling-2-mini` only |
 | Speed against Ollama | Installed engine: not measured. New source: slower, with less RAM. See [Measured against Ollama](#measured-against-ollama) |
@@ -579,7 +579,7 @@ so its allocations can be released. Sampling cannot prevent another program cons
 Experts without a slot are kept in RAM, as many as `--memory-mib` and `--reserve-percent` allow. Without `--memory-mib`, that
 is all free RAM except the reserve, if there are enough experts to fill it. The rest are read from the file each time. Free
 RAM also helps the engine without being given to it, because Windows keeps parts of the file there. An expert that is used often moves to the card. The engine
-checks once per second while it works, and every five seconds while it waits, and gives RAM back if other programs need it.
+checks once per second, while it works and while it waits, and gives RAM back if other programs need it.
 
 ```powershell
 & $exe predict $blob --tokens=1,2,3 --count=8 --gpu-mib=3000 --memory-mib=1900

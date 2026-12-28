@@ -165,17 +165,17 @@ toward that goal; they reduce risk and do not eliminate it.
   made directly. Descriptions, schemas and discovery results never contain credentials or connection details. The
   model can start, read, wait for and stop only the background commands it started, by job id, never by process id.
   `resources.expose_to_model = false` withholds every integration tool from the model.
-- `/approve ask|safe|block` is a legacy alias for the execution modes: `ask`
-  selects Manual, `safe` selects Auto and `block` selects Plan.
 
 ### Zero telemetry
 
 Velune CLI contains no analytics, usage reporting or remote crash reporting, and
 it sends no data to the maintainers. Token, cost and latency tracking is local.
 Network traffic is limited to what you direct it to: the model providers you
-configure, MCP servers, git hosts, web pages you ask it to fetch, Postman once you
+configure, MCP servers, databases and HTTP APIs you connect to, git hosts, web pages
+you ask it to fetch, a search service if you turn web search on (it is off by
+default), Postman once you
 save an API key and connect or ask for your collections, and a request
-to the PyPI index when you run `velune update` or, at most once a day in an
+to the PyPI index when you run `velune update` or `velune upgrade` or, at most once a day in an
 interactive session, to check for a newer release (`[update] auto = "off"` or
 `VELUNE_NO_UPDATE_CHECK=1` turns that off). That request carries no identifier
 or usage data; an update is only installed after you agree to it.
@@ -317,8 +317,9 @@ For OS-level isolation, `velune/execution/docker_sandbox.py` provides a
 workspace mounted as a volume, so agent-executed code cannot affect the host
 beyond that mount. It is **opt-in and off by default**:
 
-- It requires the `docker` extra and a reachable Docker daemon, and falls back to
-  the managed runner automatically if Docker is unavailable.
+- It needs a reachable Docker daemon. The Docker SDK is installed with Velune. If
+  Docker is unavailable, commands run in the managed runner instead, and only a
+  warning in the log says so.
 - Enable it for all agent execution with `execution.docker_sandbox = true` in
   `velune.toml`; `/sandbox` shows which runner is active and whether Docker is
   available.
@@ -572,8 +573,9 @@ Remaining limitations, stated plainly:
   indexing.
 - **Secret scanning.** `gitleaks` runs on every push and pull request in CI
   (`.github/workflows/ci.yml`), scanning only the commits introduced. Contributors
-  can opt in to a local pre-push scan (`pre-commit install --hook-type pre-push`;
-  see [CONTRIBUTING.md](CONTRIBUTING.md)).
+  can opt in to local scans of staged changes and outgoing commits
+  (`pre-commit install` and `pre-commit install --hook-type pre-push`; see
+  [CONTRIBUTING.md](CONTRIBUTING.md)).
 
 ### Backup and recovery secrets
 
@@ -696,8 +698,9 @@ The `postgres`, `mysql` and `supabase` integrations (`velune/resources/sql_base.
   never be committed; sensitive column names are masked.
 - **Discovery respects database privileges.** Catalog queries filter by the connected role's own privileges, so an
   object the role cannot use is not listed, and a foreign key does not reveal a table the role cannot see.
-- **Supabase.** Reads use the anon key so Row Level Security applies; the service-role key is never shown to the model
-  and *using* it asks in every mode, is denied in PLAN and is never covered by a session grant.
+- **Supabase.** Reads use the project's publishable key (or a legacy anon key) so Row Level Security applies, and a
+  privileged key is refused in its place. The secret or service-role key is never shown to the model, and *using* it
+  asks in every mode, is denied in PLAN and is never covered by a session grant.
 
 ### Postman integration
 
@@ -847,6 +850,11 @@ already known to be safe and should not be set otherwise.
 - Release artifacts are built with Hatchling in reproducible mode
   (`SOURCE_DATE_EPOCH`), checked with `twine check --strict`, and verified by
   `scripts/release_artifacts.py` before publication.
+- The wheels for Windows x64, Linux x64 and Apple Silicon contain a native program,
+  `velune-engine`. The `engine` job in CI builds it from the Rust source in `engine/`
+  with the versions locked in `Cargo.lock`, runs its tests, then installs and runs
+  each wheel. A release publishes those same wheels. `pip-audit` covers Python packages
+  only, and CI has no equivalent advisory check for the Rust crates.
 
 ### Static analysis (Bandit)
 
@@ -912,11 +920,14 @@ races:
 
 **Credentials**
 
-- The machine-derived fallback key comes from the network adapter's MAC address
-  and a constant. It is obfuscation against casual reading, not a secret, and
-  anyone who can read the file can derive it. On Windows the persisted passphrase
-  is protected by DPAPI instead; elsewhere, without an OS keyring, the file mode
-  is the only real protection. Prefer a keyring or `VELUNE_MASTER_PASSPHRASE`.
+- Without an OS keyring or `VELUNE_MASTER_PASSPHRASE`, the key that protects the
+  store is kept in `master.key` beside it. On Windows that file is encrypted with
+  DPAPI. On Linux and macOS its file mode is the only real protection. Prefer a
+  keyring or a passphrase.
+- Older versions could derive the key from the network adapter's MAC address and a
+  constant. That is obfuscation, not a secret. Velune no longer encrypts anything
+  with it, but a store written that way stays readable to anyone who can copy it
+  and knows that address, until the next time a key is saved.
 - The passphrase-derived key uses PBKDF2-HMAC-SHA256 at 390,000 iterations with a
   fixed, versioned salt, so two users who choose the same passphrase derive the
   same key. Raising the iteration count or randomising the salt would make every
@@ -928,12 +939,13 @@ races:
 
 **Docker integration**
 
-- Ownership records are stored unencrypted in Velune's data directory, per workspace and daemon; anyone who
-  can write there can forge one. Records are reconciled against the daemon on connect, not continuously.
+- Ownership records are stored unencrypted in Velune's data directory, per workspace and daemon. Editing the file is
+  not enough to forge one, because records are authenticated, but a program running as you that can open the
+  keystore could. Records are reconciled against the daemon on connect, not continuously.
 - Docker access is host-level privilege: an approved privileged container, Docker-socket mount or host-network
   container can control the host. The approval prompt is the control.
-- The Compose file scan is a conservative line classifier (PyYAML is not a dependency); a construct it does
-  not recognize is not flagged, and `include` / `extends` are reported as unverified rather than followed.
+- The Compose file scan looks for settings it knows to be risky; one it does not know is not flagged. A file it
+  cannot parse is reported as unverified, and so are `include` and `extends`, which it does not follow.
 - `compose` and `build` use the `docker` CLI; registry credentials come from your own `docker login` and are
   never read by Velune.
 

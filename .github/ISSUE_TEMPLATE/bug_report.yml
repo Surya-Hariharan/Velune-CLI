@@ -52,7 +52,7 @@ body:
     attributes:
       label: Velune version
       description: Output of `velune --version` or the git SHA.
-      placeholder: "0.1.0 / abc1234"
+      placeholder: "X.Y.Z or a git SHA"
     validations:
       required: true
 
@@ -61,9 +61,11 @@ body:
     attributes:
       label: Python version
       options:
+        - "3.10"
         - "3.11"
         - "3.12"
         - "3.13"
+        - "3.14"
         - Other (specify in additional context)
     validations:
       required: true

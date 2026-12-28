@@ -40,8 +40,10 @@ body:
         - CLI / commands
         - Provider system (cloud or local)
         - Repository cognition / AST / search
-        - Council orchestrator / agents
-        - Memory / LanceDB / BM25
+        - Agent teams / skills
+        - Memory
+        - Integrations (MCP, Docker, databases, HTTP, Postman)
+        - Velune engine (Rust)
         - Security / sandbox
         - Documentation
         - CI / tooling

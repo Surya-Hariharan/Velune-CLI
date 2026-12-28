@@ -18,7 +18,7 @@
 
 ## Bundled Rust engine
 
-The next release includes the Velune engine in the packages for Windows x64, Linux x64 (glibc 2.35 or newer) and Apple Silicon (macOS 11 or newer). It is experimental and runs LFM2 mixture-of-experts models from your Ollama folders. Installing from source or on another platform gives you Velune without the engine.
+Since version 0.9.14, Velune includes its engine in the packages for Windows x64, Linux x64 (glibc 2.35 or newer) and Apple Silicon (macOS 11 or newer). It is experimental and runs LFM2 mixture-of-experts models from your Ollama folders. Installing from source or on another platform gives you Velune without the engine.
 
 | Task | Command |
 | --- | --- |

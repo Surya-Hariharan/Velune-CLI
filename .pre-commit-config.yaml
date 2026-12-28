@@ -5,19 +5,22 @@ exclude: |
     \.git/|
     \.venv/|
     dist/|
-    build/|
+    build/
   )
 
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.1.14
+    rev: v0.15.22  # keep in step with uv.lock
     hooks:
-      - id: ruff
+      # velune/ only, like CI
+      - id: ruff-check
         args: [--fix]
+        files: ^velune/
       - id: ruff-format
+        files: ^velune/
 
   - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v4.5.0
+    rev: v6.0.0
     hooks:
       - id: trailing-whitespace
       - id: end-of-file-fixer
@@ -27,10 +30,11 @@ repos:
       - id: check-merge-conflict
       - id: detect-private-key
 
-  - repo: https://github.com/pyright-lang/pyright
-    rev: 1.1.350
+  - repo: https://github.com/RobertCraigie/pyright-python
+    rev: v1.1.411  # keep in step with uv.lock
     hooks:
       - id: pyright
+        files: ^velune/
 
   # Local checks complement GitHub push protection and CI scanning.
   - repo: local

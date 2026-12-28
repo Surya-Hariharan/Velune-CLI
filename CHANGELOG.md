@@ -8,6 +8,39 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Security
+
+- HTTP requests no longer carry a cookie along when a server redirects to another port on the same host.
+
+### Added
+
+- `velune upgrade` does the same as `velune update`. Add `--check` to only look for a newer version.
+- **A plan can be continued after Velune was closed or crashed.** `/plan --status` lists saved plans with their failed
+  checks and open checklist items, and `/plan --resume [name]` opens one again. You still approve it before it runs.
+- `/config websearch mdn` searches MDN Web Docs for HTML, CSS and JavaScript. It needs no key.
+- The model can make up to 16 replacements in a file with one edit. You review one diff, and if any replacement does not
+  match, the file is not changed.
+- The model can look at the structure of a JSON, YAML, XML or CSV file without reading its values, and list the names in
+  a `.env` file without the values. Reading a `.env` file still asks first.
+- For a local preview, Velune can find a free port and check that the server it started is the one answering.
+- HTTP results show whether each cookie is set as Secure, HttpOnly and SameSite, without showing its value.
+- When a command fails, the model gets the files and lines named in its output.
+
+### Changed
+
+- The home screen appears on every start, not only the first.
+- Velune no longer lists the local tools it found at startup. `/resource status` shows them.
+- A plan is not marked complete while a check such as `pytest` or `npm test` still fails or its checklist has open items.
+- Velune says so when a model rejects tools and the chat continues without them. Other errors no longer turn tools off for
+  that model.
+- Suggested commands follow the package manager named in `package.json`, and Bun lock files are recognized.
+- The command palette lists the subcommands of `/mcp`, `/plan` and `/crashreports`.
+
+### Fixed
+
+- A background command that fails is shown as failed instead of completed.
+- On Windows, the message for a stopped Docker says how to start Docker Desktop.
+
 ## [0.9.14] - 2026-12-27
 
 ### Security
