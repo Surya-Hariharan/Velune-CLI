@@ -378,6 +378,16 @@ async def test_cloud_web_preview(monkeypatch, tmp_path):
     link = '<link rel="stylesheet" href="style.css">'
     page.write_text(link + "<title>Demo</title><h1>Draft</h1>", encoding="utf-8")
     css = "h1 { font-size: clamp(1rem, 4vw, 3rem); }"
+    # Not `python -m http.server`: HTTPServer looks up its host name between bind and listen,
+    # which takes about 35 seconds on macOS CI workers, so its port stays closed that long.
+    (workspace / "serve.py").write_text(
+        "import sys\n"
+        "from http.server import SimpleHTTPRequestHandler\n"
+        "from socketserver import ThreadingTCPServer\n"
+        'address = ("127.0.0.1", int(sys.argv[1]))\n'
+        "ThreadingTCPServer(address, SimpleHTTPRequestHandler).serve_forever()\n",
+        encoding="utf-8",
+    )
     jobs = JobRegistry()
 
     async def approve(tool, decision):
@@ -446,7 +456,7 @@ async def test_cloud_web_preview(monkeypatch, tmp_path):
             name, args = (
                 "execute_command",
                 {
-                    "command": f"python -m http.server {port} --bind 127.0.0.1",
+                    "command": f"python serve.py {port}",
                     "background": True,
                     "timeout": 45,
                 },
